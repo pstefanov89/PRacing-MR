@@ -1,0 +1,16 @@
+name: pracing-mr
+channels:
+  - defaults
+  - conda-forge
+dependencies:
+  - python=3.10
+  - pip
+  - pip:
+    - pyopenxr
+    - PyOpenGL
+    - PyOpenGL_accelerate
+    - glfw
+    - Pillow
+    - numpy
+    - inputs
+    - nuitka
