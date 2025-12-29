@@ -1,0 +1,8 @@
+pyopenxr
+PyOpenGL
+PyOpenGL_accelerate
+glfw
+Pillow
+numpy
+inputs
+nuitka
