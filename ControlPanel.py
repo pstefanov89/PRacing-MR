@@ -27,6 +27,7 @@ except ImportError:
 class ControlPanel(QWidget):
     def __init__(self):
         self._settings_dirty = False
+        self._capturing_binding = None
         super().__init__()
         self.setWindowTitle("PRacingLab ControlPanel")
         self.setMinimumWidth(450)
@@ -73,6 +74,9 @@ class ControlPanel(QWidget):
         self._global_hotkeys_registered = False
         if KEYBOARD_AVAILABLE:
             QTimer.singleShot(1000, self.register_global_hotkeys)
+        # Also update pivot controls on style change
+        self.main_tab.styleCombo.currentTextChanged.connect(self.update_pivot_enabled)
+        self.update_pivot_enabled()
 
     def init_ui(self):
         main_layout = QVBoxLayout(self)
@@ -230,6 +234,11 @@ class ControlPanel(QWidget):
         if index < 0 or index >= pygame.joystick.get_count(): return
         if self.joystick: self.joystick.quit()
         self.joystick = pygame.joystick.Joystick(index); self.joystick.init()
+    def update_pivot_enabled(self):
+        style = self.main_tab.styleCombo.currentText()
+        is_image = (style == "Image")
+        self.steering_tab.pivotXSpin.setEnabled(is_image)
+        self.steering_tab.pivotYSpin.setEnabled(is_image)
 
     def on_style_changed(self, new_style):
         if self._is_loading: return
@@ -352,10 +361,17 @@ class ControlPanel(QWidget):
 
     def format_binding_text(self, value):
         """Format binding value for display in UI"""
-        if value == -1 or value is None:
+        # Treat both int -1 and string '-1' (with possible whitespace) as Not Set
+        if value is None:
+            return "Not Set"
+        if isinstance(value, str) and value.strip() == "-1":
+            return "Not Set"
+        if value == -1:
             return "Not Set"
         elif isinstance(value, str) and value.startswith("KEY_"):
             return value.replace("KEY_", "Key: ")
+        elif isinstance(value, str) and value.startswith("JOY_"):
+            return value.replace("JOY_", "Button ")
         else:
             return f"Button {value}"
 
