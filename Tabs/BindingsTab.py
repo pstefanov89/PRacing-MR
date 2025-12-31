@@ -64,6 +64,17 @@ class BindingsTab(BaseTab):
         hint.setStyleSheet("color: #666; font-size: 10px; margin-top: 10px;")
         layout.addWidget(hint)
         
+        # Save/Reset Buttons
+        btn_h = QHBoxLayout()
+        self.saveBtn = QPushButton("SAVE")
+        self.saveBtn.setStyleSheet("height: 35px;")
+        self.saveBtn.setEnabled(False)
+        self.resetBtn = QPushButton("RESET")
+        self.resetBtn.setStyleSheet("height: 35px;")
+        btn_h.addWidget(self.saveBtn)
+        btn_h.addWidget(self.resetBtn)
+        layout.addLayout(btn_h)
+        
         layout.addStretch()
 
 

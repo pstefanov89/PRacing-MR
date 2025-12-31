@@ -46,6 +46,7 @@ class MainTab(BaseTab):
         self.imageBtnLabel = QLabel("")
         app_layout.addRow(self.imageBtnLabel, self.autoSizeBtn)
 
+
         # Blend Slider (for Image only)
         self.blendSlider = self.createSlider(0, 100, 0, lambda v: self.panel.on_value_changed())
         self.blendLabel = QLabel("IMG: 100% | COLOR: 0%")
@@ -128,8 +129,9 @@ class MainTab(BaseTab):
 
         # Save/Reset Buttons
         btn_h = QHBoxLayout()
-        self.saveBtn = QPushButton("SAVE ALL")
-        self.saveBtn.setStyleSheet("background-color: #2c3e50; color: white; height: 35px; font-weight: bold;")
+        self.saveBtn = QPushButton("SAVE")
+        self.saveBtn.setStyleSheet("height: 35px;")
+        self.saveBtn.setEnabled(False)
         self.resetBtn = QPushButton("RESET")
         self.resetBtn.setStyleSheet("height: 35px;")
         btn_h.addWidget(self.saveBtn)
@@ -148,12 +150,12 @@ class MainTab(BaseTab):
     def update_image_ui_visibility(self):
         style = self.styleCombo.currentText()
         is_image = (style == "Image")
-        
+
         self.imageLabel.setVisible(is_image)
         self.imageCombo.setVisible(is_image)
         self.imageBtnLabel.setVisible(is_image)
         self.autoSizeBtn.setVisible(is_image)
-        
+
         self.blendRowLabel.setVisible(is_image)
         self.blendSlider.setVisible(is_image)
         self.blendLabel.setVisible(is_image)

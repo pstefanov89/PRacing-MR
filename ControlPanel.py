@@ -26,6 +26,7 @@ except ImportError:
 
 class ControlPanel(QWidget):
     def __init__(self):
+        self._settings_dirty = False
         super().__init__()
         self.setWindowTitle("PRacingLab ControlPanel")
         self.setMinimumWidth(450)
@@ -51,8 +52,8 @@ class ControlPanel(QWidget):
         ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("pracinglab.controlpanel.v3")
 
         self.init_ui()
-        self.load_settings()
         self.index_images()
+        self.load_settings()
         self.update_ratio()
 
         # Pygame Init for Joystick
@@ -111,10 +112,17 @@ class ControlPanel(QWidget):
         self.main_tab.toggleVisBtn.clicked.connect(lambda: self.ipc_manager.send_command("toggle_visibility"))
         self.main_tab.styleCombo.currentTextChanged.connect(self.on_style_changed)
         self.main_tab.imageCombo.currentTextChanged.connect(self.on_image_changed)
-        self.main_tab.saveBtn.clicked.connect(self.save_settings)
-        self.main_tab.resetBtn.clicked.connect(self.reset_to_defaults)
+        self.main_tab.saveBtn.clicked.connect(self.save_main_settings)
+        self.main_tab.resetBtn.clicked.connect(self.reset_main_defaults)
         self.main_tab.autoSizeBtn.clicked.connect(self.auto_size_from_wheel)
         self.steering_tab.deviceCombo.currentIndexChanged.connect(self.on_joystick_selected)
+        self.steering_tab.saveBtn.clicked.connect(self.save_steering_settings)
+        self.steering_tab.resetBtn.clicked.connect(self.reset_steering_defaults)
+        self.colors_tab.saveBtn.clicked.connect(self.save_colors_settings)
+        self.colors_tab.resetBtn.clicked.connect(self.reset_colors_defaults)
+        self.bindings_tab.saveBtn.clicked.connect(self.save_bindings_settings)
+        self.bindings_tab.resetBtn.clicked.connect(self.reset_bindings_defaults)
+
 
     def register_global_hotkeys(self):
         """Register global hotkeys using keyboard library with Ctrl+Alt modifier"""
@@ -157,38 +165,42 @@ class ControlPanel(QWidget):
         super().keyPressEvent(event)
 
     def auto_size_from_wheel(self):
-        """AI-powered auto-sizing: removes background and detects wheel dimensions"""
+        """Auto-sizing: detects wheel dimensions and updates UI with feedback."""
+        btn = self.main_tab.autoSizeBtn
+        btn.setEnabled(False)
+        old_text = btn.text()
+        btn.setText("WORKING...")
+        self.append_log("Auto-size started...")
+
+        QApplication.processEvents()  # Force UI update
+
         filename = self.main_tab.imageCombo.currentText()
         if not filename:
             self.append_log("No image selected")
+            btn.setText(old_text)
+            btn.setEnabled(True)
             return
-        
+
         from ImageProcessor import ImageProcessor
         img_path = os.path.join(self.basedir, "img", filename)
-        
+
         if not os.path.exists(img_path):
             self.append_log(f"Image not found: {filename}")
+            btn.setText(old_text)
+            btn.setEnabled(True)
             return
-        
-        self.append_log("Processing with AI background removal...")
-        
-        # Try AI-powered background removal first
-        width, height = ImageProcessor.remove_background_and_get_dimensions(img_path)
-        
-        # Fallback to simple detection if AI fails
-        if width == 0 or height == 0:
-            self.append_log("AI failed, using simple detection...")
-            width, height = ImageProcessor.get_wheel_dimensions_simple(img_path)
-        
+
+        self.append_log("Detecting wheel dimensions...")
+
+        width, height = ImageProcessor.get_wheel_dimensions_simple(img_path)
+
         if width > 0 and height > 0:
-            # Scale down if dimensions exceed slider max (1000)
             max_dim = max(width, height)
             if max_dim > 1000:
                 scale_factor = 1000 / max_dim
                 width = int(width * scale_factor)
                 height = int(height * scale_factor)
                 self.append_log(f"Scaled down by {scale_factor:.2f}x to fit")
-            
             self._is_loading = True
             self.main_tab.widthSlider.setValue(width)
             self.main_tab.heightSlider.setValue(height)
@@ -197,6 +209,10 @@ class ControlPanel(QWidget):
             self.append_log(f"✓ Auto-sized to {width}x{height}")
         else:
             self.append_log("✗ Failed to detect wheel dimensions")
+
+        btn.setText(old_text)
+        btn.setEnabled(True)
+        self.append_log("Auto-size finished.")
 
     def init_joystick(self):
         count = pygame.joystick.get_count()
@@ -228,10 +244,14 @@ class ControlPanel(QWidget):
             self._pending_restart = True; self.stop_overlay_async()
 
     def on_image_changed(self, filename):
-        if self._is_loading: return
-        self.save_settings()
+        if self._is_loading:
+            return
+        # Mark as dirty, but do not autosave
+        self._settings_dirty = True
+        self.main_tab.saveBtn.setEnabled(True)
         if self.overlay_process.state() == QProcess.ProcessState.Running:
-            self._pending_restart = True; self.stop_overlay_async()
+            self._pending_restart = True
+            self.stop_overlay_async()
 
     def index_images(self):
         self.main_tab.imageCombo.blockSignals(True)
@@ -270,9 +290,16 @@ class ControlPanel(QWidget):
         self.aspect_ratio = w / h if h != 0 else 1.0
 
     def on_value_changed(self):
-        if self._is_loading: return
-        if not self.main_tab.lockAspectCheck.isChecked(): self.update_ratio()
+        if self._is_loading:
+            return
+        if not self.main_tab.lockAspectCheck.isChecked():
+            self.update_ratio()
         self.send_settings()
+        # Mark as dirty for manual save - enable all save buttons
+        self._settings_dirty = True
+        self.main_tab.saveBtn.setEnabled(True)
+        self.steering_tab.saveBtn.setEnabled(True)
+        self.colors_tab.saveBtn.setEnabled(True)
 
     def send_settings(self):
         color = self.colors_tab.colorPicker.color()
@@ -323,13 +350,24 @@ class ControlPanel(QWidget):
             if btn: btn.setText("BIND")
             self._capturing_binding = None
 
+    def format_binding_text(self, value):
+        """Format binding value for display in UI"""
+        if value == -1 or value is None:
+            return "Not Set"
+        elif isinstance(value, str) and value.startswith("KEY_"):
+            return value.replace("KEY_", "Key: ")
+        else:
+            return f"Button {value}"
+
     def set_binding(self, action, identifier):
         self.bindings[action] = identifier
         label = getattr(self.bindings_tab, f"{action}Label", None)
-        if label: label.setText(str(identifier))
+        if label: label.setText(self.format_binding_text(identifier))
         btn = getattr(self.bindings_tab, f"{action}Btn", None)
         if btn: btn.setText("BIND")
-        self.save_settings(); self.append_log(f"Bound '{action}' to {identifier}")
+        self._settings_dirty = True
+        self.bindings_tab.saveBtn.setEnabled(True)
+        self.append_log(f"Bound '{action}' to {identifier}")
         # Re-register global hotkeys
         self.unregister_global_hotkeys()
         QTimer.singleShot(500, self.register_global_hotkeys)
@@ -337,8 +375,10 @@ class ControlPanel(QWidget):
     def clear_binding(self, action):
         self.bindings[action] = -1
         label = getattr(self.bindings_tab, f"{action}Label", None)
-        if label: label.setText("-")
-        self.save_settings(); self.append_log(f"Cleared binding for '{action}'")
+        if label: label.setText(self.format_binding_text(-1))
+        self._settings_dirty = True
+        self.bindings_tab.saveBtn.setEnabled(True)
+        self.append_log(f"Cleared binding for '{action}'")
         # Re-register global hotkeys
         self.unregister_global_hotkeys()
         QTimer.singleShot(500, self.register_global_hotkeys)
@@ -378,7 +418,7 @@ class ControlPanel(QWidget):
         for action in self.bindings:
             val = sm.get_value(action); self.bindings[action] = val if val is not None else self.bindings[action]
             lbl = getattr(self.bindings_tab, f"{action}Label", None); 
-            if lbl: lbl.setText(str(self.bindings[action]) if self.bindings[action] != -1 else "-")
+            if lbl: lbl.setText(self.format_binding_text(self.bindings[action]))
         sm.end_group()
         sm.begin_group(style)
         self.main_tab.widthSlider.setValue(int(sm.get_value("rectWidth") or 200))
@@ -412,31 +452,153 @@ class ControlPanel(QWidget):
         sm.sync()
 
     def save_settings(self):
-        if self._is_loading: return
-        sm = self.settings_manager; style = self.main_tab.styleCombo.currentText()
-        sm.set_value("selectedStyle", style); sm.set_value("selectedImage", self.main_tab.imageCombo.currentText())
-        sm.set_value("steeringAngle", self.steering_tab.degreeSlider.value()); sm.set_value("fps", self.main_tab.fpsSlider.value())
-        sm.set_value("antialiasing", self.main_tab.аntialiasingCheck.isChecked()); sm.set_value("lockAspectRatio", self.main_tab.lockAspectCheck.isChecked())
+        if self._is_loading:
+            return
+        sm = self.settings_manager
+        style = self.main_tab.styleCombo.currentText()
+        sm.set_value("selectedStyle", style)
+        sm.set_value("selectedImage", self.main_tab.imageCombo.currentText())
+        sm.set_value("steeringAngle", self.steering_tab.degreeSlider.value())
+        sm.set_value("fps", self.main_tab.fpsSlider.value())
+        sm.set_value("antialiasing", self.main_tab.аntialiasingCheck.isChecked())
+        sm.set_value("lockAspectRatio", self.main_tab.lockAspectCheck.isChecked())
         sm.begin_group("Bindings")
-        for action, val in self.bindings.items(): sm.set_value(action, val)
+        for action, val in self.bindings.items():
+            sm.set_value(action, val)
         sm.end_group()
         sm.begin_group(style)
-        sm.set_value("rectWidth", self.main_tab.widthSlider.value()); sm.set_value("rectHeight", self.main_tab.heightSlider.value())
+        sm.set_value("rectWidth", self.main_tab.widthSlider.value())
+        sm.set_value("rectHeight", self.main_tab.heightSlider.value())
         sm.set_value("blend", self.main_tab.blendSlider.value())
-        sm.set_value("offsetX", self.main_tab.offsetXSpin.value()); sm.set_value("offsetY", self.main_tab.offsetYSpin.value())
-        sm.set_value("pivotX", self.steering_tab.pivotXSpin.value()); sm.set_value("pivotY", self.steering_tab.pivotYSpin.value())
-        color = self.colors_tab.colorPicker.color(); sm.set_value("colorR", color.red()); sm.set_value("colorG", color.green()); sm.set_value("colorB", color.blue())
-        sm.end_group(); sm.sync()
+        sm.set_value("offsetX", self.main_tab.offsetXSpin.value())
+        sm.set_value("offsetY", self.main_tab.offsetYSpin.value())
+        sm.set_value("pivotX", self.steering_tab.pivotXSpin.value())
+        sm.set_value("pivotY", self.steering_tab.pivotYSpin.value())
+        color = self.colors_tab.colorPicker.color()
+        sm.set_value("colorR", color.red())
+        sm.set_value("colorG", color.green())
+        sm.set_value("colorB", color.blue())
+        sm.end_group()
+        sm.sync()
+        # After saving, mark as not dirty and disable all save buttons
+        self._settings_dirty = False
+        self.main_tab.saveBtn.setEnabled(False)
+        self.steering_tab.saveBtn.setEnabled(False)
+        self.colors_tab.saveBtn.setEnabled(False)
+        self.bindings_tab.saveBtn.setEnabled(False)
+        self.append_log("✓ All settings saved.")
 
-    def reset_to_defaults(self):
-        self._is_loading = True; d = DEFAULT_SETTINGS
-        self.steering_tab.degreeSlider.setValue(d["steeringAngle"]); self.main_tab.fpsSlider.setValue(d["fps"])
-        self.main_tab.widthSlider.setValue(d["rectWidth"]); self.main_tab.heightSlider.setValue(d["rectHeight"])
-        self.main_tab.аntialiasingCheck.setChecked(d["antialiasing"]); self.main_tab.lockAspectCheck.setChecked(d["lockAspectRatio"])
+    def save_main_settings(self):
+        if self._is_loading:
+            return
+        sm = self.settings_manager
+        style = self.main_tab.styleCombo.currentText()
+        sm.set_value("selectedStyle", style)
+        sm.set_value("selectedImage", self.main_tab.imageCombo.currentText())
+        sm.set_value("fps", self.main_tab.fpsSlider.value())
+        sm.set_value("antialiasing", self.main_tab.аntialiasingCheck.isChecked())
+        sm.set_value("lockAspectRatio", self.main_tab.lockAspectCheck.isChecked())
+        sm.begin_group(style)
+        sm.set_value("rectWidth", self.main_tab.widthSlider.value())
+        sm.set_value("rectHeight", self.main_tab.heightSlider.value())
+        sm.set_value("blend", self.main_tab.blendSlider.value())
+        sm.set_value("offsetX", self.main_tab.offsetXSpin.value())
+        sm.set_value("offsetY", self.main_tab.offsetYSpin.value())
+        sm.end_group()
+        sm.sync()
+        self.main_tab.saveBtn.setEnabled(False)
+        self.append_log("✓ Main settings saved.")
+
+    def save_steering_settings(self):
+        if self._is_loading:
+            return
+        sm = self.settings_manager
+        style = self.main_tab.styleCombo.currentText()
+        sm.set_value("steeringAngle", self.steering_tab.degreeSlider.value())
+        sm.begin_group(style)
+        sm.set_value("pivotX", self.steering_tab.pivotXSpin.value())
+        sm.set_value("pivotY", self.steering_tab.pivotYSpin.value())
+        sm.end_group()
+        sm.sync()
+        self.steering_tab.saveBtn.setEnabled(False)
+        self.append_log("✓ Steering settings saved.")
+
+    def save_colors_settings(self):
+        if self._is_loading:
+            return
+        sm = self.settings_manager
+        style = self.main_tab.styleCombo.currentText()
+        sm.begin_group(style)
+        color = self.colors_tab.colorPicker.color()
+        sm.set_value("colorR", color.red())
+        sm.set_value("colorG", color.green())
+        sm.set_value("colorB", color.blue())
+        sm.end_group()
+        sm.sync()
+        self.colors_tab.saveBtn.setEnabled(False)
+        self.append_log("✓ Color settings saved.")
+
+    def save_bindings_settings(self):
+        if self._is_loading:
+            return
+        sm = self.settings_manager
+        sm.begin_group("Bindings")
+        for action, val in self.bindings.items():
+            sm.set_value(action, val)
+        sm.end_group()
+        sm.sync()
+        self.bindings_tab.saveBtn.setEnabled(False)
+        self.append_log("✓ Bindings saved.")
+
+    def reset_main_defaults(self):
+        self._is_loading = True
+        d = DEFAULT_SETTINGS
+        self.main_tab.fpsSlider.setValue(d["fps"])
+        self.main_tab.widthSlider.setValue(d["rectWidth"])
+        self.main_tab.heightSlider.setValue(d["rectHeight"])
+        self.main_tab.аntialiasingCheck.setChecked(d["antialiasing"])
+        self.main_tab.lockAspectCheck.setChecked(d["lockAspectRatio"])
         self.main_tab.blendSlider.setValue(0)
-        self.main_tab.offsetXSpin.setValue(d["offsetX"]); self.main_tab.offsetYSpin.setValue(d["offsetY"])
+        self.main_tab.offsetXSpin.setValue(d["offsetX"])
+        self.main_tab.offsetYSpin.setValue(d["offsetY"])
+        self.update_ratio()
+        self._is_loading = False
+        self.on_value_changed()
+        self.append_log("✓ Main settings reset to defaults.")
+
+    def reset_steering_defaults(self):
+        self._is_loading = True
+        d = DEFAULT_SETTINGS
+        self.steering_tab.degreeSlider.setValue(d["steeringAngle"])
+        self.steering_tab.pivotXSpin.setValue(0)
+        self.steering_tab.pivotYSpin.setValue(0)
+        self._is_loading = False
+        self.on_value_changed()
+        self.append_log("✓ Steering settings reset to defaults.")
+
+    def reset_colors_defaults(self):
+        self._is_loading = True
+        d = DEFAULT_SETTINGS
         self.colors_tab.colorPicker.set_color(QColor(d["colorR"], d["colorG"], d["colorB"]))
-        self.update_ratio(); self._is_loading = False; self.on_value_changed(); self.append_log("Reset to defaults.")
+        self._is_loading = False
+        self.on_value_changed()
+        self.append_log("✓ Color settings reset to defaults.")
+
+    def reset_bindings_defaults(self):
+        self._is_loading = True
+        d = DEFAULT_SETTINGS
+        self.bindings = d["bindings"].copy()
+        for action in self.bindings:
+            lbl = getattr(self.bindings_tab, f"{action}Label", None)
+            if lbl:
+                lbl.setText(self.format_binding_text(self.bindings[action]))
+        self._is_loading = False
+        self._settings_dirty = True
+        self.bindings_tab.saveBtn.setEnabled(True)
+        self.append_log("✓ Bindings reset to defaults.")
+        # Re-register global hotkeys
+        self.unregister_global_hotkeys()
+        QTimer.singleShot(500, self.register_global_hotkeys)
 
     def append_log(self, message):
         self.logConsole.append(message); self.logConsole.verticalScrollBar().setValue(self.logConsole.verticalScrollBar().maximum())
@@ -467,7 +629,6 @@ class ControlPanel(QWidget):
         if style == "Image":
             img = self.main_tab.imageCombo.currentText()
             if img:
-                # Подаваме пътя към изображението в img/ поддиректорията
                 args.extend(["--image", os.path.join(self.basedir, "img", img)])
         self.overlay_process.start(sys.executable, args)
 

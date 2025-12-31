@@ -26,7 +26,7 @@ DEFAULT_SETTINGS = {
     "pivotX": 0,
     "pivotY": 0,
     "bindings": {
-        "toggleVisibility": 1,
+        "toggleVisibility": -1,
         "moveUp": -1,
         "moveDown": -1,
         "moveLeft": -1,

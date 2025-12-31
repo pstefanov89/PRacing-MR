@@ -1,4 +1,4 @@
-from PyQt6.QtWidgets import QVBoxLayout, QGroupBox, QFormLayout, QLabel
+from PyQt6.QtWidgets import QVBoxLayout, QGroupBox, QFormLayout, QLabel, QPushButton, QHBoxLayout
 from .BaseTab import BaseTab
 from ColorPicker import ColorPicker
 
@@ -25,4 +25,16 @@ class ColorsTab(BaseTab):
 
         color_group.setLayout(color_layout)
         layout.addWidget(color_group)
+        
+        # Save/Reset Buttons
+        btn_h = QHBoxLayout()
+        self.saveBtn = QPushButton("SAVE")
+        self.saveBtn.setStyleSheet("height: 35px;")
+        self.saveBtn.setEnabled(False)
+        self.resetBtn = QPushButton("RESET")
+        self.resetBtn.setStyleSheet("height: 35px;")
+        btn_h.addWidget(self.saveBtn)
+        btn_h.addWidget(self.resetBtn)
+        layout.addLayout(btn_h)
+        
         layout.addStretch()

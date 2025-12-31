@@ -11,7 +11,9 @@ PRacing-MR is a Mixed Reality Python application designed for the Pico 4 headset
 - **OpenXR (pyopenxr)**: Cross-platform API for mixed reality and virtual reality devices
 - **OpenGL (PyOpenGL)**: Graphics rendering library for creating 3D overlays
 - **GLFW**: Window and input management for OpenGL
-- **Nuitka**: Python compiler for creating standalone executables
+- **PyQt6**: Modern Qt GUI for Python
+- **rembg**: AI background removal for cropping images
+- **Nuitka**: Python compiler for creating distributable executables (DLL-based or single-file)
 - **Pico 4**: Target mixed reality headset
 
 ### Features (Planned)
@@ -47,9 +49,14 @@ PRacing-MR is a Mixed Reality Python application designed for the Pico 4 headset
    conda activate pracing-mr
    ```
 
-4. **Verify installation**:
+4. **Install extra dependencies (if needed):**
    ```bash
-   python -c "import xr; import OpenGL.GL; print('All dependencies installed successfully!')"
+   pip install rembg PyQt6 pygame
+   ```
+
+5. **Verify installation**:
+   ```bash
+   python -c "import xr; import OpenGL.GL; import rembg; import PyQt6; print('All dependencies installed successfully!')"
    ```
 
 ### Alternative Installation (pip)
@@ -78,14 +85,14 @@ To run the application in development mode:
 
 ```bash
 conda activate pracing-mr
-python main.py
+python control_main.py
 ```
 
 ### Building with Nuitka
 
-Nuitka compiles Python code into a standalone executable for better performance and easier distribution.
+Nuitka compiles Python code into a distributable executable. For best compatibility and smaller size, use DLL-based (not --onefile) mode:
 
-#### Build Standalone Executable
+#### Build Standalone Executable (DLL-based, recommended)
 
 1. **Ensure Nuitka is installed**:
    ```bash
@@ -93,44 +100,36 @@ Nuitka compiles Python code into a standalone executable for better performance 
    pip install nuitka
    ```
 
-2. **Build the executable**:
+2. **Build the executable (DLL/folder mode):**
    ```bash
-   python -m nuitka --standalone --onefile --enable-plugin=numpy main.py
+   python -m nuitka --standalone --enable-plugin=numpy --enable-plugin=pyqt6 --enable-plugin=pillow --enable-plugin=tk-inter --output-dir=dist control_main.py
    ```
 
-   This will create a single executable file in the current directory.
+   This will create a folder `dist/control_main.dist/` with an .exe and DLLs. You can zip this folder for distribution.
 
-3. **Advanced build options** (optimized for production):
+3. **If you want a single file (not recommended for rembg/AI):**
    ```bash
-   python -m nuitka \
-     --standalone \
-     --onefile \
-     --enable-plugin=numpy \
-     --windows-disable-console \
-     --output-dir=dist \
-     --remove-output \
-     main.py
+   python -m nuitka --standalone --onefile --enable-plugin=numpy --enable-plugin=pyqt6 --enable-plugin=pillow --enable-plugin=tk-inter --output-dir=dist control_main.py
    ```
+   > Note: --onefile will make startup slower and the .exe will be much larger (often 300MB+). DLL/folder mode is preferred for AI/ML apps.
 
 #### Build Options Explained
 
-- `--standalone`: Creates a standalone distribution with all dependencies
-- `--onefile`: Packages everything into a single executable
-- `--enable-plugin=numpy`: Ensures NumPy works correctly in the compiled version
-- `--windows-disable-console`: Hides console window on Windows (optional)
+- `--standalone`: Creates a folder with all DLLs and dependencies
+- `--onefile`: Packages everything into a single executable (not recommended for rembg/AI)
+- `--enable-plugin=numpy|pyqt6|pillow|tk-inter`: Ensures all plugins and dependencies are included
 - `--output-dir=dist`: Specifies output directory
-- `--remove-output`: Removes build directory after successful compilation
 
 #### Running the Compiled Application
 
-After building, you can run the executable:
+After building, run the executable from the output folder:
 
 ```bash
 # Windows
-dist\main.exe
+dist\control_main.dist\control_main.exe
 
 # Linux/Mac
-./dist/main.bin
+./dist/control_main.dist/control_main.bin
 ```
 
 ## Development
@@ -155,6 +154,9 @@ PRacing-MR/
 - **Pillow**: Image processing library
 - **numpy**: Numerical computing library
 - **inputs**: Cross-platform input device support
+- **rembg**: AI background removal for cropping
+- **PyQt6**: Modern Qt GUI for Python
+- **pygame**: Joystick/gamepad support
 - **nuitka**: Python to C++ compiler
 
 ## Troubleshooting

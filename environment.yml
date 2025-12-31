@@ -6,11 +6,13 @@ dependencies:
   - python=3.10
   - pip
   - pip:
-    - pyopenxr
-    - PyOpenGL
-    - PyOpenGL_accelerate
-    - glfw
-    - Pillow
-    - numpy
-    - inputs
-    - nuitka
+      - pyopenxr
+      - PyOpenGL
+      - PyOpenGL_accelerate
+      - glfw
+      - Pillow
+      - numpy
+      - inputs
+      - nuitka
+      - PyQt6
+      - pygame

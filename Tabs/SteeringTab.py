@@ -1,4 +1,4 @@
-from PyQt6.QtWidgets import QVBoxLayout, QGroupBox, QFormLayout, QLabel, QComboBox, QSpinBox, QGridLayout
+from PyQt6.QtWidgets import QVBoxLayout, QGroupBox, QFormLayout, QLabel, QComboBox, QSpinBox, QGridLayout, QPushButton, QHBoxLayout
 from .BaseTab import BaseTab
 
 class SteeringTab(BaseTab):
@@ -55,5 +55,16 @@ class SteeringTab(BaseTab):
         
         pivot_group.setLayout(pivot_layout)
         layout.addWidget(pivot_group)
+        
+        # Save/Reset Buttons
+        btn_h = QHBoxLayout()
+        self.saveBtn = QPushButton("SAVE")
+        self.saveBtn.setStyleSheet("height: 35px;")
+        self.saveBtn.setEnabled(False)
+        self.resetBtn = QPushButton("RESET")
+        self.resetBtn.setStyleSheet("height: 35px;")
+        btn_h.addWidget(self.saveBtn)
+        btn_h.addWidget(self.resetBtn)
+        layout.addLayout(btn_h)
         
         layout.addStretch()
