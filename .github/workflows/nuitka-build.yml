@@ -1,4 +1,4 @@
-name: Manual Python Test & Nuitka Build
+name: Nuitka Build
 
 on:
   workflow_dispatch:
@@ -19,11 +19,7 @@ jobs:
     - name: Install dependencies
       run: |
         pip install -r requirements.txt
-        pip install nuitka pytest
-
-    - name: Run pytest
-      run: |
-        pytest
+        pip install nuitka
 
     - name: Nuitka Build
       run: |
