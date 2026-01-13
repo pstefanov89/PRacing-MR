@@ -26,9 +26,9 @@ jobs:
         python -m nuitka --standalone --enable-plugin=pyqt6 --output-dir=dist control_main.py
 
     - name: Upload Nuitka Build Artifact
-     uses: actions/upload-artifact@v4 # Използвайте v4 за най-новите функции
-     with:
-       name: PRacing-MR # Името на артефакта, което ще се появи в GitHub UI
-       path: release/             # Пътят до директорията, която искате да запазите
-       retention-days: 90       # (По избор) Колко дни да се съхранява артефактът. По подразбиране е 90
+      uses: actions/upload-artifact@v4 # Използвайте v4 за най-новите функции
+      with:
+        name: PRacing-MR # Името на артефакта, което ще се появи в GitHub UI
+        path: release/             # Пътят до директорията, която искате да запазите
+        retention-days: 90       # (По избор) Колко дни да се съхранява артефактът. По подразбиране е 90
 
