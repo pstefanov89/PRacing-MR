@@ -23,7 +23,7 @@ jobs:
 
     - name: Nuitka Build
       run: |
-        python -m nuitka --standalone --enable-plugin=pyqt6 --output-dir=dist control_main.py
+        python -m nuitka --standalone --enable-plugin=pyqt6 --output-dir=release control_main.py
 
     - name: Upload Nuitka Build Artifact
       uses: actions/upload-artifact@v4 # Използвайте v4 за най-новите функции
