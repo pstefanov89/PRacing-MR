@@ -22,8 +22,9 @@ jobs:
         pip install nuitka
 
     - name: Nuitka Build
-      run: |
-        python -m nuitka --allow-downloads=yes --standalone --enable-plugin=pyqt6 --output-dir=release control_main.py
+      shell: pwsh
+      run: echo "Yes" |
+        python -m nuitka --standalone --enable-plugin=pyqt6 --output-dir=release control_main.py
 
     - name: Copy exe and dll files to root
       shell: cmd
