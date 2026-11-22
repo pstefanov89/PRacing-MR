@@ -1,0 +1,98 @@
+name: Release
+# Билд на версия при мърджнат PR в main. Версията се взема от файла VERSION;
+# ако таг v<VERSION> вече съществува, нищо не се публикува.
+on:
+  pull_request:
+    types: [closed]
+    branches: [main]
+
+permissions:
+  contents: write
+
+jobs:
+  version:
+    if: github.event.pull_request.merged == true
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      is_new: ${{ steps.v.outputs.is_new }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.merge_commit_sha }}
+          fetch-depth: 0
+      - id: v
+        run: |
+          V=$(cat VERSION | tr -d '[:space:]')
+          echo "version=$V" >> "$GITHUB_OUTPUT"
+          if git rev-parse "v$V" >/dev/null 2>&1; then
+            echo "is_new=false" >> "$GITHUB_OUTPUT"
+            echo "Tag v$V already exists - bump VERSION to publish a release."
+          else
+            echo "is_new=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  windows:
+    needs: version
+    if: needs.version.outputs.is_new == 'true'
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.merge_commit_sha }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Test and build layer
+        run: |
+          cmake -S layer -B build -DCMAKE_BUILD_TYPE=Release
+          cmake --build build --config Release
+          ctest --test-dir build -C Release --output-on-failure
+      - name: Test and build studio
+        run: |
+          pip install build "./studio[dev]" opencv-python-headless
+          python -m pytest studio -q
+          python -m build studio --outdir dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-artifacts
+          path: dist/*
+
+  quest-apk:
+    needs: version
+    # Включва се с repository variable UNITY_BUILD=true и secret UNITY_LICENSE (GameCI).
+    if: needs.version.outputs.is_new == 'true' && vars.UNITY_BUILD == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.merge_commit_sha }}
+      - uses: game-ci/unity-builder@v4
+        env:
+          UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
+        with:
+          projectPath: scanner
+          targetPlatform: Android
+          androidExportType: androidPackage
+      - uses: actions/upload-artifact@v4
+        with:
+          name: quest-apk
+          path: build/Android/*
+
+  publish:
+    needs: [version, windows, quest-apk]
+    # quest-apk може да е прескочен; публикуваме, ако windows е успешен
+    if: always() && needs.version.outputs.is_new == 'true' && needs.windows.result == 'success' && needs.quest-apk.result != 'failure'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: out
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          V=${{ needs.version.outputs.version }}
+          gh release create "v$V" out/*/* --repo "${{ github.repository }}" \
+            --target "${{ github.event.pull_request.merge_commit_sha }}" \
+            --title "WheelXR v$V" --generate-notes
