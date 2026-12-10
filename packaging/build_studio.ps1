@@ -46,7 +46,8 @@ try {
         --noinclude-qt-plugins=tls,networkinformation,iconengines `
         --noinclude-dlls=qt6pdf.dll --noinclude-dlls=qt6network.dll `
         --windows-console-mode=$consoleMode `
-        --include-package=pracing_mr `
+        --include-package=pracing_mr --include-package-data=pracing_mr `
+        --windows-icon-from-ico=pracing_mr\assets\pracing.ico `
         --noinclude-pytest-mode=nofollow --noinclude-setuptools-mode=nofollow `
         @excludeArgs `
         --company-name="PRacingLab" --product-name="PRacing MR Studio" `

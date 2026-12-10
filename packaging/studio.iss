@@ -29,6 +29,7 @@ SolidCompression=yes
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 UninstallDisplayIcon={app}\PRacingStudio.exe
+SetupIconFile=..\studio\pracing_mr\assets\pracing.ico
 WizardStyle=modern
 CloseApplications=yes
 

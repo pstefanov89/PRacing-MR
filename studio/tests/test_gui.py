@@ -428,3 +428,14 @@ def test_view_tab_gaze_pitch_user_setting(window):
     tab.gaze_check.setChecked(True)
     tab.load()                                      # отново от файла
     assert tab.gaze_check.isChecked() and tab.gaze_pitch.value() == -25
+
+
+def test_logo_icon_and_layer_card_without_status_text(window):
+    """10.12: логото е иконата (прозорец, exe, инсталатор); под „Layer injected“ няма постоянен текст."""
+    from pracing_mr import theme
+    assert not theme.app_icon().isNull() and not theme.emblem(40).isNull()
+    assert {s.width() for s in theme.app_icon().availableSizes()} >= {16, 32, 48, 256}
+    window.refresh_layer_status()
+    assert window.layer_note.isHidden() and window.layer_label.isHidden()
+    window.refresh_layer_status("Takes effect the next time the game starts.")
+    assert not window.layer_note.isHidden() and window.layer_note.text().startswith("Takes effect")

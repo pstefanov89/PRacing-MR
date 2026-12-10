@@ -5,6 +5,8 @@ Colours are here only; the widgets get roles through objectName or a dynamic pro
 """
 from __future__ import annotations
 
+from pathlib import Path
+
 from PySide6.QtCore import QByteArray, Qt
 from PySide6.QtGui import QColor, QFont, QFontDatabase, QIcon, QPainter, QPixmap
 from PySide6.QtWidgets import QFrame, QLabel, QPushButton, QVBoxLayout, QWidget
@@ -19,6 +21,8 @@ TEXT_2 = "#C9CDD3"
 MUTED = "#9AA1AC"     # 4.5:1 on BG and PANEL
 ACCENT = "#FF7A2E"
 ACCENT_HOVER = "#FF9A5C"
+BLUE = "#1FA2F0"       # вторият цвят от логото
+ASSETS = Path(__file__).resolve().parent / "assets"   # logo.png, emblem.png, pracing.ico (packaging/make_icons.py)
 OK = "#3DDC84"
 WARN = "#F5C518"
 BAD = "#FF5C5C"
@@ -121,8 +125,20 @@ def dot(color: str) -> QPixmap:
     return pm
 
 
+def app_icon() -> QIcon:
+    ico = ASSETS / "pracing.ico"
+    return QIcon(str(ico)) if ico.exists() else QIcon()
+
+
+def emblem(size: int) -> QPixmap:
+    """The wheel from the logo, for the side menu (empty pixmap if the file is missing)."""
+    pm = QPixmap(str(ASSETS / "emblem.png"))
+    return pm.scaled(size, size, Qt.KeepAspectRatio, Qt.SmoothTransformation) if not pm.isNull() else pm
+
+
 def apply(app) -> None:
-    """Fonts and the style sheet for the whole app (Inter if installed, else Segoe UI)."""
+    """Fonts, the style sheet and the logo icon for the whole app (Inter if installed, else Segoe UI)."""
+    app.setWindowIcon(app_icon())
     families = set(QFontDatabase.families())
     font = QFont("Inter" if "Inter" in families else "Segoe UI", 10)
     app.setFont(font)

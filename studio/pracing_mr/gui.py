@@ -238,11 +238,16 @@ class MainWindow(QMainWindow):
         brand.setContentsMargins(8, 0, 0, 18)
         brand.setSpacing(10)
         mark = QLabel()
-        mark.setFixedSize(28, 28)
-        mark.setStyleSheet(f"background: {theme.ACCENT}; border-radius: 6px;")
+        mark.setFixedSize(40, 40)
+        logo = theme.emblem(40)
+        if logo.isNull():   # без файла с логото: оранжево квадратче
+            mark.setFixedSize(28, 28)
+            mark.setStyleSheet(f"background: {theme.ACCENT}; border-radius: 6px;")
+        else:
+            mark.setPixmap(logo)
         names = QVBoxLayout()
         names.setSpacing(0)
-        title = QLabel("PRacing MR")
+        title = QLabel(f'PRacing <span style="color: {theme.BLUE}">MR</span>')
         title.setObjectName("brand")
         sub = QLabel(f"Studio {__version__}")
         sub.setObjectName("brandSub")
@@ -314,8 +319,13 @@ class MainWindow(QMainWindow):
         top.addWidget(self.layer_dot)
         top.addWidget(self.layer_title, 1)
         lay.addLayout(top)
+        # 10.12 (потребителят): под „Layer injected“ няма постоянен текст; пълното състояние е в подсказката,
+        # а отдолу излиза кратък ред само при нещо за правене (грешка, рестарт, подредба)
         self.layer_label = theme.hint("")
-        lay.addWidget(self.layer_label)
+        self.layer_label.hide()
+        self.layer_note = theme.hint("")
+        self.layer_note.hide()
+        lay.addWidget(self.layer_note)
         self.inject_button = theme.button(f"Inject {layer_install.DISPLAY}", "accent")
         self.inject_button.setToolTip("Copies the layer to %LOCALAPPDATA%\\PRacing-MR\\PRacingXR and registers it as an "
                                       "OpenXR layer (Windows asks for admin). Games load it the next time they start.")
@@ -356,8 +366,11 @@ class MainWindow(QMainWindow):
         self.layer_title.setText("Layer injected" if installed else "Layer not injected")
         self.inject_button.setText(f"{'Re-inject' if installed else 'Inject'} {layer_install.DISPLAY}")
         # пътищата без интервали не се пренасят: невидим знак след всяка наклонена черта
-        self.layer_label.setText((text + (f"\n{note}" if note else "")).replace("\\", "\\\u200b"))
-        self.layer_label.setToolTip(text)
+        self.layer_label.setText(text + (f"\n{note}" if note else ""))
+        self.layer_note.setText(note)
+        self.layer_note.setVisible(bool(note))
+        self.layer_title.setToolTip(text)
+        self.layer_dot.setToolTip(text)
 
     def _on_update(self, release) -> None:
         self._update = release   # от нишката: само се запомня
