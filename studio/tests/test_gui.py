@@ -450,3 +450,50 @@ def test_recenter_auto_writes_layer_txt(window):
     q = layer_quality.load(settings.layer_quality_path())
     assert not q.recenter_auto and q.msaa == 2
     assert "recenter" in bindings.NAMES and bindings.DEFAULTS["recenter"] == "ctrl+alt+Space"
+
+
+def test_cockpit_page_tiles_and_panels(window):
+    """11.12: Cockpit = карта с обектите + панелът на избрания; четири страници вместо шест таба."""
+    from pracing_mr import gui
+    assert [k for k, _m, _t in gui.PAGES] == ["cockpit", "view", "controls", "test"]
+    c = window.cockpit
+    assert c.selected == "wheel" and list(c.panels["wheel"].buttons) == ["Input", "Model", "Position", "Visibility"]
+    assert c.tiles["wheel"].isAncestorOf(window.wheel_view)   # живият волан е в плочката
+    # плочката „Coming soon“: без превключвател, панелът е само обяснение
+    c.tiles["shifter"].clicked.emit("shifter")
+    assert c.selected == "shifter" and c.panel_stack.currentWidget() is c.panels["shifter"]
+    assert c.tiles["shifter"].switch.isHidden() and c.tiles["shifter"].property("selected")
+    assert not c.tiles["wheel"].property("selected")
+    c.open("wheel", "Position")
+    assert c.panels["wheel"].current_section() == "Position"
+
+
+def test_tile_switch_is_show_in_game(window):
+    """Превключвателят на плочката и отметката „Show ... in the game“ са едно и също (двупосочно, пише настройките)."""
+    tiles = window.cockpit.tiles
+    window.visible_check.setChecked(True)
+    assert tiles["wheel"].switch.isChecked()
+    tiles["wheel"].switch.click()
+    assert not window.visible_check.isChecked() and not window.cfg.wheel_visible
+    tiles["hands"].switch.setChecked(not window.hands_check.isChecked())
+    assert window.hands_check.isChecked() == tiles["hands"].switch.isChecked() == window.cfg.hands_visible
+
+
+def test_tile_status_says_what_is_missing(window):
+    """Без модел плочката на волана казва това (оранжево); с модел и вход: показан/скрит и лока."""
+    window.refresh_tiles()
+    assert window.cockpit.tiles["wheel"].status.text().startswith("No model")
+    obj = settings.wheel_obj_path()
+    obj.parent.mkdir(parents=True, exist_ok=True)
+    obj.write_text("v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n", encoding="ascii")
+    window.engine.step(now=1.0)
+    window.visible_check.setChecked(False)
+    window.refresh_tiles()
+    assert window.engine.state.connected   # симулацията по подразбиране е „вход“
+    assert window.cockpit.tiles["wheel"].status.text() == "Hidden in the game"
+    window.visible_check.setChecked(True)
+    window.refresh_tiles()
+    assert window.cockpit.tiles["wheel"].status.text() == f"Shown · {window.lock_spin.value()}° lock"
+    window.hands_check.setChecked(False)
+    window.refresh_tiles()
+    assert window.cockpit.tiles["hands"].status.text() == "Hidden in the game"

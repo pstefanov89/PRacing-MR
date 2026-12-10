@@ -90,6 +90,21 @@ QToolTip {{ background: {RAISED}; color: {TEXT}; border: 1px solid {LINE_STRONG}
 QStatusBar {{ background: {PANEL}; color: {MUTED}; border-top: 1px solid {LINE}; }}
 QStatusBar QLabel {{ color: {MUTED}; }}
 QDialog, QMessageBox, QInputDialog {{ background: {PANEL}; }}
+
+QFrame[role="tile"] {{ background: {RAISED}; border: 1px solid #2A2F37; border-radius: 10px; }}
+QFrame[role="tile"]:hover {{ border-color: #566070; }}
+QFrame[role="tile"][selected="true"] {{ border: 2px solid {ACCENT}; }}
+QFrame[role="tile"][soon="true"] {{ background: transparent; border-style: dashed; }}
+QFrame[role="tile"][soon="true"][selected="true"] {{ border: 2px dashed {ACCENT}; }}
+QFrame[role="tile"] QLabel {{ background: transparent; }}
+QLabel#tileName {{ font-weight: 600; }}
+QFrame[role="tile"][soon="true"] QLabel#tileName {{ color: {MUTED}; }}
+QLabel#tileStatus {{ color: {MUTED}; font-size: 12px; }}
+QLabel#panelTitle {{ font-size: 17px; font-weight: 600; }}
+QPushButton#seg {{ background: transparent; border: 0; border-bottom: 2px solid transparent; border-radius: 0;
+                   padding: 6px 12px; color: {MUTED}; font-weight: 600; }}
+QPushButton#seg:hover {{ color: {TEXT}; }}
+QPushButton#seg:checked {{ color: {TEXT}; border-bottom-color: {ACCENT}; }}
 """
 
 # menu icons: 24x24 stroke paths (drawn in TEXT_2, like the design)
@@ -100,6 +115,16 @@ _ICONS = {
     "model": '<path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z"/><path d="M12 12l8-4.5M12 12v9M12 12L4 7.5"/>',
     "position": '<path d="M12 3v18M3 12h18M8 7l4-4 4 4M8 17l4 4 4-4"/>',
     "controls": '<rect x="3" y="6" width="18" height="12" rx="2"/><path d="M7 10h2M11 10h2M15 10h2M8 14h8"/>',
+    "cockpit": '<circle cx="12" cy="10" r="6"/><circle cx="12" cy="10" r="1.5"/><path d="M6 10h4.5M13.5 10H18'
+               'M5 21l2-4h10l2 4"/>',
+    "view": '<path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
+    "test": '<path d="M5 21V4M5 4h12l-2 4 2 4H5"/>',
+    "shifter": '<circle cx="12" cy="5" r="2.5"/><path d="M12 7.5V17M7 21h10M9 17h6"/>',
+    "buttonbox": '<rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="8" cy="10" r="1.5"/>'
+                 '<circle cx="12" cy="10" r="1.5"/><circle cx="16" cy="10" r="1.5"/><path d="M7 15h10"/>',
+    "pedals": '<rect x="4" y="5" width="5" height="14" rx="1.5"/><rect x="15" y="9" width="5" height="10" rx="1.5"/>',
+    "keyboard": '<rect x="2" y="7" width="15" height="10" rx="2"/><path d="M5 10h1M8 10h1M11 10h1M14 10h0M6 14h8"/>'
+                '<rect x="19" y="9" width="3.5" height="6" rx="1.75"/>',
     "fov": '<path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
 }
 

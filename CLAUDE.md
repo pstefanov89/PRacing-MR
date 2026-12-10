@@ -36,6 +36,7 @@ Windows, Miniconda (препоръчана conda среда), Git Bash и PowerS
 Действия: клавиши `bindings.txt` (слоят) + бутони от уредите (Studio -> ShmBlock.actions, памет v2).
 Каска (`helmet.h`, `helmet.rgba`) най-отгоре; отворът ѝ може да е полето на играта (`fov.txt window`).
 Studio е на английски (10.12); вид „Pit Wall“ (тъмно, меню отляво, оранжев акцент, като сайта на потребителя): `studio/pracing_mr/theme.py`.
+11.12: страници Cockpit (карта на рига + панел на обекта, `cockpit.py`), View, Controls, Test drive (`docs/STUDIO.md`).
 PRacingXR (v0.11.2, слой `XR_APILAYER_PRACINGLAB`): Studio инжектира слоя (копие в `%LOCALAPPDATA%\PRacing-MR\PRacingXR` + HKLM, `layer_install.py`);
 след нов билд потребителят трябва пак да натисне „Инжектирай“, иначе играта ползва старото копие.
 Докато играта държи DLL-а: билд в `build_check` и `PRACING_BUILD_DIR=build_check/Release` за тестовете на стенда. Работят с очилата при включено

@@ -1,7 +1,9 @@
-"""PRacingLab MR Studio: wheel, hands, model, position, controls and field of view (PySide6).
+"""PRacingLab MR Studio: cockpit (wheel, hands...), view, controls, test drive (PySide6).
 
 Стартиране: pracing-studio (или run_studio.bat). Докато студиото работи, ъгълът на волана отива към слоя в играта.
 10.12: нов вид (посока A „Pit Wall“: меню отляво, тъмно, theme.py) и текстовете на английски.
+11.12: четири страници вместо шест таба: Cockpit (обектите на рига; клик = панелът на обекта с Input, Model,
+Position, Visibility; cockpit.py), View (полето и качеството), Controls, Test drive (още няма).
 """
 from __future__ import annotations
 
@@ -19,6 +21,7 @@ from PySide6.QtWidgets import (QAbstractSpinBox, QApplication, QButtonGroup, QCh
 from . import (__version__, game_state, hands, joystick, layer_install, layer_order, layer_quality, model_history,
                model_import, placement, settings, shm, theme, updates, wheel_mesh)
 from .bindings_tab import BindingsTab
+from .cockpit import CockpitPage, ObjectPanel, OBJECTS, section, soon_panel
 from .engine import Engine
 from .fov_tab import FovTab
 from .mesh_view import MeshViewPanel, decimate
@@ -30,9 +33,8 @@ HOTKEYS = ("In-game keys (Ctrl+Alt+... by default, with Shift for finer steps) a
 NO_POSE = "No position yet: press Ctrl+Alt+C in the game to place the model in front of you."
 
 # (key, menu text, page title)
-PAGES = (("wheel", "Wheel", "Wheel input"), ("hands", "Hands", "Hands"), ("model", "Model", "Wheel model"),
-         ("position", "Position", "Position"), ("controls", "Controls", "Controls"),
-         ("fov", "Field of view", "Field of view"))
+PAGES = (("cockpit", "Cockpit", "Cockpit"), ("view", "View", "View"), ("controls", "Controls", "Controls"),
+         ("test", "Test drive", "Test drive"))
 
 
 def front_polygons(mesh: wheel_mesh.Mesh) -> list[np.ndarray]:
@@ -50,6 +52,7 @@ class WheelView(QWidget):
         self.polys: list[np.ndarray] = []
         self.angle = 0.0
         self.extent = 160.0  # мм от центъра до най-далечната точка
+        self.background = theme.PANEL
 
     def set_mesh(self, mesh: wheel_mesh.Mesh | None) -> None:
         self.polys = front_polygons(mesh) if mesh is not None else []
@@ -65,7 +68,7 @@ class WheelView(QWidget):
     def paintEvent(self, _event):
         p = QPainter(self)
         # без сглаждане: иначе между съседните триъгълници личат тънки линии
-        p.fillRect(self.rect(), QColor(theme.PANEL))
+        p.fillRect(self.rect(), QColor(self.background))
         scale = 0.45 * min(self.width(), self.height()) / self.extent
         p.translate(self.width() / 2, self.height() / 2)
         p.rotate(self.angle)  # + = по часовниковата стрелка, както вижда пилотът
@@ -175,9 +178,8 @@ class MainWindow(QMainWindow):
         self.stack = QStackedWidget()
         self.bindings_tab = BindingsTab(self)
         self.fov_tab = FovTab(self)
-        built = {"wheel": self._build_wheel_tab(), "hands": self._build_hands_tab(), "model": self._build_model_tab(),
-                 "position": self._build_pose_tab(), "controls": page(self.bindings_tab),
-                 "fov": page(self.fov_tab)}
+        built = {"cockpit": self._build_cockpit_page(), "view": self._build_view_page(),
+                 "controls": page(self.bindings_tab), "test": self._build_test_page()}
         self.pages: dict[str, QWidget] = {}
         for key, _menu, _title in PAGES:
             self.pages[key] = built[key]
@@ -205,12 +207,13 @@ class MainWindow(QMainWindow):
         self.status = QLabel()
         self.status.setMinimumWidth(100)
         self.statusBar().addWidget(self.status, 1)
-        self.show_page("wheel")
+        self.show_page("cockpit")
 
         self.refresh_devices()
         self._load_into_widgets()
         self.load_mesh_preview()
         self.reload_pose()
+        self.refresh_tiles()
 
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.tick)
@@ -410,9 +413,72 @@ class MainWindow(QMainWindow):
         self.refresh_layer_status("Takes effect the next time the game starts.")
         return True
 
-    # ---------- страница "Wheel" ----------
+    # ---------- страница "Cockpit" ----------
 
-    def _build_wheel_tab(self) -> QWidget:
+    def _build_cockpit_page(self) -> QWidget:
+        self.wheel_view = WheelView()
+        self.wheel_view.setMinimumSize(180, 170)
+        self.wheel_view.background = theme.RAISED   # като плочката
+        panels = {"wheel": ObjectPanel(OBJECTS[0], [
+                      ("Input", self._build_wheel_input()), ("Model", self._build_model_tab()),
+                      ("Position", self._build_pose_tab()), ("Visibility", self._build_wheel_visibility())]),
+                  "hands": ObjectPanel(OBJECTS[1], self._build_hands_tab())}
+        for obj in OBJECTS[2:]:
+            panels[obj.key] = soon_panel(obj)
+        self.cockpit = CockpitPage(panels, {"wheel": self.wheel_view})
+        tiles = self.cockpit.tiles
+        # превключвателят на плочката = „Show ... in the game“ (двупосочно; toggled идва само при промяна)
+        for check, tile in ((self.visible_check, tiles["wheel"]), (self.hands_check, tiles["hands"])):
+            tile.switch.toggled.connect(check.setChecked)
+            check.toggled.connect(tile.switch.setChecked)
+        return self.cockpit
+
+    def refresh_tiles(self) -> None:
+        """Кратко състояние под всяка плочка; оранжево, когато нещо липсва."""
+        t = self.cockpit.tiles
+        s = self.engine.state
+        has_model = model_history.default_files().obj.exists()
+        if not has_model:
+            t["wheel"].set_status("No model: open Model", theme.WARN)
+        elif not s.connected:
+            t["wheel"].set_status("No input: open Input", theme.WARN)
+        elif not self.visible_check.isChecked():
+            t["wheel"].set_status("Hidden in the game")
+        else:
+            t["wheel"].set_status(f"Shown · {self.lock_spin.value()}° lock")
+        if not self.hands_check.isChecked():
+            t["hands"].set_status("Hidden in the game")
+        else:
+            t["hands"].set_status("Shown · " + ("real" if self.hands_mode_combo.currentData() == "passthrough"
+                                                 else "silhouette"))
+
+    def _build_wheel_visibility(self) -> QWidget:
+        game = theme.Card("In the game")
+        self.visible_check = QCheckBox("Show the wheel in the game")
+        self.visible_check.toggled.connect(self.on_visible_changed)
+        game.body.addWidget(self.visible_check)
+        game.body.addWidget(theme.hint("Same as the switch on the wheel tile. Hidden, the game's own wheel is seen."))
+        return section(game)
+
+    def _build_view_page(self) -> QWidget:
+        q = theme.Card("Quality of our layer")
+        self.layer_msaa_combo = QComboBox()
+        for m in layer_quality.MSAA:
+            self.layer_msaa_combo.addItem("off" if m == 1 else f"{m}x", m)
+        self.layer_msaa_combo.currentIndexChanged.connect(self.on_layer_quality_changed)
+        q.body.addWidget(field("Edge smoothing (MSAA) for the wheel and hands", self.layer_msaa_combo))
+        q.body.addWidget(theme.hint("Lower saves a little GPU (the cost is in layer.log: “our layer cost”). "
+                                    "Applies after a game restart."))
+        return page(column(self.fov_tab, q))
+
+    def _build_test_page(self) -> QWidget:
+        card = theme.Card("Coming soon")
+        card.body.addWidget(theme.hint(
+            "Try your cockpit without a game: you sit in a virtual cockpit with your wheel, hands and the other "
+            "objects, and set everything up there."))
+        return page(column(card), column(), stretch=[3, 2])
+
+    def _build_wheel_input(self) -> QWidget:
         src = theme.Card("Input device")
         self.source_combo = QComboBox()
         self.source_combo.currentIndexChanged.connect(self.on_source_changed)
@@ -446,34 +512,20 @@ class MainWindow(QMainWindow):
         self.lock_spin.valueChanged.connect(self.on_calibration_changed)
         cal.body.addWidget(field("Lock-to-lock", self.lock_spin))
         cal.body.addWidget(theme.hint("As set on the wheel base (Fanatec: SEN in the menu or Fanatec App). Zero is "
-                                      "the middle of the axis."))
-
-        game = theme.Card("In the game")
-        self.visible_check = QCheckBox("Show the wheel in the game")
-        self.visible_check.toggled.connect(self.on_visible_changed)
-        game.body.addWidget(self.visible_check)
-        self.layer_msaa_combo = QComboBox()
-        for m in layer_quality.MSAA:
-            self.layer_msaa_combo.addItem("off" if m == 1 else f"{m}x", m)
-        self.layer_msaa_combo.currentIndexChanged.connect(self.on_layer_quality_changed)
-        game.body.addWidget(field("Edge smoothing (MSAA) for the wheel and hands", self.layer_msaa_combo))
-        game.body.addWidget(theme.hint("Lower saves a little GPU (the cost is in layer.log: “our layer cost”). "
-                                       "Applies after a game restart."))
-
-        preview = theme.Card()
-        self.wheel_view = WheelView()
-        preview.body.addWidget(self.wheel_view, 1)
+                                      "the middle of the axis. Turn the wheel: the one on the map turns with it."))
         self.angle_label = theme.hint("")
-        preview.body.addWidget(self.angle_label)
-        return page(column(src, cal, game), column(preview, stretch_end=False))
+        cal.body.addWidget(self.angle_label)
+        return section(src, cal)
 
-    # ---------- страница "Hands" ----------
+    # ---------- обект "Hands" ----------
 
-    def _build_hands_tab(self) -> QWidget:
-        box = theme.Card("Hand tracking (from the headset)")
+    def _build_hands_tab(self) -> list[tuple[str, QWidget]]:
+        vis = theme.Card("In the game")
         self.hands_check = QCheckBox("Show the hands in the game")
         self.hands_check.toggled.connect(self.on_hands_visible_changed)
-        box.body.addWidget(self.hands_check)
+        vis.body.addWidget(self.hands_check)
+        vis.body.addWidget(theme.hint("From the headset's hand tracking. Same as the switch on the hands tile."))
+        box = theme.Card("Tracking")
         self.hands_mode_combo = QComboBox()
         self.hands_mode_combo.addItem("Real hands (from the camera)", "passthrough")
         self.hands_mode_combo.addItem("Silhouette (like on Quest)", "silhouette")
@@ -506,7 +558,7 @@ class MainWindow(QMainWindow):
         grid.addWidget(field("Fill inside", self.hands_opacity_spin), 0, 1)
         look.body.addLayout(grid)
         look.body.addWidget(theme.hint("Only for the silhouette: the real hands come from the camera."))
-        return page(column(box, look), column(), stretch=[3, 2])
+        return [("Look", section(box, look)), ("Visibility", section(vis))]
 
     def refresh_devices(self) -> None:
         self.devices = joystick.list_devices(self.engine.api)
@@ -642,7 +694,7 @@ class MainWindow(QMainWindow):
         if c.isValid():
             self.set_hands_color((c.red(), c.green(), c.blue()))
 
-    # ---------- страница "Model" ----------
+    # ---------- обект "Wheel": Model ----------
 
     def _build_model_tab(self) -> QWidget:
         """10.12 (потребителят): Studio не прави модели, само внася готов (скан, CAD) с мащаб, изглаждане и ореол."""
@@ -687,7 +739,8 @@ class MainWindow(QMainWindow):
         for i, (cap, w, tip) in enumerate(cells):
             grid.addWidget(field(cap, w, tip), i // 2, i % 2)
         form.body.addLayout(grid)
-        self.auto_orient_check = QCheckBox("Find the face automatically (else the file axes: x right, y up, z to you)")
+        self.auto_orient_check = QCheckBox("Find the face automatically")
+        self.auto_orient_check.setToolTip("Else the file axes: x right, y up, z to you.")
         self.auto_orient_check.toggled.connect(self.on_model_option)
         form.body.addWidget(self.auto_orient_check)
         self.flip_check = QCheckBox("Flip front / back")
@@ -715,6 +768,7 @@ class MainWindow(QMainWindow):
         form.body.addLayout(buttons)
 
         preview = theme.Card()
+        preview.setMinimumHeight(340)
         self.model_view = MeshViewPanel()
         preview.body.addWidget(self.model_view, 1)
         info = QHBoxLayout()
@@ -725,7 +779,7 @@ class MainWindow(QMainWindow):
         preview.body.addLayout(info)
         preview.body.addWidget(self.model_state)
         self.importer = model_import.Importer()
-        return page(column(form), column(preview, stretch_end=False), stretch=[5, 6])
+        return section(preview, form)
 
     def on_browse_model(self) -> None:
         exts = " ".join("*" + e for e in model_import.EXTENSIONS)
@@ -821,7 +875,7 @@ class MainWindow(QMainWindow):
             self._model_state("Restored the previous model and its position (Back again = undo).", theme.OK)
         return what
 
-    # ---------- страница "Position" ----------
+    # ---------- обект "Wheel": Position ----------
 
     def _build_pose_tab(self) -> QWidget:
         box = theme.Card("Model position in the room")
@@ -860,13 +914,12 @@ class MainWindow(QMainWindow):
             "same position and the wheel comes back exactly there, also after the headset was taken off. Put "
             "Recenter (Controls) on the same wheel button you use to recenter the game: one press, both in place. "
             "The wheel stays fixed in the room between recenters; moving your head does not move it."))
-        self.recenter_auto_check = QCheckBox("Also when the headset recenters (hold the Meta button, or putting it "
-                                             "back on)")
+        self.recenter_auto_check = QCheckBox("Also when the headset recenters")
         self.recenter_auto_check.toggled.connect(self.on_recenter_auto_changed)
         rc.body.addWidget(self.recenter_auto_check)
-        rc.body.addWidget(theme.hint("Turn this off if you often put the headset on away from the seat. Applies "
-                                     "after a game restart."))
-        return page(column(box), column(rc), stretch=[3, 2])
+        rc.body.addWidget(theme.hint("Holding the Meta button, or putting the headset back on. Turn this off if you "
+                                     "often put it on away from the seat. Applies after a game restart."))
+        return section(rc, box)
 
     def on_recenter_auto_changed(self, on: bool) -> None:
         if not self._loading:
@@ -967,6 +1020,7 @@ class MainWindow(QMainWindow):
             self.restart_banner.hide()  # играта е затворена: при следващото пускане всичко важи
             self._restart_items.clear()
         self.game_pill.setText(self.game_text())
+        self.refresh_tiles()
         layer = self._layer_status()
         self.status.setText(layer)
         try:
