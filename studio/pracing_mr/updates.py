@@ -49,6 +49,16 @@ def fetch_latest(timeout: float = TIMEOUT_S) -> dict:
         return json.loads(r.read().decode("utf-8"))
 
 
+def check_now(current: str, fetch=fetch_latest) -> tuple[str, Release | None]:
+    """11.12: ръчната проверка (About) иска и „нямаш по-нова“, и „не стана“: ("new", релийз) / ("latest", None) /
+    ("error", None)."""
+    try:
+        rel = newer(fetch(), current)
+    except Exception:  # noqa: BLE001 - без интернет, лимит на API...
+        return "error", None
+    return ("new", rel) if rel else ("latest", None)
+
+
 def check_async(current: str, on_result, fetch=fetch_latest) -> threading.Thread:
     """on_result(Release | None) от фоновата нишка (GUI-то само запомня, показва го таймерът)."""
     def run():

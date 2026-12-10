@@ -154,3 +154,26 @@ def test_enclosing_circle():
     sq = np.array([[0, 0], [2, 0], [2, 2], [0, 2]])
     (cx, cy), r = mi.enclosing_circle(sq)
     assert np.allclose([cx, cy, r], [1, 1, np.sqrt(2)])
+
+
+def test_halo_outside_and_in_the_openings_are_separate():
+    """11.12 (потребителят): ореолът навън не „изпилва“ спиците; отворите имат своя настройка.
+    Рим 330/260 мм със спица и главина: навън +5 -> диаметърът +10, вътрешният ръб на място; в отворите +5 ->
+    вътрешният ръб 5 мм навътре, диаметърът същият; -3 -> отворите по-големи."""
+    ring = trimesh.creation.annulus(0.13, 0.165, 0.03)
+    m = trimesh.util.concatenate([ring, trimesh.creation.box((0.27, 0.03, 0.03)), trimesh.creation.cylinder(0.04, 0.03)])
+    V, F = m.vertices * 1000, m.faces
+
+    def measure(**kw):
+        v = mi.build(V, F, mi.ImportOptions(size_mm=330, smooth_mm=0, auto_orient=False, **kw)).mesh.vertices * 1000
+        r = np.hypot(v[:, 0], v[:, 1])
+        top = (np.abs(v[:, 0]) < 10) & (v[:, 1] > 60)       # горе, далеч от спицата
+        return r.max() * 2, r[top].min()
+
+    d0, i0 = measure(margin_mm=0)
+    d, i = measure(margin_mm=5)
+    assert d == pytest.approx(d0 + 10, abs=1.5) and i == pytest.approx(i0, abs=0.5)
+    d, i = measure(margin_mm=0, inner_mm=5)
+    assert d == pytest.approx(d0, abs=0.5) and i == pytest.approx(i0 - 5, abs=1.0)
+    d, i = measure(margin_mm=0, inner_mm=-3)
+    assert d == pytest.approx(d0, abs=0.5) and i == pytest.approx(i0 + 3, abs=1.0)

@@ -22,6 +22,7 @@ class RigObject:
     name: str
     ready: bool          # False = coming soon (tile dimmed, no switch, no sections)
     blurb: str = ""      # for the coming-soon panel
+    compact: bool = False  # 11.12: малка плочка (клавиатура, мишка, лост)
 
 
 OBJECTS = (
@@ -31,7 +32,8 @@ OBJECTS = (
               "Its own 3D model, linked to the wheel, so it moves with it when you recenter. Usually on the other "
               "side of the wheel from the shifter."),
     RigObject("shifter", "Shifter", False,
-              "Always visible while you drive a manual car; turned on and off here or with a wheel button."),
+              "Always visible while you drive a manual car; turned on and off here or with a wheel button.",
+              compact=True),
     # 11.12 (потребителят): не само педалите, а и ти със седалката: играта маха тялото, когато ръцете и воланът са
     # скрити, и надолу няма крака
     RigObject("legs", "Legs & pedals", False,
@@ -39,15 +41,16 @@ OBJECTS = (
               "(like Desk Portal in Virtual Desktop). Look down and you see yourself, not an empty seat."),
     RigObject("keyboard", "Keyboard", False,
               "Your own 3D model, or a box drawn with the controllers. Shown only when your hand comes near, so it "
-              "is out of the way in a race."),
+              "is out of the way in a race.", compact=True),
     RigObject("mouse", "Mouse", False,
               "A box drawn with the controllers, a bit bigger than the mouse (the mouse itself is not tracked). "
-              "Shown only when your hand comes near."),
+              "Shown only when your hand comes near.", compact=True),
 )
 
 # where the tiles sit on the map (row, column, row span, column span): roughly as seen from the seat
-MAP = {"buttonbox": (0, 0, 1, 1), "wheel": (0, 1, 2, 1), "keyboard": (0, 2, 1, 1),
-       "hands": (1, 0, 1, 1), "mouse": (1, 2, 1, 1), "legs": (2, 1, 1, 1), "shifter": (2, 2, 1, 1)}
+# 11.12 (потребителят): ръцете горе вляво, button box горе вдясно, клавиатурата под ръцете
+MAP = {"hands": (0, 0, 1, 1), "wheel": (0, 1, 2, 1), "buttonbox": (0, 2, 1, 1),
+       "keyboard": (1, 0, 1, 1), "mouse": (1, 2, 1, 1), "legs": (2, 1, 1, 1), "shifter": (2, 2, 1, 1)}
 
 
 class Switch(QAbstractButton):
@@ -91,6 +94,8 @@ class ObjectTile(QFrame):
         # ширината идва от колоната на картата (2:3:2), не от дължината на името
         self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         self.setMinimumWidth(210 if extra is not None else 128)
+        if obj.compact:
+            self.setMaximumHeight(92)
         lay = QVBoxLayout(self)
         lay.setContentsMargins(14, 12, 14, 12)
         lay.setSpacing(6)
@@ -254,10 +259,12 @@ class CockpitPage(QWidget):
             t = ObjectTile(obj, extras.get(obj.key))
             t.clicked.connect(self.select)
             r, c, rs, cs = MAP[obj.key]
-            grid.addWidget(t, r, c, rs, cs)
+            grid.addWidget(t, r, c, rs, cs, Qt.AlignTop if obj.compact else Qt.Alignment())
             self.tiles[obj.key] = t
         for c in range(3):
             grid.setColumnStretch(c, 3 if c == 1 else 2)
+        for r, s in enumerate((3, 1, 2)):
+            grid.setRowStretch(r, s)
         map_card.body.addLayout(grid, 1)
         map_card.body.addWidget(theme.hint("Click an object to set it up. The switch shows or hides it in the game. "
                                            "The map is only a sketch: put things where they are on your rig in "

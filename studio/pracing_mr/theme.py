@@ -101,6 +101,7 @@ QLabel#tileName {{ font-weight: 600; }}
 QFrame[role="tile"][soon="true"] QLabel#tileName {{ color: {MUTED}; }}
 QLabel#tileStatus {{ color: {MUTED}; font-size: 12px; }}
 QLabel#panelTitle {{ font-size: 17px; font-weight: 600; }}
+QLabel#aboutTitle {{ font-size: 24px; font-weight: 700; }}
 QPushButton#seg {{ background: transparent; border: 0; border-bottom: 2px solid transparent; border-radius: 0;
                    padding: 6px 12px; color: {MUTED}; font-weight: 600; }}
 QPushButton#seg:hover {{ color: {TEXT}; }}
@@ -118,6 +119,7 @@ _ICONS = {
     "cockpit": '<circle cx="12" cy="10" r="6"/><circle cx="12" cy="10" r="1.5"/><path d="M6 10h4.5M13.5 10H18'
                'M5 21l2-4h10l2 4"/>',
     "view": '<path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
+    "about": '<circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.5"/>',
     "test": '<path d="M5 21V4M5 4h12l-2 4 2 4H5"/>',
     "shifter": '<circle cx="12" cy="5" r="2.5"/><path d="M12 7.5V17M7 21h10M9 17h6"/>',
     "buttonbox": '<rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="8" cy="10" r="1.5"/>'
@@ -203,7 +205,7 @@ class Card(QFrame):
         self.body = QVBoxLayout(self)
         self.body.setContentsMargins(20, 18, 20, 20)
         self.body.setSpacing(12)
+        self.title_label = QLabel(title)
+        self.title_label.setObjectName("cardTitle")
         if title:
-            t = QLabel(title)
-            t.setObjectName("cardTitle")
-            self.body.addWidget(t)
+            self.body.addWidget(self.title_label)

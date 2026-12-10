@@ -19,8 +19,8 @@ from . import theme, wheel_mesh
 KEY = np.array([255.0, 0.0, 255.0])   # цветът на ключа (магента)
 BG = QColor(theme.PANEL)               # фонът на картите (10.12, тъмната тема)
 
-# готови гледни точки (yaw, pitch в градуси): от седалката = малко отгоре, както пилотът гледа волана
-VIEWS = {"seat": (0.0, -18.0), "front": (0.0, 0.0), "side": (-90.0, 0.0), "top": (0.0, -89.0)}
+# готови гледни точки (yaw, pitch в градуси); 11.12 (потребителят): от седалката = леко отдолу (беше отгоре)
+VIEWS = {"seat": (0.0, 15.0), "front": (0.0, 0.0), "side": (-90.0, 0.0), "top": (0.0, -89.0)}
 
 
 def decimate(v: np.ndarray, f: np.ndarray, max_faces: int = 15000) -> tuple[np.ndarray, np.ndarray]:
@@ -47,16 +47,29 @@ def rotation(yaw_deg: float, pitch_deg: float) -> np.ndarray:
     return Rx @ Ry
 
 
-def project(v: np.ndarray, f: np.ndarray, yaw: float, pitch: float, cull: bool = False):
+def vertex_normals(v: np.ndarray, f: np.ndarray) -> np.ndarray:
+    """Нормала във всеки връх: средното на триъгълниците около него (по площ)."""
+    t = v[f]
+    n = np.cross(t[:, 1] - t[:, 0], t[:, 2] - t[:, 0])
+    vn = np.zeros_like(v, dtype=float)
+    for k in range(3):
+        np.add.at(vn, f[:, k], n)
+    return vn / (np.linalg.norm(vn, axis=1, keepdims=True) + 1e-12)
+
+
+def project(v: np.ndarray, f: np.ndarray, yaw: float, pitch: float, cull: bool = False, vn: np.ndarray | None = None):
     """-> (2D точки в мм, ред на рисуване отзад напред, яркост на всеки триъгълник 0..1). cull: без обърнатите
-    назад (затворен меш с нормали навън: не се виждат, а рисуването е бавно)."""
-    p = v @ rotation(yaw, pitch).T
+    назад (затворен меш с нормали навън: не се виждат, а рисуването е бавно). vn: нормалите във върховете
+    (11.12: меко осветяване, иначе грубото опростяване за гледане личи като гранки, а в играта ги няма)."""
+    R = rotation(yaw, pitch)
+    p = v @ R.T
     tri = p[f]
     n = np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0])
     n /= np.linalg.norm(n, axis=1, keepdims=True) + 1e-12
     light = np.array([-0.35, 0.5, 0.8])
     light /= np.linalg.norm(light)
-    shade = 0.45 + 0.55 * np.abs(n @ light)
+    lit = n if vn is None else (vn @ R.T)[f].mean(axis=1)
+    shade = 0.45 + 0.55 * np.abs(lit @ light)
     order = np.argsort(tri[:, :, 2].mean(axis=1))      # z към камерата: най-малкото е най-далеч
     if cull:
         order = order[n[order, 2] > 0]
@@ -64,7 +77,7 @@ def project(v: np.ndarray, f: np.ndarray, yaw: float, pitch: float, cull: bool =
 
 
 class MeshView3D(QWidget):
-    """Ляв бутон: върти; колелце: мащаб; двоен клик: от седалката."""
+    """Ляв бутон: върти; десен (или среден): мести; колелце: мащаб; двоен клик: от седалката."""
 
     def __init__(self, parent=None, max_faces: int = 40000, drag_faces: int = 10000):
         super().__init__(parent)
@@ -80,6 +93,9 @@ class MeshView3D(QWidget):
         self.extent = 0.17
         self.info = ""
         self._drag = None
+        self.pan = QPointF(0, 0)          # 11.12: отместване на картинката (пиксели), десният бутон
+        self.vn = self.v
+        self.coarse_vn = self.v
 
     # --- данни ---
     def set_mesh(self, mesh: wheel_mesh.Mesh | None, info: str = "") -> None:
@@ -94,25 +110,32 @@ class MeshView3D(QWidget):
             vol = float(np.einsum("ij,ij->i", t[:, 0], np.cross(t[:, 1], t[:, 2])).sum()) / 6
             self.closed = vol > 0
             self.coarse = decimate(self.v, self.f, self.drag_faces)
+        self.vn = vertex_normals(self.v, self.f) if len(self.f) else self.v
+        self.coarse_vn = vertex_normals(*self.coarse) if len(self.coarse[1]) else self.coarse[0]
         self.info = info
         self.update()
 
     def set_view(self, name: str) -> None:
         self.yaw, self.pitch = VIEWS[name]
         self.zoom = 1.0
+        self.pan = QPointF(0, 0)
         self.update()
 
     # --- мишка ---
     def mousePressEvent(self, e):
-        self._drag = (e.position(), self.yaw, self.pitch)
+        moving = e.button() in (Qt.RightButton, Qt.MiddleButton)
+        self._drag = (e.position(), self.yaw, self.pitch, QPointF(self.pan), moving)
 
     def mouseMoveEvent(self, e):
         if self._drag is None:
             return
-        p0, y0, x0 = self._drag
+        p0, y0, x0, pan0, moving = self._drag
         d = e.position() - p0
-        self.yaw = y0 + d.x() * 0.5
-        self.pitch = max(-89.0, min(89.0, x0 - d.y() * 0.5))
+        if moving:
+            self.pan = pan0 + d
+        else:
+            self.yaw = y0 + d.x() * 0.5
+            self.pitch = max(-89.0, min(89.0, x0 - d.y() * 0.5))
         self.update()
 
     def mouseReleaseEvent(self, e):
@@ -130,11 +153,13 @@ class MeshView3D(QWidget):
     def paintEvent(self, _e):
         p = QPainter(self)
         p.fillRect(self.rect(), BG)
-        V, Fc = self.coarse if self._drag is not None else (self.v, self.f)
+        dragging = self._drag is not None
+        V, Fc = self.coarse if dragging else (self.v, self.f)
         if len(Fc):
-            xy, order, shade = project(V, Fc, self.yaw, self.pitch, cull=self.closed)
+            xy, order, shade = project(V, Fc, self.yaw, self.pitch, cull=self.closed,
+                                       vn=self.coarse_vn if dragging else self.vn)
             s = 0.45 * min(self.width(), self.height()) / self.extent * self.zoom
-            cx, cy = self.width() / 2, self.height() / 2
+            cx, cy = self.width() / 2 + self.pan.x(), self.height() / 2 + self.pan.y()
             sx, sy = cx + xy[:, 0] * s, cy - xy[:, 1] * s
             cols = np.clip(KEY[None, :] * shade[:, None], 0, 255).astype(int)
             for i in order:
@@ -153,7 +178,7 @@ class MeshView3D(QWidget):
             p.setPen(QColor(220, 220, 220))
             p.drawText(self.rect(), Qt.AlignCenter, "no model")
         p.setPen(QColor(235, 235, 235))
-        p.drawText(10, 20, "drag: rotate   wheel: zoom   double-click: driver's view")
+        p.drawText(10, 20, "left drag: rotate   right drag: move   wheel: zoom   double-click: driver's view")
         if self.info:
             p.drawText(10, self.height() - 10, self.info)
 

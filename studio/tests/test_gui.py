@@ -105,7 +105,8 @@ def test_import_writes_proposal_then_apply(window, tmp_path):
     window.auto_orient_check.setChecked(False)
     assert window.on_import()
     # нов модел е предложение; в играта (wheel.obj) отива чак с „Приложи“
-    assert not settings.wheel_obj_path().exists() and window.apply_button.isEnabled()
+    # 11.12: „Apply to game“ стана „Save to game“ (същото: прегледът отива в играта)
+    assert not settings.wheel_obj_path().exists() and window.save_model_button.isEnabled()
     assert "NOT in the game" in window.model_state.text()
     import re
     info = window.mesh_info.text()
@@ -113,7 +114,8 @@ def test_import_writes_proposal_then_apply(window, tmp_path):
     assert "triangles" in info and abs(scale - 310 / 33) < 1e-3   # 310 мм / 33 см
     assert len(window.model_view.view.f) and not window.wheel_view.polys  # Волан = моделът в играта (още няма)
     assert window.on_apply_model()
-    assert settings.wheel_obj_path().exists() and window.wheel_view.polys and not window.apply_button.isEnabled()
+    assert settings.wheel_obj_path().exists() and window.wheel_view.polys and not window.save_model_button.isEnabled()
+    assert window.cfg.model_live == window.cfg.model and not window.model_form.title_label.text().endswith("*")
     m = window.cfg.model
     assert (m.size_mm, m.axis_y_mm, m.auto_orient) == (310, -12, False)
     v = wheel_mesh.read_obj(settings.wheel_obj_path()).vertices * 1000
@@ -143,7 +145,7 @@ def test_import_reports_bad_file(window, tmp_path):
     assert not window.on_import() and "Choose the model file" in window.mesh_info.text()
     window.model_path_edit.setText(str(tmp_path / "missing.obj"))
     assert not window.on_import()
-    assert window.mesh_info.text().startswith("Error") and not window.apply_button.isEnabled()
+    assert window.mesh_info.text().startswith("Error") and not window.save_model_button.isEnabled()
 
 
 def test_pracingxr_buttons(window, monkeypatch):
@@ -455,7 +457,8 @@ def test_recenter_auto_writes_layer_txt(window):
 def test_cockpit_page_tiles_and_panels(window):
     """11.12: Cockpit = карта с обектите + панелът на избрания; четири страници вместо шест таба."""
     from pracing_mr import gui
-    assert [k for k, _m, _t in gui.PAGES] == ["cockpit", "view", "controls", "test"]
+    # 11.12: и About (потребителят: проверка за обновление и за автора)
+    assert [k for k, _m, _t in gui.PAGES] == ["cockpit", "view", "controls", "test", "about"]
     c = window.cockpit
     assert c.selected == "wheel" and list(c.panels["wheel"].buttons) == ["Input", "Model", "Position", "Visibility"]
     assert c.tiles["wheel"].isAncestorOf(window.wheel_view)   # живият волан е в плочката
@@ -522,3 +525,58 @@ def test_names_from_the_user(window):
     assert window.fov_tab.gaze_box.findChild(type(window.fov_tab.gaze_check)).text().startswith("Emulate eye tracking")
     assert "legs" in window.cockpit.tiles and window.cockpit.tiles["legs"].obj.name == "Legs & pedals"
     assert {"keyboard", "mouse"} <= set(window.cockpit.tiles)
+
+
+def test_model_change_shows_star_and_revert_brings_back(window, tmp_path):
+    """11.12 (потребителят): промениш нещо -> звездичка, Save / Revert; Revert връща настройките на модела в играта."""
+    window.model_path_edit.setText(str(ring_file(tmp_path)))
+    window.on_model_option()
+    window.size_spin.setValue(300)
+    assert window.on_save_model() and settings.wheel_obj_path().exists()
+    assert not window.model_form.title_label.text().endswith("*") and not window.revert_model_button.isEnabled()
+    window.size_spin.setValue(350)           # промяна: звездичка, прегледът ще се построи сам (таймер)
+    assert window.model_form.title_label.text().endswith("*") and window.revert_model_button.isEnabled()
+    assert window.preview_timer.isActive()
+    window.start_preview()
+    assert window._build is not None
+    window.poll_preview(wait=True)
+    assert model_history_files().has_new()   # прегледът е построен във фона, още не е в играта
+    window.on_revert_model()
+    assert window.size_spin.value() == 300 and not model_history_files().has_new()
+    assert not window.model_form.title_label.text().endswith("*")
+
+
+def model_history_files():
+    from pracing_mr import model_history
+    return model_history.default_files()
+
+
+def test_smoothing_is_percent(window):
+    """11.12: изглаждането е в %; 100 % = SMOOTH_MAX_MM, пази се в мм (старите настройки остават)."""
+    from pracing_mr import gui
+    window.smooth_spin.setValue(50)
+    assert window.model_settings_from_widgets().smooth_mm == gui.SMOOTH_MAX_MM / 2
+    m = window.model_settings_from_widgets()
+    m.smooth_mm = 3.0
+    window._model_into_widgets(m)
+    assert window.smooth_spin.value() == 75
+
+
+def test_check_for_updates_says_all_three(window):
+    from pracing_mr import __version__
+    major, minor, patch = (int(x) for x in __version__.split("."))
+    assert window.on_check_updates(fetch=lambda: {"tag_name": f"v{major}.{minor + 1}.0", "html_url": "u"}) == "new"
+    assert "is out" in window.update_result.text() and not window.update_button.isHidden()
+    assert window.on_check_updates(fetch=lambda: {"tag_name": f"v{__version__}"}) == "latest"
+    assert "latest" in window.update_result.text()
+
+    def fail():
+        raise OSError("offline")
+    assert window.on_check_updates(fetch=fail) == "error"
+
+
+def test_map_places_from_the_user(window):
+    """11.12: ръцете горе вляво, button box горе вдясно, клавиатурата под ръцете; малки клавиатура, мишка, лост."""
+    from pracing_mr.cockpit import MAP, OBJECTS
+    assert MAP["hands"][:2] == (0, 0) and MAP["buttonbox"][:2] == (0, 2) and MAP["keyboard"][:2] == (1, 0)
+    assert {o.key for o in OBJECTS if o.compact} == {"keyboard", "mouse", "shifter"}

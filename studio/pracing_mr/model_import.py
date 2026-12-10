@@ -3,7 +3,9 @@
 10.12 (потребителят): Studio не прави модели, само внася готов. Настройките:
 - размер: външният диаметър (най-малкият кръг около волана, гледан отпред); файлът може да е в м, мм, см или без единици;
 - изглаждане: маха стъпалата и дребния шум от скана (мм);
-- ореол: моделът е толкова по-голям навън (покрива разминаването с камерата); минус = навътре;
+- ореол: моделът е толкова по-голям навън (покрива разминаването с камерата); минус = навътре. 11.12 (потребителят):
+  само по външния ръб; отворите между спиците (и вътрешният ръб на рима) имат своя настройка (inner_mm, 0 = не се
+  пипат), иначе ореолът „изпилва“ спиците;
 - дълбочина: само толкова от лицето назад (отрязва базата, бързата връзка);
 - ориентация: сама (z по най-тънката посока, хъбът отзад) или както е във файла; обръщане и завъртане.
 
@@ -32,7 +34,8 @@ MAX_SAMPLES = 4_000_000
 class ImportOptions:
     size_mm: float = 330.0      # външният диаметър
     smooth_mm: float = 1.0      # 0 = без изглаждане
-    margin_mm: float = 2.0      # ореол навън (минус = навътре)
+    margin_mm: float = 2.0      # ореол по външния ръб (минус = навътре)
+    inner_mm: float = 0.0       # ореол в отворите между спиците (+ = отворите по-малки, минус = по-големи)
     depth_mm: float = 0.0       # 0 = целият модел (до MAX_DEPTH_MM)
     auto_orient: bool = True    # False: осите от файла (x надясно, y нагоре, +z към пилота)
     flip: bool = False          # отпред <-> отзад
@@ -197,19 +200,37 @@ def solid(P: np.ndarray, F: np.ndarray, depth_mm: float) -> tuple[np.ndarray, np
     return occ, lo
 
 
-def surface(occ: np.ndarray, lo: np.ndarray, margin_mm: float, smooth_mm: float) -> tuple[np.ndarray, np.ndarray]:
+def halo(occ: np.ndarray, outer_mm: float, inner_mm: float) -> np.ndarray:
+    """Ореолът поотделно: по външния ръб (гледано отпред) и в отворите (между спиците, вътрешният ръб на рима).
+    Отпред = по z (ос 2). Растежът е 3D, но само в колоните (x, y) от своята област; свиването е по (x, y)."""
+    from scipy import ndimage
+    sil = occ.any(axis=2)
+    filled = ndimage.binary_fill_holes(sil)
+    regions = ((~filled, outer_mm), (filled & ~sil, inner_mm))      # навън; отворите
+    grow = max(outer_mm, inner_mm, 0.0)
+    near = ndimage.distance_transform_edt(~occ) if grow > 0 else None
+    out = occ.copy()
+    for region, mm in regions:
+        if mm > 0:
+            out |= (near <= mm / VOX) & region[:, :, None]
+        elif mm < 0 and region.any():
+            cut = ndimage.distance_transform_edt(~region) <= -mm / VOX   # (x, y) до -mm от областта
+            out &= ~cut[:, :, None]
+    if not out.any():                            # нищо не остава: без свиване
+        return occ
+    return out
+
+
+def surface(occ: np.ndarray, lo: np.ndarray, margin_mm: float, smooth_mm: float,
+            inner_mm: float = 0.0) -> tuple[np.ndarray, np.ndarray]:
     """Кубчетата -> триъгълници (мм) с ореола и изглаждането."""
     from scipy import ndimage
     from skimage import measure
-    pad = int(math.ceil((max(margin_mm, 0.0) + 3 * smooth_mm) / VOX)) + 2
+    pad = int(math.ceil((max(margin_mm, inner_mm, 0.0) + 3 * smooth_mm) / VOX)) + 2
     occ = np.pad(occ, pad)
     lo = lo - pad * VOX
-    if margin_mm > 0:
-        occ = ndimage.distance_transform_edt(~occ) <= margin_mm / VOX
-    elif margin_mm < 0:
-        thin = ndimage.distance_transform_edt(occ) > -margin_mm / VOX
-        if thin.any():                           # навътре нищо не остава: без свиване
-            occ = thin
+    if margin_mm or inner_mm:
+        occ = halo(occ, margin_mm, inner_mm)
     field = occ.astype(np.float32)
     if smooth_mm > 0:
         field = ndimage.gaussian_filter(field, smooth_mm / VOX)
@@ -224,7 +245,7 @@ def build(V: np.ndarray, F: np.ndarray, opt: ImportOptions) -> ImportResult:
         raise ValueError("the size must be above 0")
     P, scale, depth = place(V, F, opt)
     occ, lo = solid(P, F, opt.depth_mm)
-    v, f = surface(occ, lo, opt.margin_mm, opt.smooth_mm)
+    v, f = surface(occ, lo, opt.margin_mm, opt.smooth_mm, opt.inner_mm)
     v = v - [opt.axis_x_mm, opt.axis_y_mm, 0.0]
     v, f = wheel_mesh.simplify(v / 1000.0, f, GAME_CELL_MM / 1000.0)
     return ImportResult(wheel_mesh.Mesh(v, f), scale, depth)

@@ -30,11 +30,12 @@ from .settings import StudioSettings
 KEY_COLOR = QColor(128, 0, 128)
 HOTKEYS = ("In-game keys (Ctrl+Alt+... by default, with Shift for finer steps) and buttons on the wheel or a button "
            "box are set on the Controls page.")
+SMOOTH_MAX_MM = 4.0   # 11.12: 100 % изглаждане; над ~3-4 мм крайният модел не се променя (опростяването на 3 мм)
 NO_POSE = "No position yet: press Ctrl+Alt+C in the game to place the model in front of you."
 
 # (key, menu text, page title)
 PAGES = (("cockpit", "Cockpit view", "Cockpit view"), ("view", "Image & performance", "Image & performance"),
-         ("controls", "Controls", "Controls"), ("test", "Test drive", "Test drive"))
+         ("controls", "Controls", "Controls"), ("test", "Test drive", "Test drive"), ("about", "About", "About"))
 
 
 def front_polygons(mesh: wheel_mesh.Mesh) -> list[np.ndarray]:
@@ -179,7 +180,8 @@ class MainWindow(QMainWindow):
         self.bindings_tab = BindingsTab(self)
         self.fov_tab = FovTab(self)
         built = {"cockpit": self._build_cockpit_page(), "view": self._build_view_page(),
-                 "controls": page(self.bindings_tab), "test": self._build_test_page()}
+                 "controls": page(self.bindings_tab), "test": self._build_test_page(),
+                 "about": self._build_about_page()}
         self.pages: dict[str, QWidget] = {}
         for key, _menu, _title in PAGES:
             self.pages[key] = built[key]
@@ -213,6 +215,9 @@ class MainWindow(QMainWindow):
         self._load_into_widgets()
         self.load_mesh_preview()
         self.reload_pose()
+        if self.cfg.model_live is None and model_history.default_files().obj.exists():
+            self.cfg.model_live = self.model_settings_from_widgets()   # 11.12: до тогава не се пазеше: последните
+        self.refresh_model_buttons()
         self.refresh_tiles()
 
         self.timer = QTimer(self)
@@ -479,6 +484,74 @@ class MainWindow(QMainWindow):
             "objects, and set everything up there. The same cockpit will be the picture on Image & performance."))
         return page(column(card), column(), stretch=[3, 2])
 
+    # ---------- страница "About" ----------
+
+    def _build_about_page(self) -> QWidget:
+        """11.12 (потребителят): за приложението и за автора; проверка за нова версия на ръка."""
+        hero = theme.Card()
+        top = QHBoxLayout()
+        top.setSpacing(18)
+        logo = QLabel()
+        pm = theme.emblem(84)
+        if not pm.isNull():
+            logo.setPixmap(pm)
+        names = QVBoxLayout()
+        names.setSpacing(4)
+        title = QLabel(f'PRacing <span style="color: {theme.BLUE}">MR</span> Studio')
+        title.setObjectName("aboutTitle")
+        names.addWidget(title)
+        names.addWidget(theme.role(QLabel(f"Version {__version__}"), "muted"))
+        names.addWidget(QLabel("Your real wheel and hands, inside the game."))
+        top.addWidget(logo)
+        top.addLayout(names, 1)
+        hero.body.addLayout(top)
+        row = QHBoxLayout()
+        self.check_update_button = theme.button("Check for updates", "accent")
+        self.check_update_button.clicked.connect(self.on_check_updates)
+        self.update_result = theme.hint("")
+        self.update_result.setOpenExternalLinks(True)
+        row.addWidget(self.check_update_button)
+        row.addWidget(self.update_result, 1)
+        hero.body.addLayout(row)
+
+        app = theme.Card("What it does")
+        app.body.addWidget(theme.hint(
+            "PRacing MR brings your real cockpit into VR on Quest 3 with Virtual Desktop. A 3D model of your wheel, "
+            "drawn in the chroma key colour, opens a window to the headset cameras exactly where the wheel is. So "
+            "you see the real wheel turning in your real hands, not a copy of it, while the game is all around you."))
+        app.body.addWidget(theme.hint("Works with iRacing, Assetto Corsa and Automobilista 2. Free and open source "
+                                      "(GPLv3)."))
+
+        me = theme.Card("Made by PRacing Lab")
+        me.body.addWidget(theme.hint(
+            "Made by Preslav, a sim racer who wanted his own wheel and hands in VR instead of a cartoon copy. "
+            "Built and tested on a Fanatec base with a McLaren GT3 wheel, in iRacing, lap after lap."))
+        url = f"https://github.com/{updates.REPO}"
+        links = QLabel(f'<a style="color: {theme.ACCENT}" href="{url}">Source code and releases on GitHub</a>'
+                       f' &nbsp;·&nbsp; <a style="color: {theme.ACCENT}" href="{url}/issues">Report a problem</a>')
+        links.setOpenExternalLinks(True)
+        me.body.addWidget(links)
+        return page(column(hero, app, me), column(), stretch=[3, 2])
+
+    def on_check_updates(self, fetch=None) -> str:
+        """Ръчна проверка (About); тестовете подават fetch и чакат отговора тук."""
+        self.check_update_button.setEnabled(False)
+        self.update_result.setText("Checking...")
+        QApplication.processEvents()
+        kw = {"fetch": fetch} if fetch else {}
+        status, rel = updates.check_now(__version__, **kw)
+        self.check_update_button.setEnabled(True)
+        if status == "new":
+            self._update = rel
+            self.show_update()
+            self.update_result.setText(f'Version {rel.version} is out: <a style="color: {theme.ACCENT}" '
+                                       f'href="{rel.url}">download</a>')
+        elif status == "latest":
+            self.update_result.setText("You have the latest version.")
+        else:
+            self.update_result.setText("Could not check (no internet?). Try again later.")
+        return status
+
     def _build_wheel_input(self) -> QWidget:
         src = theme.Card("Input device")
         self.source_combo = QComboBox()
@@ -698,11 +771,14 @@ class MainWindow(QMainWindow):
     # ---------- обект "Wheel": Model ----------
 
     def _build_model_tab(self) -> QWidget:
-        """10.12 (потребителят): Studio не прави модели, само внася готов (скан, CAD) с мащаб, изглаждане и ореол."""
+        """10.12 (потребителят): Studio не прави модели, само внася готов (скан, CAD) с мащаб, изглаждане и ореол.
+        11.12 (потребителят): „Browse“ и „Import“ отдолу объркваха. Сега: избираш файла -> прегледът се строи сам
+        (и при всяка промяна); звездичка = различно от модела в играта; Save го праща в играта, Revert връща."""
         form = theme.Card("Your wheel as a 3D file")
+        self.model_form = form
         self.model_path_edit = QLineEdit(placeholderText="OBJ, GLB, glTF, STL, PLY, OFF")
         self.model_path_edit.editingFinished.connect(self.on_model_option)
-        browse = theme.button("Browse")
+        browse = theme.button("Choose file...")
         browse.clicked.connect(self.on_browse_model)
         row = QHBoxLayout()
         row.addWidget(self.model_path_edit, 1)
@@ -715,8 +791,11 @@ class MainWindow(QMainWindow):
             return s
 
         self.size_spin = spin(100, 600, 1)
-        self.smooth_spin = spin(0, 5, 0.5)
+        # 11.12: в проценти; 100 % = SMOOTH_MAX_MM (над него крайният модел не се променя: опростяването на 3 мм)
+        self.smooth_spin = QSpinBox(minimum=0, maximum=100, singleStep=10, suffix=" %")
+        self.smooth_spin.valueChanged.connect(self.on_model_option)
         self.margin_spin = spin(-10, 20, 0.5)
+        self.inner_spin = spin(-10, 20, 0.5)
         self.depth_spin = spin(0, model_import.MAX_DEPTH_MM, 5)
         self.depth_spin.setSpecialValueText("whole")
         self.rotate_spin = spin(-180, 180, 1, suffix="°")
@@ -728,11 +807,16 @@ class MainWindow(QMainWindow):
         cells = (
             ("Diameter (outside)", self.size_spin, "The outer diameter of the wheel (widest point, seen from the "
                                                    "front)."),
-            ("Depth", self.depth_spin, "Only this much from the face back (cuts off the base and the quick release). "
-                                       "Whole = the whole model."),
-            ("Smoothing", self.smooth_spin, "Removes steps and scan noise. Too much makes thin parts thinner."),
-            ("Halo", self.margin_spin, "The model grows this much outwards and covers the mismatch with the camera. "
-                                       "Minus = inwards."),
+            ("Depth", self.depth_spin, "How deep the model is, from the face back: cuts off what is behind the wheel "
+                                       "(the base, the quick release). Whole = the whole file."),
+            ("Smoothing", self.smooth_spin, "Removes steps and scan noise. Too much makes thin parts thinner. In the "
+                                            "game only the outline counts: the wheel is one flat colour."),
+            ("Halo outside", self.margin_spin, "The outer edge of the rim grows this much: a thin strip of the real "
+                                               "room around the wheel hides the small mismatch with the camera (no "
+                                               "pink or game at the edge). Minus = smaller."),
+            ("Halo in the openings", self.inner_spin, "The same between the spokes and on the inner edge of the rim: "
+                                                      "+ makes the openings smaller, minus bigger. 0 = as in the "
+                                                      "file."),
             ("Axis offset right", self.axis_x_spin, "Where the wheel turns: right of the centre."),
             ("Axis offset up", self.axis_y_spin, "Where the wheel turns: above the centre."),
             ("Rotate", self.rotate_spin, "Around the axis, + = clockwise. The top of the wheel must be up."),
@@ -740,8 +824,10 @@ class MainWindow(QMainWindow):
         for i, (cap, w, tip) in enumerate(cells):
             grid.addWidget(field(cap, w, tip), i // 2, i % 2)
         form.body.addLayout(grid)
-        self.auto_orient_check = QCheckBox("Find the face automatically")
-        self.auto_orient_check.setToolTip("Else the file axes: x right, y up, z to you.")
+        self.auto_orient_check = QCheckBox("Detect the front automatically")
+        self.auto_orient_check.setToolTip(
+            "Finds which way the wheel faces: the thinnest direction is front to back, the hub goes to the back. "
+            "Off: the axes of the file are used (x right, y up, z to you).")
         self.auto_orient_check.toggled.connect(self.on_model_option)
         form.body.addWidget(self.auto_orient_check)
         self.flip_check = QCheckBox("Flip front / back")
@@ -749,37 +835,41 @@ class MainWindow(QMainWindow):
         form.body.addWidget(self.flip_check)
         buttons = QHBoxLayout()
         buttons.setSpacing(10)
-        self.import_button = theme.button("Import", "accent")
-        self.import_button.setToolTip("Builds the model from the file with these settings. It goes to the game only "
-                                      "with “Apply to game”.")
-        self.import_button.clicked.connect(self.on_import)
-        # нов модел е предложение: в играта отива чак с „Приложи“; „Назад“ връща
-        self.apply_button = theme.button("Apply to game")
-        self.apply_button.setToolTip("The new model goes to the game (within half a second). The previous one is kept "
-                                     "for “Back”.")
-        self.apply_button.clicked.connect(self.on_apply_model)
-        self.back_button = theme.button("Back", "ghost")
-        self.back_button.setToolTip("Drops the new model; with no new one, brings back the previous (press again to "
-                                    "undo).")
-        self.back_button.clicked.connect(self.on_back_model)
-        buttons.addWidget(self.import_button)
-        buttons.addWidget(self.apply_button)
-        buttons.addWidget(self.back_button)
+        self.save_model_button = theme.button("Save to game", "accent")
+        self.save_model_button.setToolTip("The model in the preview goes to the game (within half a second).")
+        self.save_model_button.clicked.connect(self.on_save_model)
+        self.revert_model_button = theme.button("Revert")
+        self.revert_model_button.setToolTip("Back to the settings of the model in the game.")
+        self.revert_model_button.clicked.connect(self.on_revert_model)
+        self.previous_model_button = theme.button("Previous model", "ghost")
+        self.previous_model_button.setToolTip("Brings back the model that was in the game before the last save (press "
+                                              "again to undo).")
+        self.previous_model_button.clicked.connect(self.on_previous_model)
+        buttons.addWidget(self.save_model_button)
+        buttons.addWidget(self.revert_model_button)
         buttons.addStretch(1)
+        buttons.addWidget(self.previous_model_button)
         form.body.addLayout(buttons)
 
         preview = theme.Card()
         preview.setMinimumHeight(340)
         self.model_view = MeshViewPanel()
         preview.body.addWidget(self.model_view, 1)
-        info = QHBoxLayout()
         self.mesh_info = theme.hint("")
+        preview.body.addWidget(self.mesh_info)
         self.model_state = QLabel()
         self.model_state.setWordWrap(True)
-        info.addWidget(self.mesh_info, 1)
-        preview.body.addLayout(info)
         preview.body.addWidget(self.model_state)
         self.importer = model_import.Importer()
+        # прегледът се строи във фонова нишка (голям скан: секунди), след кратка пауза в пипането
+        from concurrent.futures import ThreadPoolExecutor
+        self._pool = ThreadPoolExecutor(max_workers=1)
+        self._build = None              # (future, настройките)
+        self._build_again = False
+        self.preview_timer = QTimer(self, singleShot=True, interval=700)
+        self.preview_timer.timeout.connect(self.start_preview)
+        self.build_poll = QTimer(self, interval=100)
+        self.build_poll.timeout.connect(self.poll_preview)
         return section(preview, form)
 
     def on_browse_model(self) -> None:
@@ -788,32 +878,117 @@ class MainWindow(QMainWindow):
         if path:
             self.model_path_edit.setText(path)
             self.on_model_option()
+            self.start_preview()        # нов файл: веднага
 
     def model_settings_from_widgets(self) -> settings.ModelSettings:
         return settings.ModelSettings(
-            path=self.model_path_edit.text().strip(), size_mm=self.size_spin.value(), smooth_mm=self.smooth_spin.value(),
-            margin_mm=self.margin_spin.value(), depth_mm=self.depth_spin.value(),
+            path=self.model_path_edit.text().strip(), size_mm=self.size_spin.value(),
+            smooth_mm=round(self.smooth_spin.value() / 100 * SMOOTH_MAX_MM, 3),
+            margin_mm=self.margin_spin.value(), inner_mm=self.inner_spin.value(), depth_mm=self.depth_spin.value(),
             auto_orient=self.auto_orient_check.isChecked(), flip=self.flip_check.isChecked(),
             rotate_deg=self.rotate_spin.value(), axis_x_mm=self.axis_x_spin.value(), axis_y_mm=self.axis_y_spin.value())
+
+    def _model_into_widgets(self, m: settings.ModelSettings) -> None:
+        was, self._loading = self._loading, True
+        self.model_path_edit.setText(m.path)
+        self.size_spin.setValue(m.size_mm)
+        self.smooth_spin.setValue(round(min(m.smooth_mm, SMOOTH_MAX_MM) / SMOOTH_MAX_MM * 100))
+        self.margin_spin.setValue(m.margin_mm)
+        self.inner_spin.setValue(m.inner_mm)
+        self.depth_spin.setValue(m.depth_mm)
+        self.auto_orient_check.setChecked(m.auto_orient)
+        self.flip_check.setChecked(m.flip)
+        self.rotate_spin.setValue(m.rotate_deg)
+        self.axis_x_spin.setValue(m.axis_x_mm)
+        self.axis_y_spin.setValue(m.axis_y_mm)
+        self._loading = was
+
+    def model_dirty(self) -> bool:
+        """Прегледът/настройките не са като модела в играта."""
+        files = model_history.default_files()
+        if files.has_new():
+            return True
+        live = self.cfg.model_live
+        if live is None:        # незнайно с какво е направен моделът в играта: само при файл без модел
+            return bool(self.cfg.model.path) and not files.obj.exists()
+        return self.model_settings_from_widgets() != live
+
+    def refresh_model_buttons(self) -> None:
+        dirty = self.model_dirty()
+        files = model_history.default_files()
+        self.model_form.title_label.setText("Your wheel as a 3D file" + ("  *" if dirty else ""))
+        building = self._build is not None
+        has_file = bool(self.cfg.model.path) and Path(self.cfg.model.path).is_file()
+        self.save_model_button.setEnabled(dirty and has_file and not building)
+        self.revert_model_button.setEnabled(dirty)
+        self.previous_model_button.setEnabled(not files.has_new() and files.has_prev() and not building)
 
     def on_model_option(self, *_args) -> None:
         if not self._loading:
             self.cfg.model = self.model_settings_from_widgets()
             self.changed()
+            self.preview_timer.start()
+            self.refresh_model_buttons()
+
+    def start_preview(self) -> None:
+        """Нов преглед от файла с настройките (фоново); ако вече се строи, после още веднъж."""
+        self.preview_timer.stop()
+        m = self.cfg.model = self.model_settings_from_widgets()
+        if not m.path:
+            self.mesh_info.setText("Choose the model file.")
+            return
+        if self._build is not None:
+            self._build_again = True
+            return
+        if m == self.cfg.model_live and not model_history.default_files().has_new():
+            self.load_mesh_preview()        # същото като в играта: нищо за строене
+            return
+        fut = self._pool.submit(self.importer.run, m.path, m.options(), model_history.default_files().new_obj)
+        self._build = (fut, m)
+        self._model_state("Building the preview...", theme.MUTED)
+        self.refresh_model_buttons()
+        self.build_poll.start()
+
+    def poll_preview(self, wait: bool = False) -> bool:
+        """Готов ли е прегледът (wait: изчаква). -> True, ако е построен без грешка."""
+        if self._build is None:
+            return False
+        fut, m = self._build
+        if not wait and not fut.done():
+            return False
+        self.build_poll.stop()
+        self._build = None
+        try:
+            res = fut.result()
+        except Exception as e:  # noqa: BLE001 - грешката отива при потребителя, Studio не пада
+            self.mesh_info.setText(f"Error: {e}")
+            self._model_state("", theme.MUTED)
+            self.refresh_model_buttons()
+            return False
+        self.load_mesh_preview()
+        self.mesh_info.setText(res.text())
+        if self._build_again:
+            self._build_again = False
+            if self.model_settings_from_widgets() != m:
+                self.start_preview()
+        return True
 
     def on_import(self) -> bool:
+        """Прегледът веднага (без нишката и паузата): за Save и тестовете."""
+        self.preview_timer.stop()
+        if self._build is not None:
+            self.poll_preview(wait=True)
         m = self.cfg.model = self.model_settings_from_widgets()
         self.save_settings()
         if not m.path:
             self.mesh_info.setText("Choose the model file.")
             return False
-        self.mesh_info.setText("Importing...")
         QApplication.setOverrideCursor(Qt.WaitCursor)
-        QApplication.processEvents()
         try:
             res = self.importer.run(m.path, m.options(), model_history.default_files().new_obj)   # предложение
         except Exception as e:  # noqa: BLE001 - грешката отива при потребителя, Studio не пада
             self.mesh_info.setText(f"Error: {e}")
+            self.refresh_model_buttons()
             return False
         finally:
             QApplication.restoreOverrideCursor()
@@ -826,7 +1001,7 @@ class MainWindow(QMainWindow):
         self.model_state.setStyleSheet(f"color: {color};")
 
     def load_mesh_preview(self) -> None:
-        """Страница Model: предложението, ако има (иначе моделът в играта); страница Wheel: моделът в играта."""
+        """Model: прегледът, ако има (иначе моделът в играта); плочката на волана: моделът в играта."""
         files = model_history.default_files()
 
         def read(path):
@@ -840,41 +1015,73 @@ class MainWindow(QMainWindow):
         mesh = read(path) if path != files.obj else live
         self.model_view.view.set_mesh(mesh)
         if mesh is None:
-            self.mesh_info.setText("No model yet. Choose a file and press Import.")
+            self.mesh_info.setText("No model yet. Choose your wheel's 3D file.")
         else:
             size = (mesh.vertices.max(axis=0) - mesh.vertices.min(axis=0)) * 1000
             self.mesh_info.setText(f"{len(mesh.faces)} triangles, {size[0]:.0f} x {size[1]:.0f} x {size[2]:.0f} mm")
-        self.apply_button.setEnabled(files.has_new())
-        self.apply_button.setProperty("role", "accent" if files.has_new() else "")
-        self.import_button.setProperty("role", "" if files.has_new() else "accent")
-        for b in (self.apply_button, self.import_button):
-            b.style().unpolish(b)
-            b.style().polish(b)
-        self.back_button.setEnabled(files.has_new() or files.has_prev())
         if files.has_new():
-            self._model_state("New model: NOT in the game yet. Apply to game, or Back.", theme.WARN)
+            self._model_state("Preview: NOT in the game yet. Save to game, or Revert.", theme.WARN)
         elif mesh is not None:
             self._model_state("This is the model in the game.", theme.MUTED)
         else:
             self._model_state("", theme.MUTED)
+        self.refresh_model_buttons()
+
+    def on_save_model(self) -> bool:
+        if self._build is not None:
+            self.poll_preview(wait=True)
+        files = model_history.default_files()
+        if not files.has_new() or self.model_settings_from_widgets() != self.cfg.model:
+            if not self.on_import():
+                return False
+        return self.on_apply_model()
 
     def on_apply_model(self) -> bool:
         ok = model_history.default_files().apply()
+        if ok:
+            self.cfg.model_prev = self.cfg.model_live
+            self.cfg.model_live = self.model_settings_from_widgets()
+            self.save_settings()
         self.load_mesh_preview()
         self.reload_pose()
         if ok:
-            self._model_state("Applied: the model is in the game. Back brings the previous one.", theme.OK)
+            self._model_state("Saved: the model is in the game. Previous model brings the old one back.", theme.OK)
         return ok
 
+    def on_revert_model(self) -> None:
+        """Настройките на модела в играта; прегледът се маха."""
+        self.preview_timer.stop()
+        if self._build is not None:
+            self.poll_preview(wait=True)
+        if model_history.default_files().has_new():
+            model_history.default_files().back()            # само махва прегледа
+        if self.cfg.model_live is not None:
+            self._model_into_widgets(self.cfg.model_live)
+            self.cfg.model = self.model_settings_from_widgets()
+            self.changed()
+        self.load_mesh_preview()
+        if model_history.default_files().obj.exists():
+            self._model_state("Reverted: this is the model in the game.", theme.MUTED)
+
     def on_back_model(self) -> str:
+        """Без преглед: предишният модел в играта (и неговите настройки); с преглед: махва го."""
         what = model_history.default_files().back()
+        if what == "restored":
+            self.cfg.model_live, self.cfg.model_prev = self.cfg.model_prev, self.cfg.model_live
+            if self.cfg.model_live is not None:
+                self._model_into_widgets(self.cfg.model_live)
+                self.cfg.model = self.model_settings_from_widgets()
+            self.save_settings()
         self.load_mesh_preview()
         self.reload_pose()
         if what == "discarded":
-            self._model_state("The new model is dropped. The previous one is in the game.", theme.MUTED)
+            self._model_state("The preview is dropped. The model in the game stays.", theme.MUTED)
         elif what == "restored":
-            self._model_state("Restored the previous model and its position (Back again = undo).", theme.OK)
+            self._model_state("Restored the previous model and its position (press again to undo).", theme.OK)
         return what
+
+    def on_previous_model(self) -> str:
+        return self.on_back_model()
 
     # ---------- обект "Wheel": Position ----------
 
@@ -973,16 +1180,7 @@ class MainWindow(QMainWindow):
         self.layer_msaa_combo.setCurrentIndex(max(0, self.layer_msaa_combo.findData(lqs.msaa)))
         self.recenter_auto_check.setChecked(lqs.recenter_auto)
         self._load_hands_widgets()
-        self.model_path_edit.setText(m.path)
-        self.size_spin.setValue(m.size_mm)
-        self.smooth_spin.setValue(m.smooth_mm)
-        self.margin_spin.setValue(m.margin_mm)
-        self.depth_spin.setValue(m.depth_mm)
-        self.auto_orient_check.setChecked(m.auto_orient)
-        self.flip_check.setChecked(m.flip)
-        self.rotate_spin.setValue(m.rotate_deg)
-        self.axis_x_spin.setValue(m.axis_x_mm)
-        self.axis_y_spin.setValue(m.axis_y_mm)
+        self._model_into_widgets(m)
         self._loading = False
 
     def changed(self) -> None:
@@ -1043,6 +1241,8 @@ class MainWindow(QMainWindow):
         return f"Layer: {lines[-1]}" if lines else "Layer: empty log."
 
     def closeEvent(self, event):
+        self.preview_timer.stop()
+        self._pool.shutdown(wait=True, cancel_futures=True)
         self.save_settings()
         self.engine.stop()
         super().closeEvent(event)

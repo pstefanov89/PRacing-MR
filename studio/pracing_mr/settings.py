@@ -98,6 +98,7 @@ class ModelSettings:
     size_mm: float = 330.0
     smooth_mm: float = 1.0
     margin_mm: float = 2.0
+    inner_mm: float = 0.0       # 11.12: ореолът в отворите между спиците (margin_mm е само по външния ръб)
     depth_mm: float = 0.0
     auto_orient: bool = True
     flip: bool = False
@@ -126,6 +127,9 @@ class SteeringSettings:
 class StudioSettings:
     steering: SteeringSettings = field(default_factory=SteeringSettings)
     model: ModelSettings = field(default_factory=ModelSettings)
+    # 11.12: с какви настройки е моделът в играта и предишният (Revert връща към model_live; None = незнайно)
+    model_live: ModelSettings | None = None
+    model_prev: ModelSettings | None = None
     wheel_visible: bool = True
     hands_visible: bool = True
     # действие (bindings.NAMES) -> {"device": име, "device_id": номер, "button": от 1}; клавишите са в bindings.txt
@@ -158,7 +162,11 @@ class StudioSettings:
             return dc(**{k: v for k, v in (src or {}).items() if k in names})
 
         fov = d.get("fov", d.get("helmet"))
+        def maybe(src):
+            return pick(ModelSettings, src) if isinstance(src, dict) else None
+
         return cls(steering=pick(SteeringSettings, d.get("steering")), model=pick(ModelSettings, d.get("model")),
+                   model_live=maybe(d.get("model_live")), model_prev=maybe(d.get("model_prev")),
                    wheel_visible=bool(d.get("wheel_visible", True)),
                    hands_visible=bool(d.get("hands_visible", True)),
                    buttons=dict(d.get("buttons") or {}) if isinstance(d.get("buttons"), dict) else {},
