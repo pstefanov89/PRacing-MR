@@ -387,12 +387,12 @@ class MainWindow(QMainWindow):
         r = self._update
         if r is not None and self.update_button.isHidden():
             self.update_button.setText(f"Update to {r.version}")
-            self.update_button.setToolTip(r.url)
+            self.update_button.setToolTip(updates.SITE)
             self.update_button.show()
 
     def on_update_clicked(self) -> None:
         if self._update is not None:
-            QDesktopServices.openUrl(QUrl(self._update.url))
+            QDesktopServices.openUrl(QUrl(updates.SITE))   # сваля се от сайта
 
     def on_optimize(self, elevate=None) -> bool:
         kw = {"elevate": elevate} if elevate else {}
@@ -526,11 +526,18 @@ class MainWindow(QMainWindow):
         me.body.addWidget(theme.hint(
             "Made by Preslav, a sim racer who wanted his own wheel and hands in VR instead of a virtual copy. "
             "Built especially for sim racers."))
+        site = QLabel(f'<a style="color: {theme.ACCENT}; font-weight: 600; text-decoration: none" '
+                      f'href="{updates.SITE}">pracinglab.com &rarr;</a>')
+        site.setStyleSheet("font-size: 15px;")
+        site.setOpenExternalLinks(True)
+        me.body.addWidget(site)
+        # 11.12 (потребителят): GitHub да не се набива на очи
         url = f"https://github.com/{updates.REPO}"
-        links = QLabel(f'<a style="color: {theme.ACCENT}" href="{url}">Source code and releases on GitHub</a>'
-                       f' &nbsp;·&nbsp; <a style="color: {theme.ACCENT}" href="{url}/issues">Report a problem</a>')
-        links.setOpenExternalLinks(True)
-        me.body.addWidget(links)
+        gh = QLabel(f'<a style="color: {theme.MUTED}" href="{url}">Source code</a> &nbsp;·&nbsp; '
+                    f'<a style="color: {theme.MUTED}" href="{url}/issues">Report a problem</a>')
+        gh.setStyleSheet("font-size: 12px;")
+        gh.setOpenExternalLinks(True)
+        me.body.addWidget(gh)
         return page(column(hero, app, me), column(), stretch=[3, 2])
 
     def on_check_updates(self, fetch=None) -> str:
@@ -545,7 +552,7 @@ class MainWindow(QMainWindow):
             self._update = rel
             self.show_update()
             self.update_result.setText(f'Version {rel.version} is out: <a style="color: {theme.ACCENT}" '
-                                       f'href="{rel.url}">download</a>')
+                                       f'href="{updates.SITE}">download from pracinglab.com</a>')
         elif status == "latest":
             self.update_result.setText("You have the latest version.")
         else:

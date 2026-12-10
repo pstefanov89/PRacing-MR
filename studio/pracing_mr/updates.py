@@ -11,6 +11,8 @@ import urllib.request
 from dataclasses import dataclass
 
 REPO = "pstefanov89/PRacing-MR"
+# 11.12 (потребителят): свалянето е от сайта (той препраща към релийза в GitHub); GitHub само проверява за версия
+SITE = "https://www.pracinglab.com/"
 API = f"https://api.github.com/repos/{REPO}/releases/latest"
 TIMEOUT_S = 5.0
 
