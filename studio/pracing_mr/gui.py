@@ -70,8 +70,9 @@ class WheelView(QWidget):
         p = QPainter(self)
         # без сглаждане: иначе между съседните триъгълници личат тънки линии
         p.fillRect(self.rect(), QColor(self.background))
-        scale = 0.45 * min(self.width(), self.height()) / self.extent
-        p.translate(self.width() / 2, self.height() / 2)
+        top = 30                    # 11.12: място за надписа с ъгъла (иначе го застъпва, когато е нисък)
+        scale = 0.45 * min(self.width(), self.height() - top) / self.extent
+        p.translate(self.width() / 2, top + (self.height() - top) / 2)
         p.rotate(self.angle)  # + = по часовниковата стрелка, както вижда пилотът
         p.setPen(Qt.NoPen)
         p.setBrush(KEY_COLOR)
@@ -422,7 +423,8 @@ class MainWindow(QMainWindow):
 
     def _build_cockpit_page(self) -> QWidget:
         self.wheel_view = WheelView()
-        self.wheel_view.setMinimumSize(180, 170)
+        self.wheel_view.setMinimumWidth(180)
+        self.wheel_view.setFixedHeight(270)     # 11.12: без празно място в плочката
         self.wheel_view.background = theme.RAISED   # като плочката
         panels = {"wheel": ObjectPanel(OBJECTS[0], [
                       ("Input", self._build_wheel_input()), ("Model", self._build_model_tab()),

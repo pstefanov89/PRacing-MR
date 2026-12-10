@@ -95,7 +95,7 @@ class ObjectTile(QFrame):
         self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         self.setMinimumWidth(210 if extra is not None else 128)
         if obj.compact:
-            self.setMaximumHeight(92)
+            self.setFixedHeight(128)       # 11.12: малко по-големи от първите (92)
         lay = QVBoxLayout(self)
         lay.setContentsMargins(14, 12, 14, 12)
         lay.setSpacing(6)
@@ -261,12 +261,13 @@ class CockpitPage(QWidget):
         for obj in sorted(OBJECTS, key=lambda o: MAP[o.key][0]):
             t = ObjectTile(obj, extras.get(obj.key))
             t.clicked.connect(self.select)
-            stacks[MAP[obj.key][1]].addWidget(t, 0 if obj.compact else (3 if obj.key == "wheel" else 2))
+            if obj.key == "legs":
+                t.setMinimumHeight(170)
+            stacks[MAP[obj.key][1]].addWidget(t)
             self.tiles[obj.key] = t
         for i, s in enumerate(stacks):
             s.setSpacing(10)
-            if i != 1:
-                s.addStretch(1)
+            s.addStretch(1)       # 11.12: воланът не се разпъва (беше много празно в него)
             cols.addLayout(s, 3 if i == 1 else 2)
         map_card.body.addLayout(cols, 1)
         map_card.body.addWidget(theme.hint("Click an object to set it up. The switch shows or hides it in the game. "
