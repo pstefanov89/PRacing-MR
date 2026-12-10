@@ -1,0 +1,84 @@
+# PRacing MR: build the Studio exe (Nuitka, folder), copy the OpenXR layer next to it, make the portable zip and,
+# if Inno Setup is installed, the installer. Output: dist\
+#   powershell -ExecutionPolicy Bypass -File packaging\build_studio.ps1 [-SkipLayer] [-Python python]
+# ASCII only (Windows PowerShell 5.1).
+param(
+    [switch]$SkipLayer,
+    [switch]$Console,   # console window (diagnostics: shows Python errors)
+    [string]$Python = "python"
+)
+$ErrorActionPreference = "Stop"
+$root = Split-Path -Parent $PSScriptRoot
+$version = (Get-Content (Join-Path $root "VERSION") -Raw).Trim()
+$dist = Join-Path $root "dist"
+$app = Join-Path $dist "PRacingStudio"
+Write-Host "PRacing MR Studio $version"
+
+# 1. the layer (C++), Release
+if (-not $SkipLayer) {
+    & cmake -S (Join-Path $root "layer") -B (Join-Path $root "build") -A x64
+    if ($LASTEXITCODE -ne 0) { throw "cmake configure failed" }
+    & cmake --build (Join-Path $root "build") --config Release --target XR_APILAYER_PRACINGLAB
+    if ($LASTEXITCODE -ne 0) { throw "layer build failed" }
+}
+$layerSrc = Join-Path $root "build\Release"
+foreach ($f in @("XR_APILAYER_PRACINGLAB.dll", "XR_APILAYER_PRACINGLAB.json")) {
+    if (-not (Test-Path (Join-Path $layerSrc $f))) { throw "missing $f in $layerSrc" }
+}
+
+# 2. Studio -> exe (folder, not onefile: onefile unpacks to %TEMP% on every start)
+if (Test-Path $app) { Remove-Item -Recurse -Force $app }
+$nuitkaOut = Join-Path $dist "nuitka"
+$exclude = @("cv2", "PIL", "matplotlib", "pandas", "IPython", "tkinter", "pytest", "sympy", "networkx",
+             "scipy.io", "scipy.signal", "scipy.stats", "scipy.optimize", "scipy.integrate", "scipy.interpolate",
+             "skimage.io", "skimage.feature", "skimage.segmentation", "skimage.restoration", "skimage.registration",
+             "trimesh.viewer", "pracing_mr.__pycache__",
+             # optional trimesh dependencies we do not use (3mf/xml, collision, json schema, network)
+             "cryptography", "lxml", "shapely", "manifold3d", "vhacdx", "rtree", "jsonschema",
+             "jsonschema_specifications", "referencing", "rpds", "yaml", "xxhash", "certifi", "charset_normalizer",
+             "requests", "httpx", "embreex", "mapbox_earcut", "scipy.datasets", "skimage.data")
+$consoleMode = if ($Console) { "force" } else { "disable" }
+$excludeArgs = $exclude | ForEach-Object { "--nofollow-import-to=$_" }
+Push-Location (Join-Path $root "studio")
+try {
+    & $Python -m nuitka --standalone --assume-yes-for-downloads --msvc=latest `
+        --enable-plugin=pyside6 --include-qt-plugins=platforms,styles,imageformats `
+        --noinclude-qt-plugins=tls,networkinformation,iconengines `
+        --noinclude-dlls=qt6pdf.dll --noinclude-dlls=qt6network.dll `
+        --windows-console-mode=$consoleMode `
+        --include-package=pracing_mr `
+        --noinclude-pytest-mode=nofollow --noinclude-setuptools-mode=nofollow `
+        @excludeArgs `
+        --company-name="PRacingLab" --product-name="PRacing MR Studio" `
+        --file-version=$version --product-version=$version `
+        --output-dir=$nuitkaOut --output-filename=PRacingStudio.exe `
+        pracing_studio.py
+    if ($LASTEXITCODE -ne 0) { throw "nuitka failed" }
+} finally { Pop-Location }
+Move-Item (Join-Path $nuitkaOut "pracing_studio.dist") $app
+
+# 3. the layer next to the exe (Studio "Inject" copies it from here)
+$layerDst = Join-Path $app "layer"
+New-Item -ItemType Directory -Force $layerDst | Out-Null
+foreach ($f in @("XR_APILAYER_PRACINGLAB.dll", "XR_APILAYER_PRACINGLAB.json")) {
+    Copy-Item (Join-Path $layerSrc $f) $layerDst
+}
+Copy-Item (Join-Path $root "VERSION") $app
+
+# 4. portable zip
+$zip = Join-Path $dist "PRacingStudio-$version-portable.zip"
+if (Test-Path $zip) { Remove-Item $zip }
+Compress-Archive -Path $app -DestinationPath $zip
+$sizeMB = [math]::Round(((Get-ChildItem $app -Recurse | Measure-Object Length -Sum).Sum) / 1MB, 1)
+$zipMB = [math]::Round((Get-Item $zip).Length / 1MB, 1)
+Write-Host "folder: $sizeMB MB, portable zip: $zipMB MB"
+
+# 5. installer (Inno Setup, if present)
+$iscc = @("${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe", "$env:ProgramFiles\Inno Setup 6\ISCC.exe") |
+    Where-Object { Test-Path $_ } | Select-Object -First 1
+if ($iscc) {
+    & $iscc "/DAppVersion=$version" "/DSourceDir=$app" "/DOutputDir=$dist" (Join-Path $PSScriptRoot "studio.iss")
+    if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed" }
+} else {
+    Write-Host "Inno Setup not found: no installer (portable zip only)"
+}

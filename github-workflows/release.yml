@@ -1,30 +1,35 @@
 name: Release
-# Билд на версия при мърджнат PR в main. Версията се взема от файла VERSION;
+# Версия при мърджнат PR в main (или на ръка: Actions -> Release -> Run workflow). Версията е от файла VERSION;
 # ако таг v<VERSION> вече съществува, нищо не се публикува.
+# 10.12: Studio се компилира с Nuitka (packaging/build_studio.ps1): инсталация (Inno Setup) + портабъл zip + слоят
+# отделно (XR_APILAYER_PRACINGLAB.dll). Подписването (SignPath) ще се добави тук преди качването.
 on:
   pull_request:
     types: [closed]
     branches: [main]
+  workflow_dispatch:
 
 permissions:
   contents: write
 
 jobs:
   version:
-    if: github.event.pull_request.merged == true
+    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.merged == true
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.v.outputs.version }}
       is_new: ${{ steps.v.outputs.is_new }}
+      sha: ${{ steps.v.outputs.sha }}
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.pull_request.merge_commit_sha }}
+          ref: ${{ github.event.pull_request.merge_commit_sha || github.sha }}
           fetch-depth: 0
       - id: v
         run: |
           V=$(cat VERSION | tr -d '[:space:]')
           echo "version=$V" >> "$GITHUB_OUTPUT"
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
           if git rev-parse "v$V" >/dev/null 2>&1; then
             echo "is_new=false" >> "$GITHUB_OUTPUT"
             echo "Tag v$V already exists - bump VERSION to publish a release."
@@ -39,50 +44,35 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.pull_request.merge_commit_sha }}
+          ref: ${{ needs.version.outputs.sha }}
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.12"
-      - name: Test and build layer
+          python-version: "3.13"
+      - name: Layer (build + tests)
         run: |
-          cmake -S layer -B build -DCMAKE_BUILD_TYPE=Release
+          cmake -S layer -B build -A x64
           cmake --build build --config Release
           ctest --test-dir build -C Release --output-on-failure
-      - name: Test and build studio
+      - name: Studio tests
         run: |
-          pip install build "./studio[dev]" opencv-python-headless
+          pip install "./studio[ui,dev]" "nuitka>=4.4" ordered-set zstandard  # 2.8.9: exe crashed on import numpy (10.12)
           python -m pytest studio -q
-          python -m build studio --outdir dist
+      - name: Inno Setup
+        run: choco install innosetup --no-progress -y
+      - name: Studio exe, installer, portable zip
+        run: powershell -ExecutionPolicy Bypass -File packaging\build_studio.ps1 -SkipLayer
+      - name: Layer alone (for the update check)
+        run: Copy-Item build\Release\XR_APILAYER_PRACINGLAB.dll dist\
       - uses: actions/upload-artifact@v4
         with:
-          name: windows-artifacts
-          path: dist/*
-
-  quest-apk:
-    needs: version
-    # Включва се с repository variable UNITY_BUILD=true и secret UNITY_LICENSE (GameCI).
-    if: needs.version.outputs.is_new == 'true' && vars.UNITY_BUILD == 'true'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ github.event.pull_request.merge_commit_sha }}
-      - uses: game-ci/unity-builder@v4
-        env:
-          UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
-        with:
-          projectPath: scanner
-          targetPlatform: Android
-          androidExportType: androidPackage
-      - uses: actions/upload-artifact@v4
-        with:
-          name: quest-apk
-          path: build/Android/*
+          name: windows
+          path: |
+            dist/*-setup.exe
+            dist/*-portable.zip
+            dist/XR_APILAYER_PRACINGLAB.dll
 
   publish:
-    needs: [version, windows, quest-apk]
-    # quest-apk може да е прескочен; публикуваме, ако windows е успешен
-    if: always() && needs.version.outputs.is_new == 'true' && needs.windows.result == 'success' && needs.quest-apk.result != 'failure'
+    needs: [version, windows]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
@@ -94,5 +84,5 @@ jobs:
         run: |
           V=${{ needs.version.outputs.version }}
           gh release create "v$V" out/*/* --repo "${{ github.repository }}" \
-            --target "${{ github.event.pull_request.merge_commit_sha }}" \
-            --title "WheelXR v$V" --generate-notes
+            --target "${{ needs.version.outputs.sha }}" \
+            --title "PRacing MR v$V" --generate-notes
