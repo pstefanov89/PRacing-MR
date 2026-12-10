@@ -789,6 +789,7 @@ class MainWindow(QMainWindow):
         self.model_path_edit.editingFinished.connect(self.on_model_option)
         browse = theme.button("Choose file...")
         browse.clicked.connect(self.on_browse_model)
+        self.browse_button = browse
         row = QHBoxLayout()
         row.addWidget(self.model_path_edit, 1)
         row.addWidget(browse)
@@ -861,7 +862,7 @@ class MainWindow(QMainWindow):
         form.body.addLayout(buttons)
 
         preview = theme.Card()
-        preview.setMinimumHeight(340)
+        preview.setMinimumHeight(600)     # 11.12 (потребителят): по-голямо, има място
         self.model_view = MeshViewPanel()
         preview.body.addWidget(self.model_view, 1)
         self.mesh_info = theme.hint("")
@@ -928,6 +929,9 @@ class MainWindow(QMainWindow):
         self.model_form.title_label.setText("Your wheel as a 3D file" + ("  *" if dirty else ""))
         building = self._build is not None
         has_file = bool(self.cfg.model.path) and Path(self.cfg.model.path).is_file()
+        self.browse_button.setProperty("role", "" if self.cfg.model.path else "accent")
+        self.browse_button.style().unpolish(self.browse_button)
+        self.browse_button.style().polish(self.browse_button)
         self.save_model_button.setEnabled(dirty and has_file and not building)
         self.revert_model_button.setEnabled(dirty)
         self.previous_model_button.setEnabled(not files.has_new() and files.has_prev() and not building)
@@ -944,7 +948,9 @@ class MainWindow(QMainWindow):
         self.preview_timer.stop()
         m = self.cfg.model = self.model_settings_from_widgets()
         if not m.path:
-            self.mesh_info.setText("Choose the model file.")
+            # 11.12: потребителят пипаше настройките без файл (моделът в играта е от стария скан) и нищо не ставаше
+            self._model_state("Choose your wheel's 3D file first: these settings build the model from it.",
+                              theme.WARN)
             return
         if self._build is not None:
             self._build_again = True

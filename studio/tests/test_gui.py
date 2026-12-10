@@ -581,3 +581,12 @@ def test_map_places_from_the_user(window):
     assert MAP["hands"][:2] == (0, 0) and MAP["buttonbox"][:2] == (0, 2) and MAP["keyboard"][:2] == (1, 0)
     # 11.12 (потребителят): и ръцете, и button box са малки
     assert {o.key for o in OBJECTS if o.compact} == {"hands", "buttonbox", "keyboard", "mouse", "shifter"}
+
+
+def test_settings_without_a_file_say_so(window):
+    """11.12: без 3D файл настройките нямат от какво да строят: казва го и бутонът за файла е оранжев."""
+    window.model_path_edit.setText("")
+    window.smooth_spin.setValue(20)
+    window.start_preview()
+    assert "3D file first" in window.model_state.text() and window._build is None
+    assert window.browse_button.property("role") == "accent"
