@@ -54,6 +54,7 @@
 #include "pracing/layer_quality.h"
 #include "pracing/obj_mesh.h"
 #include "pracing/shm_layout.h"
+#include "pracing/seat.h"
 #include "pracing/space_watch.h"
 #include "pracing/wheel_angle.h"
 #include "pracing/wheel_pose.h"
@@ -199,6 +200,10 @@ struct Session {
   WheelPlacement wheel;
   bool placed = false;
   bool place_requested = false;
+  SeatFrame seat;                 // 10.12: главата при последното рецентриране (seat.h)
+  bool seat_valid = false;
+  bool recenter_requested = false;
+  double recenter_at = -1;        // автоматично рецентриране след събитие от очилата (време; -1 = няма)
   bool out_of_car = false;  // Studio: позната игра, играчът не е в колата
   bool visible = true;
   bool failed = false;
@@ -367,6 +372,45 @@ void SavePlacement(Session& s) {
     f << FormatPlacement(s.wheel);
   }
   s.pose_stamp = FileStamp(path);  // собствената промяна не се презарежда
+}
+
+void SaveSeat(Session& s) {
+  std::ofstream f(DataPath("seat.txt"), std::ios::binary | std::ios::trunc);
+  f << FormatSeat(s.seat);
+}
+
+void LoadSeat(Session& s) {
+  std::string text;
+  s.seat_valid = ReadFile(DataPath("seat.txt"), &text) && ParseSeat(text, &s.seat);
+  if (s.seat_valid) Log("seat loaded: (%.3f, %.3f, %.3f), yaw %.1f", s.seat.p.x, s.seat.p.y, s.seat.p.z, s.seat.yaw_deg);
+}
+
+// Главата (VIEW) в нашето пространство направо от runtime-а: не зависи от това с какви пози рисува играта.
+bool LocateHead(Session& s, XrTime time, Pose* out) {
+  if (s.view_space == XR_NULL_HANDLE || s.space == XR_NULL_HANDLE) return false;
+  XrSpaceLocation loc{XR_TYPE_SPACE_LOCATION};
+  if (XR_FAILED(g_next.LocateSpace(s.view_space, s.space, time, &loc))) return false;
+  const XrSpaceLocationFlags need = XR_SPACE_LOCATION_POSITION_VALID_BIT | XR_SPACE_LOCATION_ORIENTATION_VALID_BIT;
+  if ((loc.locationFlags & need) != need) return false;
+  *out = ToPose(loc.pose);
+  return true;
+}
+
+// 10.12: рецентриране (действие Recenter или събитие от очилата): воланът отива при новата седалка на същото място
+// спрямо нея, на което е бил спрямо старата; новата седалка се запомня. Без стара седалка само се запомня.
+void Recenter(Session& s, const Pose& head, const char* why) {
+  SeatFrame now_seat = SeatFromHead(head);
+  if (s.seat_valid && s.placed) {
+    s.wheel = RecenterPlacement(s.seat, now_seat, s.wheel);
+    SavePlacement(s);
+    Log("recenter (%s): wheel to the seat: (%.3f, %.3f, %.3f), yaw %.1f, pitch %.1f", why, s.wheel.p.x, s.wheel.p.y,
+        s.wheel.p.z, s.wheel.yaw_deg, s.wheel.pitch_deg);
+  } else {
+    Log("recenter (%s): seat saved (no earlier seat, wheel stays)", why);
+  }
+  s.seat = now_seat;
+  s.seat_valid = true;
+  SaveSeat(s);
 }
 
 // Отваря споделената памет на студиото (опит веднъж в секунда, докато студиото не тръгне).
@@ -754,14 +798,15 @@ bool InitSession(Session& s, XrSystemId system, ID3D11Device* device) {
   s.display_h = vcv[0].recommendedImageRectHeight;
   s.renderer.SetWantedSamples(static_cast<UINT>(s.quality.msaa));
   s.renderer.SetKeyEdge(static_cast<float>(s.quality.edge));
-  Log("layer quality: msaa %d, black edge %d px, key color %d %d %d", s.quality.msaa, s.quality.edge,
-      s.quality.key[0], s.quality.key[1], s.quality.key[2]);
+  Log("layer quality: msaa %d, black edge %d px, key color %d %d %d, recenter with the headset %s", s.quality.msaa,
+      s.quality.edge, s.quality.key[0], s.quality.key[1], s.quality.key[2], s.quality.recenter_auto ? "on" : "off");
   for (int i = 0; i < 2; ++i) {
     if (!CreateTarget(s, i, static_cast<int32_t>(vcv[i].recommendedImageRectWidth),
                       static_cast<int32_t>(vcv[i].recommendedImageRectHeight), format, s.eyes[i]))
       return false;
   }
   LoadPlacement(s);
+  LoadSeat(s);
   LoadBindings(s);
   LoadBorderColor(s);
   // каската: чак когато студиото работи (UpdateStudio)
@@ -793,6 +838,7 @@ void HandleHotkeys(Session& s, double now) {
     Log("wheel %s", s.visible ? "shown" : "hidden");
   }
   if (pressed(kActWheelPlace)) s.place_requested = true;
+  if (pressed(kActRecenter)) s.recenter_requested = true;
   if (pressed(kActReload) && !LoadGeometry(s)) s.failed = true;
   if (pressed(kActHandsToggle)) {
     s.hands_visible = !s.hands_visible;
@@ -963,7 +1009,19 @@ bool RenderLayer(Session& s, XrTime time, bool wheel_on, bool hands_on, const Xr
     s.place_requested = false;
     s.probe = true;
     SavePlacement(s);
+    s.seat = SeatFromHead(head);  // наместен пред главата: това е и седалката
+    s.seat_valid = true;
+    SaveSeat(s);
     Log("wheel placed at (%.3f, %.3f, %.3f), yaw %.1f", s.wheel.p.x, s.wheel.p.y, s.wheel.p.z, s.wheel.yaw_deg);
+  }
+  const bool auto_due = s.recenter_at > 0 && NowSeconds() >= s.recenter_at;
+  if (auto_due || s.recenter_requested) {
+    Pose now_head;
+    if (LocateHead(s, time, &now_head)) {   // без валидна глава: опит в следващия кадър
+      Recenter(s, now_head, s.recenter_requested ? "action" : "headset recentered");
+      s.recenter_requested = false;
+      s.recenter_at = -1;
+    }
   }
   wheel_on = wheel_on && s.placed;
   const double angle_now = NowSeconds();
@@ -1104,6 +1162,10 @@ void FollowSpaceShift(Session& s, const Pose& shift) {
   if (dp < 0.005f && dr < 0.5f) return;
   s.wheel = ShiftPlacement(shift, s.wheel);
   SavePlacement(s);
+  if (s.seat_valid) {  // седалката е място в стаята, както воланът
+    s.seat = ShiftSeat(shift, s.seat);
+    SaveSeat(s);
+  }
   Log("wheel follows the space reset (%.0f mm, %.1f deg): (%.3f, %.3f, %.3f), yaw %.1f, pitch %.1f", dp * 1000, dr,
       s.wheel.p.x, s.wheel.p.y, s.wheel.p.z, s.wheel.yaw_deg, s.wheel.pitch_deg);
 }
@@ -1116,6 +1178,9 @@ void WatchSpaces(Session& s, XrTime time) {
     s.space_events_seen = ev;
     Pose shift;
     if (s.recenter.OnEvent(now, &shift)) FollowSpaceShift(s, shift);
+    // 10.12: рецентрирали са очилата (или са сложени отново): воланът при седалката, след като проследяването се
+    // успокои (половин секунда; следващото събитие отлага)
+    if (s.quality.recenter_auto && s.seat_valid && !EnvFlag("PRACING_NO_RECENTER_FOLLOW")) s.recenter_at = now + 0.5;
   }
   auto watch = [&](XrSpace what, XrSpace base, SpaceWatch& w, const char* name) {
     if (what == XR_NULL_HANDLE || base == XR_NULL_HANDLE) return;

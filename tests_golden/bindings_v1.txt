@@ -18,3 +18,4 @@ hands_margin_more ctrl+alt+]
 hands_mode ctrl+V
 pause none
 border alt+B
+recenter ctrl+alt+Space

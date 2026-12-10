@@ -22,6 +22,7 @@ enum Action {
   kActTiltUp, kActTiltDown, kActYawLeft, kActYawRight,
   kActReload, kActHandsToggle, kActHandsMarginLess, kActHandsMarginMore, kActHandsMode,
   kActPause, kActBorder,
+  kActRecenter,  // 10.12: воланът при седалката (seat.h); накрая, за да не се местят битовете на старите
   kActionCount
 };
 static_assert(kActionCount <= 32, "actions must fit ShmBlock::actions");
@@ -55,7 +56,7 @@ inline const ActionInfo* ActionTable() {
       {"reload", {true, true, 'R'}},                 {"hands_toggle", {true, true, 'H'}},
       {"hands_margin_less", {true, true, vk::kOem4}}, {"hands_margin_more", {true, true, vk::kOem6}},
       {"hands_mode", {true, true, 'V'}},             {"pause", {true, true, 'P'}},
-      {"border", {true, true, 'B'}},
+      {"border", {true, true, 'B'}},               {"recenter", {true, true, vk::kSpace}},
   };
   return t;
 }

@@ -1,0 +1,67 @@
+// 10.12: рецентриране като в играта. При рецентриране слоят запомня главата (само позиция и посока по хоризонтала,
+// без наклон) като „седалката“; всяко наместване на волана после е спрямо нея. Следващото рецентриране от същото
+// място (главата пак в позиция за каране) мести волана със същото изместване, с което се е преместила главата:
+// ако пространството на очилата се е разместило (свалени очила), воланът идва точно върху истинския.
+// Файл %LOCALAPPDATA%\PRacing-MR\seat.txt:
+//   pracing-seat 1
+//   x y z yaw          (метри и градуси, в STAGE като wheel_pose.txt)
+// Без OpenXR/D3D зависимост: тества се в test_layer.cpp.
+#pragma once
+#include <cmath>
+#include <cstdio>
+#include <sstream>
+#include <string>
+
+#include "pracing/space_watch.h"
+#include "pracing/wheel_pose.h"
+
+namespace pracing {
+
+struct SeatFrame {
+  Vec3 p{0, 0, 0};
+  float yaw_deg = 0;  // около +Y; 0 = главата гледа към -Z
+};
+
+inline Pose SeatPose(const SeatFrame& s) { return {QuatAxisAngle({0, 1, 0}, s.yaw_deg * kDegToRad), s.p}; }
+
+// Седалката от позата на главата: посоката на погледа, сведена до хоризонтала (наклонът на главата не влиза,
+// иначе гледане надолу към волана при рецентриране би накривило всичко).
+inline SeatFrame SeatFromHead(const Pose& head) {
+  Vec3 f = Rotate(head.q, {0, 0, -1});
+  SeatFrame s;
+  s.p = head.p;
+  if (std::fabs(f.x) + std::fabs(f.z) > 1e-6f) s.yaw_deg = std::atan2(-f.x, -f.z) / kDegToRad;
+  return s;
+}
+
+// Изместването от старата седалка към новата (стари координати -> нови).
+inline Pose SeatShift(const SeatFrame& before, const SeatFrame& after) {
+  return ComposePose(SeatPose(after), InversePose(SeatPose(before)));
+}
+
+// Воланът (и всичко, вързано за седалката) след рецентриране: същото място спрямо новата седалка.
+inline WheelPlacement RecenterPlacement(const SeatFrame& before, const SeatFrame& after, const WheelPlacement& w) {
+  return ShiftPlacement(SeatShift(before, after), w);
+}
+
+// Седалката след изместване на пространството (тя е място в стаята, както воланът).
+inline SeatFrame ShiftSeat(const Pose& shift, const SeatFrame& s) { return SeatFromHead(ComposePose(shift, SeatPose(s))); }
+
+inline std::string FormatSeat(const SeatFrame& s) {
+  char buf[96];
+  std::snprintf(buf, sizeof(buf), "pracing-seat 1\n%.5f %.5f %.5f %.3f\n", s.p.x, s.p.y, s.p.z, s.yaw_deg);
+  return buf;
+}
+
+inline bool ParseSeat(const std::string& text, SeatFrame* out) {
+  SeatFrame s;
+  std::istringstream in(text);
+  std::string tag;
+  int version = 0;
+  if (!(in >> tag >> version >> s.p.x >> s.p.y >> s.p.z >> s.yaw_deg) || tag != "pracing-seat" || version != 1)
+    return false;
+  *out = s;
+  return true;
+}
+
+}  // namespace pracing

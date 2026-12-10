@@ -1237,3 +1237,66 @@ def test_head_jump_without_space_event_does_not_move_the_wheel(setup):
     p = placement.load(data / "wheel_pose.txt")
     assert (p.x, p.y, p.z, p.yaw_deg) == pytest.approx((0.0, 1.2, Z, 0.0))
     assert "wheel follows" not in (data / "layer.log").read_text(encoding="utf-8")
+
+
+def _press(h, block, bit):
+    write_angle(block, 0.0, mask=1, actions=bit)
+    h.frame([])
+    write_angle(block, 0.0, mask=1)
+    h.frame([])
+
+
+def test_recenter_brings_the_wheel_back_to_the_seat(setup):
+    # 10.12 (потребителят): рецентрираш, наместваш волана; после пространството се разместя (свалени очила), без
+    # събитие, което слоят да хване -> воланът е на грешно място в стаята. Второ рецентриране от същото място
+    # (главата пак в позиция за каране) го връща точно там: изместването на главата = изместването на пространството.
+    from pracing_mr import bindings
+    h, data = setup
+    rc = 1 << bindings.NAMES.index("recenter")
+    block = h.studio
+    try:
+        write_angle(block, 0.0, mask=1)
+        h.sleep(1100)  # слоят търси паметта веднъж в секунда
+        _press(h, block, rc)
+        assert (data / "seat.txt").exists()
+        assert placement.load(data / "wheel_pose.txt").y == pytest.approx(1.2)   # първото: само запомня
+        assert h.cmd("recenter 0.1 -0.238 0 30 0") == "ok"   # разместване без събитие: слоят не го следва
+        h.frame([])
+        assert placement.load(data / "wheel_pose.txt").y == pytest.approx(1.2)
+        _press(h, block, rc)
+    finally:
+        block.close()
+    assert h.quit() == 0
+    p = placement.load(data / "wheel_pose.txt")
+    c, s_ = math.cos(math.radians(30)), math.sin(math.radians(30))
+    # същото като при проследеното нулиране (test_wheel_stays_in_the_room_when_vd_resets_the_space)
+    assert (p.x, p.y, p.z) == pytest.approx((Z * s_ + 0.1, 1.2 - 0.238, Z * c), abs=1e-3)
+    assert p.yaw_deg == pytest.approx(30.0, abs=0.1)
+    log = (data / "layer.log").read_text(encoding="utf-8")
+    assert "recenter (action): seat saved" in log and "recenter (action): wheel to the seat" in log
+
+
+def test_headset_recenter_event_does_not_move_the_wheel_twice(setup):
+    # събитие от очилата: воланът следва скока веднага, после (0.5 s) автоматичното рецентриране при седалката;
+    # седалката се е изместила със същия скок, затова второто не мести нищо повече
+    from pracing_mr import bindings
+    h, data = setup
+    block = h.studio
+    try:
+        write_angle(block, 0.0, mask=1)
+        h.sleep(1100)
+        _press(h, block, 1 << bindings.NAMES.index("recenter"))
+        assert h.cmd("recenter 0.1 -0.238 0 30 1") == "ok"
+        h.frame([])
+        h.frame([])
+        h.sleep(600)
+        write_angle(block, 0.0, mask=1)
+        h.frame([])
+    finally:
+        block.close()
+    assert h.quit() == 0
+    p = placement.load(data / "wheel_pose.txt")
+    c, s_ = math.cos(math.radians(30)), math.sin(math.radians(30))
+    assert (p.x, p.y, p.z) == pytest.approx((Z * s_ + 0.1, 1.2 - 0.238, Z * c), abs=1e-3)
+    log = (data / "layer.log").read_text(encoding="utf-8")
+    assert "wheel follows the space reset" in log and "recenter (headset recentered): wheel to the seat" in log

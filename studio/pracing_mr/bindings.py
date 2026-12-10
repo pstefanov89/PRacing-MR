@@ -31,6 +31,8 @@ ACTIONS = [
     ("hands_mode", "Hands: real / silhouette", "ctrl+alt+V"),
     ("pause", "Pause the whole layer", "ctrl+alt+P"),
     ("border", "Black border on / off", "ctrl+alt+B"),
+    # 10.12: накрая (номерът на бита на старите не се мени); воланът при седалката, като рецентрирането в играта
+    ("recenter", "Recenter: wheel back to your seat", "ctrl+alt+Space"),
 ]
 NAMES = [a[0] for a in ACTIONS]
 DEFAULTS = {a[0]: a[2] for a in ACTIONS}

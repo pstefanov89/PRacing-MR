@@ -16,6 +16,7 @@
 #include "pracing/helmet.h"
 #include "pracing/layer_quality.h"
 #include "pracing/obj_mesh.h"
+#include "pracing/seat.h"
 #include "pracing/shm_layout.h"
 #include "pracing/space_watch.h"
 #include "pracing/wheel_angle.h"
@@ -493,7 +494,11 @@ int main(int argc, char** argv) {
     std::ifstream qf(q_path, std::ios::binary);
     std::string q_text((std::istreambuf_iterator<char>(qf)), {});
     LayerQuality q;
-    CHECK(ParseLayerQuality(q_text, &q) && q.msaa == 2 && q.edge == 3);  // 10.12: golden с edge
+    // 10.12: golden с edge и recenter_auto 0 (не по подразбиране, за да личи, че се чете)
+    CHECK(ParseLayerQuality(q_text, &q) && q.msaa == 2 && q.edge == 3 && !q.recenter_auto);
+    LayerQuality q_def;
+    CHECK(q_def.recenter_auto);
+    CHECK(ParseLayerQuality("pracing-layer 1\nmsaa 2\n", &q_def) && q_def.recenter_auto);  // стар файл: вкл.
     CHECK(FormatLayerQuality(q) == q_text);
     // v0.9.1: резолюцията е махната; стар файл със `scale` се чете, редът се пренебрегва
     LayerQuality q_odd;
@@ -571,6 +576,59 @@ int main(int argc, char** argv) {
     CHECK(!ParseBindings("pracing-bindings 2\n", &keep_b));
     CHECK(ParseBindings("pracing-bindings 1\nfuture_action ctrl+Q\nreload none\n", &keep_b));
     CHECK(keep_b.keys[kActReload].key == 0 && keep_b.keys[kActWheelToggle].key == 'M');  // липсващите: подразб.
+    // 10.12: Recenter е последното действие (битовете на старите не се местят), Ctrl+Alt+Space
+    CHECK(kActRecenter == kActBorder + 1 && std::string(ActionTable()[kActRecenter].name) == "recenter");
+    CHECK(def.keys[kActRecenter].key == vk::kSpace && def.keys[kActRecenter].ctrl && def.keys[kActRecenter].alt);
+  }
+
+  // 10.12: рецентриране спрямо седалката (seat.h)
+  {
+    Pose look{{0, 0, 0, 1}, {0.0f, 1.2f, 0.0f}};                         // гледа към -Z
+    NEAR(SeatFromHead(look).yaw_deg, 0.0f, 1e-3);
+    Pose turned{QuatAxisAngle({0, 1, 0}, 90.0f * kDegToRad), {0, 1.2f, 0}};  // завъртяна наляво: гледа към -X
+    NEAR(SeatFromHead(turned).yaw_deg, 90.0f, 1e-3);
+    // гледа надолу към волана (наклон 35°) и леко наклонена встрани: седалката е само по хоризонтала
+    Pose down{QuatMul(QuatAxisAngle({0, 1, 0}, 20.0f * kDegToRad),
+                      QuatMul(QuatAxisAngle({1, 0, 0}, -35.0f * kDegToRad), QuatAxisAngle({0, 0, 1}, 8.0f * kDegToRad))),
+              {0.1f, 1.1f, 0.2f}};
+    NEAR(SeatFromHead(down).yaw_deg, 20.0f, 0.5f);
+
+    SeatFrame sa;
+    sa.p = {0.0f, 1.2f, 0.0f};
+    WheelPlacement w;
+    w.p = {0.05f, 0.9f, -0.45f};
+    w.yaw_deg = 3;
+    w.pitch_deg = -12;
+    // същото място: нищо не мърда
+    WheelPlacement same = RecenterPlacement(sa, sa, w);
+    NEAR(same.p.x, w.p.x, 1e-5);
+    NEAR(same.p.z, w.p.z, 1e-5);
+    NEAR(same.yaw_deg, w.yaw_deg, 1e-3);
+    // пространството се е разместило (свалени очила): същата глава е на (0.3, 1.25, 0.2), завъртяна с 40°
+    SeatFrame sb;
+    sb.p = {0.3f, 1.25f, 0.2f};
+    sb.yaw_deg = 40;
+    WheelPlacement moved = RecenterPlacement(sa, sb, w);
+    Vec3 rel = Rotate(QuatAxisAngle({0, 1, 0}, 40.0f * kDegToRad), Sub(w.p, sa.p));
+    NEAR(moved.p.x, sb.p.x + rel.x, 1e-4);
+    NEAR(moved.p.y, sb.p.y + rel.y, 1e-4);
+    NEAR(moved.p.z, sb.p.z + rel.z, 1e-4);
+    NEAR(moved.yaw_deg, 43.0f, 0.05f);
+    NEAR(moved.pitch_deg, -12.0f, 0.05f);                              // наклонът на волана остава
+    // и обратно: пак при старата седалка -> старото място
+    WheelPlacement back_w = RecenterPlacement(sb, sa, moved);
+    NEAR(back_w.p.x, w.p.x, 1e-4);
+    NEAR(back_w.p.z, w.p.z, 1e-4);
+    NEAR(back_w.yaw_deg, w.yaw_deg, 0.05f);
+    // седалката следва изместването на пространството като волана
+    Pose sh{QuatAxisAngle({0, 1, 0}, 30.0f * kDegToRad), {0.1f, -0.2f, 0.05f}};
+    SeatFrame a2 = ShiftSeat(sh, sa);
+    NEAR(a2.yaw_deg, 30.0f, 1e-3);
+    NEAR(a2.p.y, 1.0f, 1e-4);
+    // файлът
+    SeatFrame rs;
+    CHECK(ParseSeat(FormatSeat(sb), &rs) && std::fabs(rs.p.z - 0.2f) < 1e-5 && std::fabs(rs.yaw_deg - 40) < 1e-3);
+    CHECK(!ParseSeat("pracing-seat 2\n0 0 0 0\n", &rs) && !ParseSeat("garbage", &rs));
   }
 
   // Видим ли е воланът (SphereInFrustum): око в 0, гледа към -Z, 45 градуса във всяка посока
