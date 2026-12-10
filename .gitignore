@@ -15,3 +15,15 @@ scanner/Logs/
 scanner/obj/
 scanner/Builds/
 scanner/UserSettings/
+scanner/*.csproj
+scanner/*.sln
+scanner/*.slnx
+scanner/.vs/
+build_check/
+recordings/
+
+# снимки на волана за скана (09.12): лични, не в репото
+photos/
+
+# локални настройки на редактора
+.vscode/
