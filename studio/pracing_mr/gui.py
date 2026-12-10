@@ -501,7 +501,7 @@ class MainWindow(QMainWindow):
         title.setObjectName("aboutTitle")
         names.addWidget(title)
         names.addWidget(theme.role(QLabel(f"Version {__version__}"), "muted"))
-        names.addWidget(QLabel("Your real wheel and hands, inside the game."))
+        names.addWidget(QLabel("Your real wheel and hands, inside the game. Built especially for sim racers."))
         top.addWidget(logo)
         top.addLayout(names, 1)
         hero.body.addLayout(top)
@@ -518,14 +518,14 @@ class MainWindow(QMainWindow):
         app.body.addWidget(theme.hint(
             "PRacing MR brings your real cockpit into VR on Quest 3 with Virtual Desktop. A 3D model of your wheel, "
             "drawn in the chroma key colour, opens a window to the headset cameras exactly where the wheel is. So "
-            "you see the real wheel turning in your real hands, not a copy of it, while the game is all around you."))
-        app.body.addWidget(theme.hint("Works with iRacing, Assetto Corsa and Automobilista 2. Free and open source "
-                                      "(GPLv3)."))
+            "you see the real wheel turning in your real hands, not a virtual copy, while the game is all around you."))
+        app.body.addWidget(theme.hint("Works with OpenXR games. Tested in iRacing and Assetto Corsa, lap after lap. "
+                                      "Free and open source (GPLv3)."))
 
         me = theme.Card("Made by PRacing Lab")
         me.body.addWidget(theme.hint(
-            "Made by Preslav, a sim racer who wanted his own wheel and hands in VR instead of a cartoon copy. "
-            "Built and tested on a Fanatec base with a McLaren GT3 wheel, in iRacing, lap after lap."))
+            "Made by Preslav, a sim racer who wanted his own wheel and hands in VR instead of a virtual copy. "
+            "Built especially for sim racers."))
         url = f"https://github.com/{updates.REPO}"
         links = QLabel(f'<a style="color: {theme.ACCENT}" href="{url}">Source code and releases on GitHub</a>'
                        f' &nbsp;·&nbsp; <a style="color: {theme.ACCENT}" href="{url}/issues">Report a problem</a>')
