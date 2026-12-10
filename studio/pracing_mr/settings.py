@@ -26,6 +26,11 @@ def wheel_obj_path() -> Path:
     return data_dir() / "wheel.obj"
 
 
+def wheel_source_path() -> Path:
+    """11.12: копие на модела в играта като изходен файл, когато няма друг (моделът е от стария скан)."""
+    return data_dir() / "wheel_source.obj"
+
+
 def wheel_pose_path() -> Path:
     return data_dir() / "wheel_pose.txt"
 

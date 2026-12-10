@@ -590,3 +590,48 @@ def test_settings_without_a_file_say_so(window):
     window.start_preview()
     assert "3D file first" in window.model_state.text() and window._build is None
     assert window.browse_button.property("role") == "accent"
+
+
+def test_model_in_the_game_becomes_the_source_without_a_file(tmp_path, monkeypatch):
+    """11.12 (потребителят): „имам зареден файл, искам него да оптимизирам“: без изходен файл моделът в играта
+    става изходен (копие) с настройки, с които излиза същият, и без звездичка (нищо не е променено)."""
+    import trimesh as tm
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    ring = tm.creation.annulus(0.13, 0.165, 0.03)
+    ring.apply_translation([0.01, -0.02, -0.03])        # оста не е в центъра на кръга
+    obj = settings.wheel_obj_path()
+    obj.parent.mkdir(parents=True, exist_ok=True)
+    wheel_mesh.write_obj(wheel_mesh.Mesh(ring.vertices, ring.faces), obj)
+    app = QApplication.instance() or QApplication([])
+    cfg = StudioSettings()
+    win = MainWindow(cfg, Engine(cfg, block=shm.SharedBlock(), api=FakeApi()), settings_path=tmp_path / "s.json")
+    try:
+        m = win.cfg.model
+        assert m.path == str(settings.wheel_source_path()) and settings.wheel_source_path().exists()
+        assert m.size_mm == pytest.approx(330, abs=0.5) and (m.margin_mm, m.smooth_mm) == (0, 0)
+        assert (m.axis_x_mm, m.axis_y_mm) == pytest.approx((-10, 20), abs=0.5)
+        assert not win.model_dirty() and win.model_path_edit.text() == m.path
+        win.smooth_spin.setValue(50)                    # вече има от какво да се строи
+        assert win.model_dirty() and win.save_model_button.isEnabled()
+    finally:
+        win.close()
+        app.processEvents()
+
+
+@pytest.mark.parametrize("ext", ["obj", "stl", "ply", "glb"])
+def test_export_writes_the_preview_in_mm(window, tmp_path, ext):
+    """11.12: Export: моделът от прегледа като файл, в мм (диаметърът ~ настройката)."""
+    import trimesh as tm
+    window.model_path_edit.setText(str(ring_file(tmp_path)))
+    window.size_spin.setValue(300)
+    window.margin_spin.setValue(0)
+    window.auto_orient_check.setChecked(False)
+    assert window.on_import()
+    out = tmp_path / f"out.{ext}"
+    assert window.on_export_model(str(out)) and "Exported" in window.model_state.text()
+    m = tm.load(out, force="mesh")
+    assert len(m.faces) > 100 and m.extents[:2].max() == pytest.approx(300, abs=4)
+
+
+def test_export_without_a_model(window, tmp_path):
+    assert not window.on_export_model(str(tmp_path / "x.obj")) and "No model" in window.model_state.text()

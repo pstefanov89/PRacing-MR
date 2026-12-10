@@ -253,6 +253,16 @@ def build(V: np.ndarray, F: np.ndarray, opt: ImportOptions) -> ImportResult:
     return ImportResult(wheel_mesh.Mesh(v, f), scale, depth, src)
 
 
+def settings_for_existing(vertices_m: np.ndarray) -> dict:
+    """11.12 (потребителят): готов модел на волана (wheel.obj от слоя: метри, оста в 0, лицето към пилота) като
+    изходен файл. Настройките, с които той излиза същият: диаметърът му, без ореол и изглаждане, осите на файла,
+    а оста там, където е (place() центрира по кръга, отместването я връща)."""
+    v = np.asarray(vertices_m, float) * 1000.0
+    (cx, cy), r = enclosing_circle(v[:, :2])
+    return dict(size_mm=round(2 * r, 1), smooth_mm=0.0, margin_mm=0.0, inner_mm=0.0, depth_mm=0.0,
+                auto_orient=False, flip=False, rotate_deg=0.0, axis_x_mm=round(-cx, 1), axis_y_mm=round(-cy, 1))
+
+
 class Importer:
     """Помни последния зареден файл: друга настройка не го чете пак (голям скан е секунди)."""
 

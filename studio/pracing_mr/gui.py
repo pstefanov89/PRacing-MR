@@ -216,6 +216,8 @@ class MainWindow(QMainWindow):
         self._load_into_widgets()
         self.load_mesh_preview()
         self.reload_pose()
+        if not self.cfg.model.path and model_history.default_files().obj.exists():
+            self.adopt_game_model()
         if self.cfg.model_live is None and model_history.default_files().obj.exists():
             self.cfg.model_live = self.model_settings_from_widgets()   # 11.12: до тогава не се пазеше: последните
         self.refresh_model_buttons()
@@ -855,8 +857,13 @@ class MainWindow(QMainWindow):
         self.previous_model_button.setToolTip("Brings back the model that was in the game before the last save (press "
                                               "again to undo).")
         self.previous_model_button.clicked.connect(self.on_previous_model)
+        # 11.12 (потребителят): моделът с тези настройки и като файл (OBJ, STL, PLY, GLB)
+        self.export_model_button = theme.button("Export...")
+        self.export_model_button.setToolTip("Saves the model in the preview as a 3D file (in millimetres).")
+        self.export_model_button.clicked.connect(lambda: self.on_export_model())
         buttons.addWidget(self.save_model_button)
         buttons.addWidget(self.revert_model_button)
+        buttons.addWidget(self.export_model_button)
         buttons.addStretch(1)
         buttons.addWidget(self.previous_model_button)
         form.body.addLayout(buttons)
@@ -881,6 +888,47 @@ class MainWindow(QMainWindow):
         self.build_poll = QTimer(self, interval=100)
         self.build_poll.timeout.connect(self.poll_preview)
         return section(preview, form)
+
+    def adopt_game_model(self) -> bool:
+        """11.12 (потребителят): „имам зареден файл, искам него да оптимизирам“. Без изходен файл моделът в играта
+        става изходният (копие, за да не се пипа от Save) с настройки, с които излиза същият."""
+        files = model_history.default_files()
+        try:
+            mesh = wheel_mesh.read_obj(files.obj)
+            src = settings.wheel_source_path()
+            src.write_bytes(files.obj.read_bytes())
+        except (OSError, ValueError):
+            return False
+        m = settings.ModelSettings(path=str(src), **model_import.settings_for_existing(mesh.vertices))
+        self.cfg.model = m
+        self.cfg.model_live = settings.ModelSettings(**vars(m))
+        self._model_into_widgets(m)
+        self.save_settings()
+        return True
+
+    def on_export_model(self, path: str | None = None) -> bool:
+        """Прегледът (или моделът в играта) като файл; мм, защото така ги отварят програмите за 3D."""
+        if self._build is not None:
+            self.poll_preview(wait=True)
+        files = model_history.default_files()
+        src = files.preview_obj()
+        if not src.exists():
+            self._model_state("No model to export yet.", theme.WARN)
+            return False
+        if path is None:
+            path, _ = QFileDialog.getSaveFileName(self, "Export the wheel model", "wheel.obj",
+                                                  "OBJ (*.obj);;STL (*.stl);;PLY (*.ply);;GLB (*.glb)")
+            if not path:
+                return False
+        try:
+            import trimesh
+            mesh = wheel_mesh.read_obj(src)
+            trimesh.Trimesh(mesh.vertices * 1000.0, mesh.faces, process=False).export(path)
+        except Exception as e:  # noqa: BLE001 - грешката отива при потребителя
+            self._model_state(f"Export failed: {e}", theme.WARN)
+            return False
+        self._model_state(f"Exported: {path}", theme.OK)
+        return True
 
     def on_browse_model(self) -> None:
         exts = " ".join("*" + e for e in model_import.EXTENSIONS)
