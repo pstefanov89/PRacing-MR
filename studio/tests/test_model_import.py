@@ -177,3 +177,13 @@ def test_halo_outside_and_in_the_openings_are_separate():
     assert d == pytest.approx(d0, abs=0.5) and i == pytest.approx(i0 - 5, abs=1.0)
     d, i = measure(margin_mm=0, inner_mm=-3)
     assert d == pytest.approx(d0, abs=0.5) and i == pytest.approx(i0 + 3, abs=1.0)
+
+
+def test_result_has_the_file_in_the_same_axes():
+    """11.12: изгледът показва файла (сиво) под модела: същите оси и мащаб (ореолът е разликата между тях)."""
+    ring = trimesh.creation.annulus(0.13, 0.165, 0.03)
+    r = mi.build(ring.vertices * 1000, ring.faces, mi.ImportOptions(size_mm=330, margin_mm=4, smooth_mm=0,
+                                                                   auto_orient=False))
+    src = np.hypot(*r.source.vertices[:, :2].T).max() * 2000
+    out = np.hypot(*r.mesh.vertices[:, :2].T).max() * 2000
+    assert src == pytest.approx(330, abs=1) and out == pytest.approx(338, abs=1.5)

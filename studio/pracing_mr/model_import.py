@@ -49,6 +49,7 @@ class ImportResult:
     mesh: wheel_mesh.Mesh       # метри, оста на въртене в 0, лицето на z = 0 (без ореола)
     scale: float                # мм за единица от файла
     depth_mm: float             # цялата дълбочина на модела във файла (след мащаба)
+    source: wheel_mesh.Mesh | None = None   # 11.12: файлът в същите оси (метри): сив под модела в изгледа
 
     def text(self) -> str:
         v = self.mesh.vertices
@@ -248,7 +249,8 @@ def build(V: np.ndarray, F: np.ndarray, opt: ImportOptions) -> ImportResult:
     v, f = surface(occ, lo, opt.margin_mm, opt.smooth_mm, opt.inner_mm)
     v = v - [opt.axis_x_mm, opt.axis_y_mm, 0.0]
     v, f = wheel_mesh.simplify(v / 1000.0, f, GAME_CELL_MM / 1000.0)
-    return ImportResult(wheel_mesh.Mesh(v, f), scale, depth)
+    src = wheel_mesh.Mesh((P - [opt.axis_x_mm, opt.axis_y_mm, 0.0]) / 1000.0, np.asarray(F, np.int64))
+    return ImportResult(wheel_mesh.Mesh(v, f), scale, depth, src)
 
 
 class Importer:

@@ -12,7 +12,7 @@ import math
 import numpy as np
 from PySide6.QtCore import QPointF, Qt
 from PySide6.QtGui import QColor, QPainter, QPen, QPolygonF
-from PySide6.QtWidgets import QHBoxLayout, QPushButton, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QCheckBox, QHBoxLayout, QPushButton, QVBoxLayout, QWidget
 
 from . import theme, wheel_mesh
 
@@ -121,6 +121,9 @@ class MeshView3D(QWidget):
         self.pan = QPointF(0, 0)
         self.update()
 
+    def set_ghost(self, mesh) -> None:
+        """Сивият файл е само в OpenGL изгледа (тук: опростен модел, бавно рисуване)."""
+
     # --- мишка ---
     def mousePressEvent(self, e):
         moving = e.button() in (Qt.RightButton, Qt.MiddleButton)
@@ -146,7 +149,8 @@ class MeshView3D(QWidget):
         self.set_view("seat")
 
     def wheelEvent(self, e):
-        self.zoom = max(0.3, min(6.0, self.zoom * (1.15 if e.angleDelta().y() > 0 else 1 / 1.15)))
+        from .mesh_gl import zoom_at   # 11.12: до 40x и към курсора (беше до 6x, към средата)
+        zoom_at(self, e.position(), e.angleDelta().y())
         self.update()
 
     # --- рисуване ---
@@ -190,7 +194,9 @@ class MeshViewPanel(QWidget):
         super().__init__(parent)
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
-        self.view = MeshView3D()
+        from . import mesh_gl
+        # 11.12: целият модел на видеокартата; без OpenGL (тестове без екран): опростеният с QPainter
+        self.view = mesh_gl.MeshViewGL() if mesh_gl.gl_usable() else MeshView3D()
         lay.addWidget(self.view, 1)
         row = QHBoxLayout()
         for name, text in (("seat", "Driver's view"), ("front", "Front"), ("side", "Side"), ("top", "Top")):
@@ -198,6 +204,19 @@ class MeshViewPanel(QWidget):
             b.clicked.connect(lambda _=False, n=name: self.view.set_view(n))
             row.addWidget(b)
         lay.addLayout(row)
+        self.ghost_check = QCheckBox("Show the file under the model (grey): the pink around it is the halo")
+        self.ghost_check.setChecked(True)
+        self.ghost_check.toggled.connect(self._ghost_toggled)
+        self.ghost_check.setVisible(False)          # само когато има файл
+        lay.addWidget(self.ghost_check)
+
+    def _ghost_toggled(self, on: bool) -> None:
+        self.view.show_ghost = on
+        self.view.update()
+
+    def set_ghost(self, mesh) -> None:
+        self.view.set_ghost(mesh)
+        self.ghost_check.setVisible(mesh is not None and hasattr(self.view, "ghost_data"))
 
     def load(self, path) -> bool:
         """Мешът от .obj файла; False, ако го няма или е повреден."""

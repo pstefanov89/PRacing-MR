@@ -975,6 +975,7 @@ class MainWindow(QMainWindow):
             self.refresh_model_buttons()
             return False
         self.load_mesh_preview()
+        self.model_view.set_ghost(res.source)      # 11.12: файлът в сиво под модела
         self.mesh_info.setText(res.text())
         if self._build_again:
             self._build_again = False
@@ -1002,6 +1003,7 @@ class MainWindow(QMainWindow):
         finally:
             QApplication.restoreOverrideCursor()
         self.load_mesh_preview()
+        self.model_view.set_ghost(res.source)      # 11.12: файлът в сиво под модела
         self.mesh_info.setText(res.text())
         return True
 
@@ -1064,6 +1066,7 @@ class MainWindow(QMainWindow):
             self.poll_preview(wait=True)
         if model_history.default_files().has_new():
             model_history.default_files().back()            # само махва прегледа
+        self.model_view.set_ghost(None)            # сивото беше на прегледа
         if self.cfg.model_live is not None:
             self._model_into_widgets(self.cfg.model_live)
             self.cfg.model = self.model_settings_from_widgets()
