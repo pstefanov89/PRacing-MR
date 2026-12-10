@@ -86,7 +86,7 @@ class MeshViewGL(QOpenGLWidget):
         self.info = ""
         self.mesh_data: np.ndarray | None = None
         self.ghost_data: np.ndarray | None = None
-        self.show_ghost = True
+        self.show_ghost = False      # 11.12: само при „Compare with the original file“
         self._dirty = {"mesh": False, "ghost": False}
         self._buf = {}
         self._count = {"mesh": 0, "ghost": 0}

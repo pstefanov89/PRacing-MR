@@ -204,8 +204,10 @@ class MeshViewPanel(QWidget):
             b.clicked.connect(lambda _=False, n=name: self.view.set_view(n))
             row.addWidget(b)
         lay.addLayout(row)
-        self.ghost_check = QCheckBox("Show the file under the model (grey): the pink around it is the halo")
-        self.ghost_check.setChecked(True)
+        # 11.12 (потребителят не разбра сивото и розовото): изключено, с ясно име; включено = преди/след
+        self.ghost_check = QCheckBox("Compare with the original file (grey = file as it is, pink = model for the "
+                                     "game; pink only = it grew, grey only = it was cut)")
+        self.ghost_check.setChecked(False)
         self.ghost_check.toggled.connect(self._ghost_toggled)
         self.ghost_check.setVisible(False)          # само когато има файл
         lay.addWidget(self.ghost_check)
