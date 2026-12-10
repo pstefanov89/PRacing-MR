@@ -860,20 +860,7 @@ class MainWindow(QMainWindow):
             "same position and the wheel comes back exactly there, also after the headset was taken off. Put "
             "Recenter (Controls) on the same wheel button you use to recenter the game: one press, both in place. "
             "The wheel stays fixed in the room between recenters; moving your head does not move it."))
-        self.recenter_auto_check = QCheckBox("Also when the headset recenters (hold the Meta button, or putting it "
-                                             "back on)")
-        self.recenter_auto_check.toggled.connect(self.on_recenter_auto_changed)
-        rc.body.addWidget(self.recenter_auto_check)
-        rc.body.addWidget(theme.hint("Turn this off if you often put the headset on away from the seat. Applies "
-                                     "after a game restart."))
         return page(column(box), column(rc), stretch=[3, 2])
-
-    def on_recenter_auto_changed(self, on: bool) -> None:
-        if not self._loading:
-            q = layer_quality.load(settings.layer_quality_path()) or layer_quality.LayerQuality()
-            q.recenter_auto = on
-            layer_quality.save(q, settings.layer_quality_path())
-            self.note_restart("recenter with the headset")
 
     def step_sizes(self) -> tuple[float, float]:
         return [(0.001, 0.2), (0.005, 1.0), (0.020, 5.0)][self.step_combo.currentIndex()]
@@ -917,7 +904,6 @@ class MainWindow(QMainWindow):
         self.hands_check.setChecked(self.cfg.hands_visible)
         lqs = layer_quality.load(settings.layer_quality_path()) or layer_quality.LayerQuality()
         self.layer_msaa_combo.setCurrentIndex(max(0, self.layer_msaa_combo.findData(lqs.msaa)))
-        self.recenter_auto_check.setChecked(lqs.recenter_auto)
         self._load_hands_widgets()
         self.model_path_edit.setText(m.path)
         self.size_spin.setValue(m.size_mm)

@@ -27,13 +27,11 @@ class LayerQuality:
     msaa: int = 4
     edge: int = 0  # 10.12: с 3 розовото стана тъмнолилава линия, не изчезна
     key: tuple[int, int, int] = (128, 0, 128)  # 10.12: цветът на ключа, същият като Chroma key във VD
-    recenter_auto: bool = True  # 10.12: рецентрирали очилата -> воланът при седалката (layer seat.h)
 
 
 def format_quality(q: LayerQuality) -> str:
     r, g, b = q.key
-    return (f"{HEADER} {VERSION}\nmsaa {q.msaa}\nedge {q.edge}\nkey {r} {g} {b}\n"
-            f"recenter_auto {1 if q.recenter_auto else 0}\n")
+    return f"{HEADER} {VERSION}\nmsaa {q.msaa}\nedge {q.edge}\nkey {r} {g} {b}\n"
 
 
 def parse_quality(text: str) -> LayerQuality:
@@ -57,8 +55,6 @@ def parse_quality(text: str) -> LayerQuality:
             q.msaa = clamp_msaa(round(v))
         elif key == "edge":
             q.edge = clamp_edge(round(v))
-        elif key == "recenter_auto":
-            q.recenter_auto = v != 0
     return q
 
 

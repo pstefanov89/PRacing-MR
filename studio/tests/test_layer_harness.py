@@ -1276,9 +1276,9 @@ def test_recenter_brings_the_wheel_back_to_the_seat(setup):
     assert "recenter (action): seat saved" in log and "recenter (action): wheel to the seat" in log
 
 
-def test_headset_recenter_event_does_not_move_the_wheel_twice(setup):
-    # събитие от очилата: воланът следва скока веднага, после (0.5 s) автоматичното рецентриране при седалката;
-    # седалката се е изместила със същия скок, затова второто не мести нищо повече
+def test_headset_recenter_event_only_follows_the_shift(setup):
+    # събитие от очилата: воланът следва скока (остава на мястото си в стаята); 11.12: без автоматично рецентриране
+    # (махнато: всеки слага очилата, гледайки нанякъде), затова и след 0.6 s няма „recenter (headset ...)“
     from pracing_mr import bindings
     h, data = setup
     block = h.studio
@@ -1299,4 +1299,4 @@ def test_headset_recenter_event_does_not_move_the_wheel_twice(setup):
     c, s_ = math.cos(math.radians(30)), math.sin(math.radians(30))
     assert (p.x, p.y, p.z) == pytest.approx((Z * s_ + 0.1, 1.2 - 0.238, Z * c), abs=1e-3)
     log = (data / "layer.log").read_text(encoding="utf-8")
-    assert "wheel follows the space reset" in log and "recenter (headset recentered): wheel to the seat" in log
+    assert "wheel follows the space reset" in log and "recenter (headset" not in log

@@ -203,7 +203,6 @@ struct Session {
   SeatFrame seat;                 // 10.12: главата при последното рецентриране (seat.h)
   bool seat_valid = false;
   bool recenter_requested = false;
-  double recenter_at = -1;        // автоматично рецентриране след събитие от очилата (време; -1 = няма)
   bool out_of_car = false;  // Studio: позната игра, играчът не е в колата
   bool visible = true;
   bool failed = false;
@@ -798,8 +797,8 @@ bool InitSession(Session& s, XrSystemId system, ID3D11Device* device) {
   s.display_h = vcv[0].recommendedImageRectHeight;
   s.renderer.SetWantedSamples(static_cast<UINT>(s.quality.msaa));
   s.renderer.SetKeyEdge(static_cast<float>(s.quality.edge));
-  Log("layer quality: msaa %d, black edge %d px, key color %d %d %d, recenter with the headset %s", s.quality.msaa,
-      s.quality.edge, s.quality.key[0], s.quality.key[1], s.quality.key[2], s.quality.recenter_auto ? "on" : "off");
+  Log("layer quality: msaa %d, black edge %d px, key color %d %d %d", s.quality.msaa, s.quality.edge,
+      s.quality.key[0], s.quality.key[1], s.quality.key[2]);
   for (int i = 0; i < 2; ++i) {
     if (!CreateTarget(s, i, static_cast<int32_t>(vcv[i].recommendedImageRectWidth),
                       static_cast<int32_t>(vcv[i].recommendedImageRectHeight), format, s.eyes[i]))
@@ -1014,13 +1013,11 @@ bool RenderLayer(Session& s, XrTime time, bool wheel_on, bool hands_on, const Xr
     SaveSeat(s);
     Log("wheel placed at (%.3f, %.3f, %.3f), yaw %.1f", s.wheel.p.x, s.wheel.p.y, s.wheel.p.z, s.wheel.yaw_deg);
   }
-  const bool auto_due = s.recenter_at > 0 && NowSeconds() >= s.recenter_at;
-  if (auto_due || s.recenter_requested) {
+  if (s.recenter_requested) {
     Pose now_head;
     if (LocateHead(s, time, &now_head)) {   // без валидна глава: опит в следващия кадър
-      Recenter(s, now_head, s.recenter_requested ? "action" : "headset recentered");
+      Recenter(s, now_head, "action");
       s.recenter_requested = false;
-      s.recenter_at = -1;
     }
   }
   wheel_on = wheel_on && s.placed;
@@ -1178,9 +1175,6 @@ void WatchSpaces(Session& s, XrTime time) {
     s.space_events_seen = ev;
     Pose shift;
     if (s.recenter.OnEvent(now, &shift)) FollowSpaceShift(s, shift);
-    // 10.12: рецентрирали са очилата (или са сложени отново): воланът при седалката, след като проследяването се
-    // успокои (половин секунда; следващото събитие отлага)
-    if (s.quality.recenter_auto && s.seat_valid && !EnvFlag("PRACING_NO_RECENTER_FOLLOW")) s.recenter_at = now + 0.5;
   }
   auto watch = [&](XrSpace what, XrSpace base, SpaceWatch& w, const char* name) {
     if (what == XR_NULL_HANDLE || base == XR_NULL_HANDLE) return;
