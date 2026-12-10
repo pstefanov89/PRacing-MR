@@ -497,3 +497,28 @@ def test_tile_status_says_what_is_missing(window):
     window.hands_check.setChecked(False)
     window.refresh_tiles()
     assert window.cockpit.tiles["hands"].status.text() == "Hidden in the game"
+
+
+def test_sections_use_the_width(window):
+    """11.12 (потребителят): на голям екран картите са една до друга (всичко се вижда), на малък - една под друга."""
+    from PySide6.QtCore import QSize
+    from PySide6.QtGui import QResizeEvent
+    from pracing_mr.cockpit import Reflow
+    from pracing_mr import theme
+    r = Reflow([theme.Card("a"), theme.Card("b"), theme.Card("c")], min_col=400)
+    for width, cols in ((380, 1), (820, 2), (1300, 3), (2000, 3), (500, 1)):
+        r.resizeEvent(QResizeEvent(QSize(width, 600), r.size()))
+        assert r.columns == cols, width
+    # всички карти са в подредбата и точно веднъж
+    placed = [r.row.itemAt(i).layout().itemAt(j).widget() for i in range(r.row.count())
+              for j in range(r.row.itemAt(i).layout().count()) if r.row.itemAt(i).layout().itemAt(j).widget()]
+    assert sorted(id(c) for c in placed) == sorted(id(c) for c in r.cards)
+
+
+def test_names_from_the_user(window):
+    """11.12: имената, които потребителят поиска; & в менюто не изчезва."""
+    assert window.nav_buttons["view"].text() == "Image && performance"
+    assert window.nav_buttons["cockpit"].text() == "Cockpit view"
+    assert window.fov_tab.gaze_box.findChild(type(window.fov_tab.gaze_check)).text().startswith("Emulate eye tracking")
+    assert "legs" in window.cockpit.tiles and window.cockpit.tiles["legs"].obj.name == "Legs & pedals"
+    assert {"keyboard", "mouse"} <= set(window.cockpit.tiles)

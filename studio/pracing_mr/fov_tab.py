@@ -104,17 +104,23 @@ class FovTab(QWidget):
 
         # 09.12 (потребителят): Quest 3 няма очи -> острата зона на foveated е в средата (таванът); наклонът я
         # сваля към волана. Наклонът важи веднага, включването - след рестарт на играта.
-        self.gaze_box = theme.Card("Sharp zone (foveated rendering in iRacing)")
+        # 11.12 (потребителят): „Sharp zone“ не казваше какво е: това е емулация на eye tracking
+        self.gaze_box = theme.Card("Eye tracking emulation (foveated rendering in iRacing)")
+        self.gaze_box.body.addWidget(theme.hint(
+            "Quest 3 has no eye tracking. The game gets a fixed gaze instead: straight ahead and a bit down to the "
+            "wheel. It renders sharp there and softer at the edges, which saves GPU."))
         f = QFormLayout()
         self.gaze_box.body.addLayout(f)
-        self.gaze_check = QCheckBox("Send a gaze to the game (after a game restart)")
+        self.gaze_check = QCheckBox("Emulate eye tracking (after a game restart)")
         self.gaze_pitch = QSpinBox(minimum=round(gaze.MIN_PITCH), maximum=round(gaze.MAX_PITCH), suffix="°")
         self.gaze_pitch.setToolTip("Minus = down (to the wheel), plus = up. Changes at once, also in the game.")
         self.gaze_check.toggled.connect(self.on_gaze)
         self.gaze_pitch.valueChanged.connect(self.on_gaze)
         f.addRow(self.gaze_check)
-        f.addRow("Down (−) / up (+)", self.gaze_pitch)
+        f.addRow("Gaze down (−) / up (+)", self.gaze_pitch)
         left.addWidget(self.gaze_box)
+        self.left = left
+        self._extra_at = left.count()      # add_card: карти от MainWindow (Antialiasing) след тази
 
         self.resolution = QLabel()
         self.resolution.setStyleSheet("font-weight: 600;")
@@ -133,9 +139,10 @@ class FovTab(QWidget):
         right.addWidget(self.preview, 1)
         prow = QHBoxLayout()
         self.bg_button = theme.button("Game screenshot...")
-        self.bg_button.setToolTip("A screenshot of the cockpit as the background; without it: a drawn cockpit.")
+        self.bg_button.setToolTip("Your own screenshot from the game as the background of this picture.")
         self.bg_button.clicked.connect(lambda: self.on_preview_bg())
-        bg_clear = theme.button("Drawn cockpit", "ghost")
+        bg_clear = theme.button("Sample cockpit", "ghost")
+        bg_clear.setToolTip("Back to the drawn sample cockpit as the background (no screenshot).")
         bg_clear.clicked.connect(lambda: (settings.fov_preview_bg_path().unlink(missing_ok=True), self.show_preview()))
         prow.addWidget(self.bg_button)
         prow.addWidget(bg_clear)
@@ -145,6 +152,11 @@ class FovTab(QWidget):
         self.apply_timer = QTimer(self, singleShot=True, interval=300)  # не на всяко щракване
         self.apply_timer.timeout.connect(self.apply)
         self.load()
+
+    def add_card(self, card: QWidget) -> None:
+        """Карта в лявата колона, под емулацията на погледа."""
+        self.left.insertWidget(self._extra_at, card)
+        self._extra_at += 1
 
     # 27.11 (потребителят): само в Studio и само когато има драма: при отваряне на раздела или при опит за рязане,
     # ако полето вече е отрязано другаде (fov_state.txt от последното пускане на играта)

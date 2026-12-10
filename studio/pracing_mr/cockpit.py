@@ -27,17 +27,27 @@ class RigObject:
 OBJECTS = (
     RigObject("wheel", "Wheel", True),
     RigObject("hands", "Hands", True),
+    RigObject("buttonbox", "Button box", False,
+              "Its own 3D model, linked to the wheel, so it moves with it when you recenter. Usually on the other "
+              "side of the wheel from the shifter."),
     RigObject("shifter", "Shifter", False,
               "Always visible while you drive a manual car; turned on and off here or with a wheel button."),
-    RigObject("buttonbox", "Button box", False, "Linked to the wheel, so it moves with it when you recenter."),
-    RigObject("pedals", "Pedals", False, "Seen when you look down; linked to the seat."),
-    RigObject("keyboard", "Keyboard & mouse", False,
-              "Shown only when your hand comes near, so they are out of the way in a race."),
+    # 11.12 (потребителят): не само педалите, а и ти със седалката: играта маха тялото, когато ръцете и воланът са
+    # скрити, и надолу няма крака
+    RigObject("legs", "Legs & pedals", False,
+              "A window to the real room where your legs, the seat and the pedals are, drawn with the controllers "
+              "(like Desk Portal in Virtual Desktop). Look down and you see yourself, not an empty seat."),
+    RigObject("keyboard", "Keyboard", False,
+              "Your own 3D model, or a box drawn with the controllers. Shown only when your hand comes near, so it "
+              "is out of the way in a race."),
+    RigObject("mouse", "Mouse", False,
+              "A box drawn with the controllers, a bit bigger than the mouse (the mouse itself is not tracked). "
+              "Shown only when your hand comes near."),
 )
 
 # where the tiles sit on the map (row, column, row span, column span): roughly as seen from the seat
 MAP = {"buttonbox": (0, 0, 1, 1), "wheel": (0, 1, 2, 1), "keyboard": (0, 2, 1, 1),
-       "hands": (1, 0, 1, 1), "shifter": (1, 2, 1, 1), "pedals": (2, 1, 1, 1)}
+       "hands": (1, 0, 1, 1), "mouse": (1, 2, 1, 1), "legs": (2, 1, 1, 1), "shifter": (2, 2, 1, 1)}
 
 
 class Switch(QAbstractButton):
@@ -120,17 +130,54 @@ class ObjectTile(QFrame):
         super().mousePressEvent(event)
 
 
-def section(*cards, stretch_end: bool = True) -> QScrollArea:
-    """One section of an object's panel: cards one under the other, scrolls if the window is low."""
-    inner = QWidget()
-    inner.setObjectName("page")
-    col = QVBoxLayout(inner)
-    col.setContentsMargins(0, 0, 6, 0)
-    col.setSpacing(16)
-    for c in cards:
-        col.addWidget(c)
-    if stretch_end:
-        col.addStretch(1)
+class Reflow(QWidget):
+    """Cards in as many columns as fit (each at least min_col wide): on a big screen everything is seen at once,
+    on a small one they go one under the other. Order is kept: column by column, the next card to the shortest."""
+
+    def __init__(self, cards, min_col: int = 400):
+        super().__init__()
+        self.setObjectName("page")
+        self.cards = list(cards)
+        self.min_col = min_col
+        self.row = QHBoxLayout(self)
+        self.row.setContentsMargins(0, 0, 6, 0)
+        self.row.setSpacing(16)
+        self.columns = 0
+        self._place(1)
+
+    def wanted(self, width: int) -> int:
+        return max(1, min(len(self.cards), (width + 16) // (self.min_col + 16)))
+
+    def _place(self, n: int) -> None:
+        while self.row.count():
+            col = self.row.takeAt(0).layout()
+            while col is not None and col.count():
+                col.takeAt(0)
+        cols = []
+        heights = [0] * n
+        for _ in range(n):
+            c = QVBoxLayout()
+            c.setSpacing(16)
+            self.row.addLayout(c, 1)
+            cols.append(c)
+        for card in self.cards:
+            i = heights.index(min(heights))
+            cols[i].addWidget(card)
+            heights[i] += card.sizeHint().height() + 16
+        for c in cols:
+            c.addStretch(1)
+        self.columns = n
+
+    def resizeEvent(self, event):
+        n = self.wanted(event.size().width())
+        if n != self.columns:
+            self._place(n)
+        super().resizeEvent(event)
+
+
+def section(*cards, min_col: int = 400) -> QScrollArea:
+    """One section of an object's panel: cards side by side when there is room, else one under the other."""
+    inner = Reflow(cards, min_col)
     scroll = QScrollArea()
     scroll.setWidgetResizable(True)
     scroll.setWidget(inner)
@@ -185,8 +232,7 @@ class ObjectPanel(QWidget):
 def soon_panel(obj: RigObject) -> ObjectPanel:
     card = theme.Card("Coming soon")
     card.body.addWidget(theme.hint(obj.blurb))
-    card.body.addWidget(theme.hint("Like the wheel, it will have its own model, position and visibility: Always, "
-                                   "Near hand or Off."))
+    card.body.addWidget(theme.hint("Like the wheel, it will be set up here: where it is and when it is shown."))
     return ObjectPanel(obj, [("About", section(card))])
 
 
@@ -213,13 +259,15 @@ class CockpitPage(QWidget):
         for c in range(3):
             grid.setColumnStretch(c, 3 if c == 1 else 2)
         map_card.body.addLayout(grid, 1)
-        map_card.body.addWidget(theme.hint("Click an object to set it up. The switch shows or hides it in the game."))
-        row.addWidget(map_card, 5)
+        map_card.body.addWidget(theme.hint("Click an object to set it up. The switch shows or hides it in the game. "
+                                           "The map is only a sketch: put things where they are on your rig in "
+                                           "their own Position."))
+        row.addWidget(map_card, 4)
         self.panels = panels
         self.panel_stack = QStackedWidget()
         for p in panels.values():
             self.panel_stack.addWidget(p)
-        row.addWidget(self.panel_stack, 6)
+        row.addWidget(self.panel_stack, 7)
         self.selected = ""
         self.select(OBJECTS[0].key)
 

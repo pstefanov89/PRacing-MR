@@ -122,9 +122,9 @@ _ICONS = {
     "shifter": '<circle cx="12" cy="5" r="2.5"/><path d="M12 7.5V17M7 21h10M9 17h6"/>',
     "buttonbox": '<rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="8" cy="10" r="1.5"/>'
                  '<circle cx="12" cy="10" r="1.5"/><circle cx="16" cy="10" r="1.5"/><path d="M7 15h10"/>',
-    "pedals": '<rect x="4" y="5" width="5" height="14" rx="1.5"/><rect x="15" y="9" width="5" height="10" rx="1.5"/>',
-    "keyboard": '<rect x="2" y="7" width="15" height="10" rx="2"/><path d="M5 10h1M8 10h1M11 10h1M14 10h0M6 14h8"/>'
-                '<rect x="19" y="9" width="3.5" height="6" rx="1.75"/>',
+    "legs": '<rect x="4" y="5" width="5" height="14" rx="1.5"/><rect x="15" y="9" width="5" height="10" rx="1.5"/>',
+    "keyboard": '<rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h1M10 10h1M14 10h1M18 10h0M7 14h10"/>',
+    "mouse": '<rect x="6" y="3" width="12" height="18" rx="6"/><path d="M12 7v4"/>',
     "fov": '<path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
 }
 

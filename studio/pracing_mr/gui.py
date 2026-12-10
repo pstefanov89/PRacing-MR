@@ -33,8 +33,8 @@ HOTKEYS = ("In-game keys (Ctrl+Alt+... by default, with Shift for finer steps) a
 NO_POSE = "No position yet: press Ctrl+Alt+C in the game to place the model in front of you."
 
 # (key, menu text, page title)
-PAGES = (("cockpit", "Cockpit", "Cockpit"), ("view", "View", "View"), ("controls", "Controls", "Controls"),
-         ("test", "Test drive", "Test drive"))
+PAGES = (("cockpit", "Cockpit view", "Cockpit view"), ("view", "Image & performance", "Image & performance"),
+         ("controls", "Controls", "Controls"), ("test", "Test drive", "Test drive"))
 
 
 def front_polygons(mesh: wheel_mesh.Mesh) -> list[np.ndarray]:
@@ -264,7 +264,7 @@ class MainWindow(QMainWindow):
         self.nav_group.setExclusive(True)
         self.nav_buttons: dict[str, QPushButton] = {}
         for key, menu, _title in PAGES:
-            b = QPushButton(menu)
+            b = QPushButton(menu.replace("&", "&&"))   # & в бутон е клавиш за бърз достъп
             b.setObjectName("nav")
             b.setCheckable(True)
             b.setCursor(Qt.PointingHandCursor)
@@ -461,21 +461,22 @@ class MainWindow(QMainWindow):
         return section(game)
 
     def _build_view_page(self) -> QWidget:
-        q = theme.Card("Quality of our layer")
+        q = theme.Card("Antialiasing")
         self.layer_msaa_combo = QComboBox()
         for m in layer_quality.MSAA:
-            self.layer_msaa_combo.addItem("off" if m == 1 else f"{m}x", m)
+            self.layer_msaa_combo.addItem("off" if m == 1 else f"{m}x MSAA", m)
         self.layer_msaa_combo.currentIndexChanged.connect(self.on_layer_quality_changed)
-        q.body.addWidget(field("Edge smoothing (MSAA) for the wheel and hands", self.layer_msaa_combo))
+        q.body.addWidget(field("Smooth edges of the wheel and hands", self.layer_msaa_combo))
         q.body.addWidget(theme.hint("Lower saves a little GPU (the cost is in layer.log: “our layer cost”). "
                                     "Applies after a game restart."))
-        return page(column(self.fov_tab, q))
+        self.fov_tab.add_card(q)
+        return page(self.fov_tab)
 
     def _build_test_page(self) -> QWidget:
-        card = theme.Card("Coming soon")
+        card = theme.Card("Not built yet")
         card.body.addWidget(theme.hint(
             "Try your cockpit without a game: you sit in a virtual cockpit with your wheel, hands and the other "
-            "objects, and set everything up there."))
+            "objects, and set everything up there. The same cockpit will be the picture on Image & performance."))
         return page(column(card), column(), stretch=[3, 2])
 
     def _build_wheel_input(self) -> QWidget:
@@ -1055,8 +1056,8 @@ def main(argv: list[str] | None = None) -> int:
     theme.apply(app)
     win = MainWindow()
     win.engine.start()
-    win.resize(1280, 800)
-    win.show()
+    win.resize(1280, 800)    # 11.12: на цял екран; размерът е за връщане от „цял екран“
+    win.showMaximized()
     return app.exec()
 
 
