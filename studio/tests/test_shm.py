@@ -1,20 +1,21 @@
 import pytest
 from pathlib import Path
-from wheelxr import shm
+from pracing_mr import shm
 
-GOLDEN = Path(__file__).resolve().parents[2] / "tests_golden" / "shm_v1.bin"
+GOLDEN = Path(__file__).resolve().parents[2] / "tests_golden" / "shm_v2.bin"
 GOLDEN_ARGS = dict(seq=4, flags=1, timestamp_us=1234567890123, angle_deg=-123.5,
-                   delay_ms=42.5, visible_mask=0b101)
+                   delay_ms=42.5, visible_mask=0b101, actions=0b1000000001)
 
 
 def test_size():
-    assert shm.SIZE == 40
+    assert shm.SIZE == 48  # v2: + actions (бутоните от Studio) и резерв
 
 
 def test_pack_unpack_roundtrip():
     b = shm.pack(2, 1, 99, 12.25, 30.0, 7)
     d = shm.unpack(b)
-    assert d == dict(seq=2, flags=1, timestamp_us=99, angle_deg=12.25, delay_ms=30.0, visible_mask=7)
+    assert d == dict(seq=2, flags=1, timestamp_us=99, angle_deg=12.25, delay_ms=30.0, visible_mask=7, actions=0)
+    assert shm.unpack(shm.pack(2, 1, 99, 0.0, 0.0, 7, actions=0xFFFFFFFF))["actions"] == 0xFFFFFFFF
 
 
 def test_bad_magic_and_version_and_size():

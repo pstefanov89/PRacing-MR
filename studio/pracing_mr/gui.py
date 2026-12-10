@@ -1,0 +1,975 @@
+"""PRacingLab MR Studio: wheel, hands, model, position, controls and field of view (PySide6).
+
+Стартиране: pracing-studio (или run_studio.bat). Докато студиото работи, ъгълът на волана отива към слоя в играта.
+10.12: нов вид (посока A „Pit Wall“: меню отляво, тъмно, theme.py) и текстовете на английски.
+"""
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+import numpy as np
+from PySide6.QtCore import QEvent, QObject, QPointF, QSize, Qt, QTimer, QUrl
+from PySide6.QtGui import QColor, QDesktopServices, QPainter, QPen, QPolygonF
+from PySide6.QtWidgets import (QAbstractSpinBox, QApplication, QButtonGroup, QCheckBox, QColorDialog, QComboBox,
+                               QDoubleSpinBox, QFileDialog, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit,
+                               QMainWindow, QProgressBar, QPushButton, QScrollArea, QSlider, QSpinBox, QStackedWidget,
+                               QVBoxLayout, QWidget)
+
+from . import (__version__, game_state, hands, joystick, layer_install, layer_order, layer_quality, model_history,
+               model_import, placement, settings, shm, theme, updates, wheel_mesh)
+from .bindings_tab import BindingsTab
+from .engine import Engine
+from .fov_tab import FovTab
+from .mesh_view import MeshViewPanel, decimate
+from .settings import StudioSettings
+
+KEY_COLOR = QColor(128, 0, 128)
+HOTKEYS = ("In-game keys (Ctrl+Alt+... by default, with Shift for finer steps) and buttons on the wheel or a button "
+           "box are set on the Controls page.")
+NO_POSE = "No position yet: press Ctrl+Alt+C in the game to place the model in front of you."
+
+# (key, menu text, page title)
+PAGES = (("wheel", "Wheel", "Wheel input"), ("hands", "Hands", "Hands"), ("model", "Model", "Wheel model"),
+         ("position", "Position", "Position"), ("controls", "Controls", "Controls"),
+         ("fov", "Field of view", "Field of view"))
+
+
+def front_polygons(mesh: wheel_mesh.Mesh) -> list[np.ndarray]:
+    """Силуетът отпред в мм, за рисуване: всички триъгълници (опростени), по x и y."""
+    v, f = decimate(np.asarray(mesh.vertices, float), np.asarray(mesh.faces), 8000)
+    return [t[:, :2] * 1000.0 for t in v[f]]
+
+
+class WheelView(QWidget):
+    """Силуетът на модела, завъртян с ъгъла на волана (както го рисува слоят)."""
+
+    def __init__(self):
+        super().__init__()
+        self.setMinimumSize(320, 260)
+        self.polys: list[np.ndarray] = []
+        self.angle = 0.0
+        self.extent = 160.0  # мм от центъра до най-далечната точка
+
+    def set_mesh(self, mesh: wheel_mesh.Mesh | None) -> None:
+        self.polys = front_polygons(mesh) if mesh is not None else []
+        if self.polys:
+            # радиусът (не най-голямата координата): завъртяният модел трябва да се събира при всеки ъгъл
+            self.extent = float(max(np.linalg.norm(np.vstack(self.polys), axis=1).max(), 1.0))
+        self.update()
+
+    def set_angle(self, deg: float) -> None:
+        self.angle = deg
+        self.update()
+
+    def paintEvent(self, _event):
+        p = QPainter(self)
+        # без сглаждане: иначе между съседните триъгълници личат тънки линии
+        p.fillRect(self.rect(), QColor(theme.PANEL))
+        scale = 0.45 * min(self.width(), self.height()) / self.extent
+        p.translate(self.width() / 2, self.height() / 2)
+        p.rotate(self.angle)  # + = по часовниковата стрелка, както вижда пилотът
+        p.setPen(Qt.NoPen)
+        p.setBrush(KEY_COLOR)
+        if self.polys:
+            for tri in self.polys:
+                p.drawPolygon(QPolygonF([QPointF(x * scale, -y * scale) for x, y in tri]))
+        else:
+            p.setPen(QPen(KEY_COLOR, 12))
+            p.setBrush(Qt.NoBrush)
+            r = 0.4 * min(self.width(), self.height())
+            p.drawEllipse(QPointF(0, 0), r, r)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setPen(QPen(QColor(theme.ACCENT), 2))
+        p.drawLine(QPointF(0, -8), QPointF(0, -self.extent * scale * 0.8))  # посока "горе" на волана
+        p.setPen(QPen(QColor(255, 255, 255), 2))
+        p.drawLine(QPointF(-8, 0), QPointF(8, 0))  # оста на въртене
+        p.drawLine(QPointF(0, -8), QPointF(0, 8))
+        p.resetTransform()
+        p.setPen(QColor(theme.TEXT_2))
+        p.drawText(14, 24, f"{self.angle:+.1f}°   (+ = clockwise)")
+
+
+class NoStrayWheel(QObject):
+    """10.12: колелцето на мишката не сменя число/падащо меню/плъзгач, над които само минава при скролване на
+    страницата (така запасът на ръцете се сменяше, докато се пипат настройките на волана). След клик - работи."""
+
+    TYPES = (QAbstractSpinBox, QComboBox, QSlider)
+
+    def eventFilter(self, obj, event):
+        if event.type() == QEvent.Type.Wheel and isinstance(obj, self.TYPES) and not obj.hasFocus():
+            event.ignore()
+            return True
+        if event.type() == QEvent.Type.Polish and isinstance(obj, self.TYPES):
+            obj.setFocusPolicy(Qt.FocusPolicy.StrongFocus)  # без фокус от колелцето
+        return False
+
+
+def field(caption: str, widget, tip: str = "") -> QWidget:
+    """Надпис отгоре и полето под него (както в дизайна)."""
+    w = QWidget()
+    lay = QVBoxLayout(w)
+    lay.setContentsMargins(0, 0, 0, 0)
+    lay.setSpacing(6)
+    lab = QLabel(caption)
+    lab.setProperty("role", "hint")
+    lay.addWidget(lab)
+    if isinstance(widget, QWidget):
+        lay.addWidget(widget)
+    else:
+        lay.addLayout(widget)
+    if tip:
+        w.setToolTip(tip)
+    return w
+
+
+def page(*columns, stretch=None) -> QWidget:
+    """Страница: колони една до друга, с превъртане, ако прозорецът е нисък."""
+    inner = QWidget()
+    inner.setObjectName("page")
+    row = QHBoxLayout(inner)
+    row.setContentsMargins(28, 24, 28, 28)
+    row.setSpacing(24)
+    for i, col in enumerate(columns):
+        s = stretch[i] if stretch else 1
+        if isinstance(col, QWidget):
+            row.addWidget(col, s)
+        else:
+            row.addLayout(col, s)
+    scroll = QScrollArea()
+    scroll.setWidgetResizable(True)
+    scroll.setWidget(inner)
+    scroll.setFrameShape(QFrame.NoFrame)
+    return scroll
+
+
+def column(*widgets, stretch_end=True) -> QVBoxLayout:
+    col = QVBoxLayout()
+    col.setSpacing(18)
+    for w in widgets:
+        col.addWidget(w)
+    if stretch_end:
+        col.addStretch(1)
+    return col
+
+
+class MainWindow(QMainWindow):
+    def __init__(self, cfg: StudioSettings | None = None, engine: Engine | None = None,
+                 settings_path: Path | None = None, check_updates: bool = settings.FROZEN, update_fetch=None):
+        super().__init__()
+        self._no_stray_wheel = NoStrayWheel(self)
+        QApplication.instance().installEventFilter(self._no_stray_wheel)
+        self.setWindowTitle(f"PRacing MR Studio {__version__}")
+        self.cfg = cfg or StudioSettings.load(settings_path)
+        self.settings_path = settings_path
+        # api: без него Engine не търси устройства (воланът оставаше „none“, а падащото меню го виждаше)
+        self.engine = engine or Engine(self.cfg, block=shm.SharedBlock(tagname=shm.SHM_NAME),
+                                       api=joystick.default_api())
+        self.engine.settings = self.cfg
+        self.devices: list[joystick.Device] = []
+        self._pose_mtime = None
+        self._hands_mtime = None
+        self._loading = False
+        self._restart_items: list[str] = []
+
+        self.stack = QStackedWidget()
+        self.bindings_tab = BindingsTab(self)
+        self.fov_tab = FovTab(self)
+        built = {"wheel": self._build_wheel_tab(), "hands": self._build_hands_tab(), "model": self._build_model_tab(),
+                 "position": self._build_pose_tab(), "controls": page(self.bindings_tab),
+                 "fov": page(self.fov_tab)}
+        self.pages: dict[str, QWidget] = {}
+        for key, _menu, _title in PAGES:
+            self.pages[key] = built[key]
+            self.stack.addWidget(built[key])
+
+        self.restart_banner = QLabel()
+        self.restart_banner.setObjectName("banner")
+        self.restart_banner.setWordWrap(True)
+        self.restart_banner.hide()
+
+        main = QWidget()
+        ml = QVBoxLayout(main)
+        ml.setContentsMargins(0, 0, 0, 0)
+        ml.setSpacing(0)
+        ml.addWidget(self._build_header())
+        ml.addWidget(self.restart_banner)
+        ml.addWidget(self.stack, 1)
+        central = QWidget()
+        cl = QHBoxLayout(central)
+        cl.setContentsMargins(0, 0, 0, 0)
+        cl.setSpacing(0)
+        cl.addWidget(self._build_sidebar())
+        cl.addWidget(main, 1)
+        self.setCentralWidget(central)
+        self.status = QLabel()
+        self.status.setMinimumWidth(100)
+        self.statusBar().addWidget(self.status, 1)
+        self.show_page("wheel")
+
+        self.refresh_devices()
+        self._load_into_widgets()
+        self.load_mesh_preview()
+        self.reload_pose()
+
+        self.timer = QTimer(self)
+        self.timer.timeout.connect(self.tick)
+        self.timer.start(33)
+        self.slow_timer = QTimer(self)
+        self.slow_timer.timeout.connect(self.slow_tick)
+        self.slow_timer.start(1000)
+        self.save_timer = QTimer(self, singleShot=True, interval=500)
+        self.save_timer.timeout.connect(self.save_settings)
+        self._update = None          # updates.Release от фоновата проверка (показва го slow_tick)
+        if check_updates:
+            kw = {"fetch": update_fetch} if update_fetch else {}
+            self.update_thread = updates.check_async(__version__, self._on_update, **kw)
+
+    # ---------- рамката: меню, горна лента ----------
+
+    def _build_sidebar(self) -> QWidget:
+        bar = QFrame()
+        bar.setObjectName("sidebar")
+        bar.setFixedWidth(232)
+        lay = QVBoxLayout(bar)
+        lay.setContentsMargins(12, 20, 12, 16)
+        lay.setSpacing(4)
+        brand = QHBoxLayout()
+        brand.setContentsMargins(8, 0, 0, 18)
+        brand.setSpacing(10)
+        mark = QLabel()
+        mark.setFixedSize(28, 28)
+        mark.setStyleSheet(f"background: {theme.ACCENT}; border-radius: 6px;")
+        names = QVBoxLayout()
+        names.setSpacing(0)
+        title = QLabel("PRacing MR")
+        title.setObjectName("brand")
+        sub = QLabel(f"Studio {__version__}")
+        sub.setObjectName("brandSub")
+        names.addWidget(title)
+        names.addWidget(sub)
+        brand.addWidget(mark)
+        brand.addLayout(names, 1)
+        lay.addLayout(brand)
+
+        self.nav_group = QButtonGroup(self)
+        self.nav_group.setExclusive(True)
+        self.nav_buttons: dict[str, QPushButton] = {}
+        for key, menu, _title in PAGES:
+            b = QPushButton(menu)
+            b.setObjectName("nav")
+            b.setCheckable(True)
+            b.setCursor(Qt.PointingHandCursor)
+            b.setIcon(theme.icon(key))
+            b.setIconSize(QSize(18, 18))
+            b.clicked.connect(lambda _=False, k=key: self.show_page(k))
+            self.nav_group.addButton(b)
+            self.nav_buttons[key] = b
+            lay.addWidget(b)
+        lay.addStretch(1)
+        lay.addWidget(self._build_layer_card())
+        return bar
+
+    def _build_header(self) -> QWidget:
+        head = QFrame()
+        head.setObjectName("header")
+        row = QHBoxLayout(head)
+        row.setContentsMargins(28, 14, 28, 14)
+        row.setSpacing(12)
+        self.page_title = QLabel()
+        self.page_title.setObjectName("pageTitle")
+        row.addWidget(self.page_title, 1)
+        self.game_pill = theme.role(QLabel("No game running"), "pill")
+        self.angle_pill = theme.role(QLabel(), "pill")
+        self.angle_pill.setStyleSheet('font-family: "JetBrains Mono", Consolas, monospace;')
+        self.angle_pill.setToolTip("Wheel angle sent to the game and the update rate")
+        # 10.12: нова версия в GitHub: само бутон към релийза (нищо не се сваля само)
+        self.update_button = theme.button("", "accent")
+        self.update_button.clicked.connect(self.on_update_clicked)
+        self.update_button.hide()
+        row.addWidget(self.game_pill)
+        row.addWidget(self.angle_pill)
+        row.addWidget(self.update_button)
+        return head
+
+    def show_page(self, key: str) -> None:
+        self.stack.setCurrentWidget(self.pages[key])
+        self.nav_buttons[key].setChecked(True)
+        self.page_title.setText(next(t for k, _m, t in PAGES if k == key))
+
+    # ---------- PRacingXR (OpenXR слоят) ----------
+
+    def _build_layer_card(self) -> QWidget:
+        card = QFrame()
+        card.setObjectName("layerCard")
+        lay = QVBoxLayout(card)
+        lay.setContentsMargins(14, 14, 14, 14)
+        lay.setSpacing(10)
+        top = QHBoxLayout()
+        top.setSpacing(8)
+        self.layer_dot = QLabel()
+        self.layer_dot.setFixedSize(10, 10)
+        self.layer_title = QLabel()
+        self.layer_title.setStyleSheet("font-weight: 600;")
+        top.addWidget(self.layer_dot)
+        top.addWidget(self.layer_title, 1)
+        lay.addLayout(top)
+        self.layer_label = theme.hint("")
+        lay.addWidget(self.layer_label)
+        self.inject_button = theme.button(f"Inject {layer_install.DISPLAY}", "accent")
+        self.inject_button.setToolTip("Copies the layer to %LOCALAPPDATA%\\PRacing-MR\\PRacingXR and registers it as an "
+                                      "OpenXR layer (Windows asks for admin). Games load it the next time they start.")
+        self.inject_button.clicked.connect(lambda: self.on_layer(True))
+        self.remove_button = theme.button(f"Remove {layer_install.DISPLAY}")
+        self.remove_button.setToolTip("Unregisters the layer: games stop loading it (after a game restart).")
+        self.remove_button.clicked.connect(lambda: self.on_layer(False))
+        # редът на OpenXR слоевете (layer_order): само текст и бутон, когато трябва
+        self.optimize_button = theme.button("Optimize layer order", "warn")
+        self.optimize_button.clicked.connect(lambda: self.on_optimize())
+        self.optimize_button.hide()
+        lay.addWidget(self.optimize_button)
+        lay.addWidget(self.inject_button)
+        lay.addWidget(self.remove_button)
+        self.refresh_layer_status()
+        self.layer_timer = QTimer(self)               # друга програма може да се запише след нас
+        self.layer_timer.timeout.connect(lambda: self.refresh_layer_status())
+        self.layer_timer.start(15000)
+        return card
+
+    def refresh_layer_status(self, note: str = "") -> None:
+        installed = False
+        try:
+            st = layer_install.status()
+            text = st.text()
+            installed = st.installed
+            self.remove_button.setEnabled(bool(st.entries))
+        except OSError as e:
+            text = f"{layer_install.DISPLAY}: can't read the registry ({e})"
+        try:
+            need = layer_order.needs_optimization(layer_order.chain())
+        except OSError:
+            need = False
+        self.optimize_button.setVisible(need)
+        if need:
+            note = "The OpenXR layers need to be reordered." + (f"\n{note}" if note else "")
+        self.layer_dot.setPixmap(theme.dot(theme.OK if installed and not need else theme.WARN))
+        self.layer_title.setText("Layer injected" if installed else "Layer not injected")
+        self.inject_button.setText(f"{'Re-inject' if installed else 'Inject'} {layer_install.DISPLAY}")
+        # пътищата без интервали не се пренасят: невидим знак след всяка наклонена черта
+        self.layer_label.setText((text + (f"\n{note}" if note else "")).replace("\\", "\\\u200b"))
+        self.layer_label.setToolTip(text)
+
+    def _on_update(self, release) -> None:
+        self._update = release   # от нишката: само се запомня
+
+    def show_update(self) -> None:
+        r = self._update
+        if r is not None and self.update_button.isHidden():
+            self.update_button.setText(f"Update to {r.version}")
+            self.update_button.setToolTip(r.url)
+            self.update_button.show()
+
+    def on_update_clicked(self) -> None:
+        if self._update is not None:
+            QDesktopServices.openUrl(QUrl(self._update.url))
+
+    def on_optimize(self, elevate=None) -> bool:
+        kw = {"elevate": elevate} if elevate else {}
+        try:
+            layer_install.optimize(**kw)
+        except Exception as e:  # noqa: BLE001 - всяка грешка се показва, Studio не пада
+            self.refresh_layer_status(f"Error: {e}")
+            return False
+        self.refresh_layer_status("Optimized. Takes effect the next time the game starts.")
+        return True
+
+    def on_layer(self, inject: bool, elevate=None) -> bool:
+        """Инжектира или маха PRacingXR; elevate е за тестовете (иначе UAC)."""
+        kw = {"elevate": elevate} if elevate else {}
+        try:
+            if inject:
+                layer_install.inject(**kw)
+            else:
+                layer_install.remove(**kw)
+        except Exception as e:  # noqa: BLE001 - всяка грешка се показва, Studio не пада
+            self.refresh_layer_status(f"Error: {e}")
+            return False
+        self.refresh_layer_status("Takes effect the next time the game starts.")
+        return True
+
+    # ---------- страница "Wheel" ----------
+
+    def _build_wheel_tab(self) -> QWidget:
+        src = theme.Card("Input device")
+        self.source_combo = QComboBox()
+        self.source_combo.currentIndexChanged.connect(self.on_source_changed)
+        refresh = theme.button("Refresh")
+        refresh.clicked.connect(self.refresh_devices)
+        row = QHBoxLayout()
+        row.addWidget(self.source_combo, 1)
+        row.addWidget(refresh)
+        src.body.addWidget(field("Device", row))
+        self.sim_pause_check = QCheckBox("Pause the simulation (wheel stays straight)")
+        self.sim_pause_check.toggled.connect(self.on_sim_pause_changed)
+        src.body.addWidget(self.sim_pause_check)
+        self.axis_combo = QComboBox()
+        self.axis_combo.addItems(joystick.AXES)
+        self.axis_combo.currentTextChanged.connect(self.on_axis_changed)
+        src.body.addWidget(field("Steering axis", self.axis_combo))
+        self.axis_bars = {}
+        bars = QGridLayout()
+        bars.setHorizontalSpacing(10)
+        bars.setVerticalSpacing(6)
+        for i, a in enumerate(joystick.AXES):
+            bar = QProgressBar(maximum=1000, textVisible=False)
+            bar.setFixedHeight(8)
+            bars.addWidget(theme.role(QLabel(a), "muted"), i, 0)
+            bars.addWidget(bar, i, 1)
+            self.axis_bars[a] = bar
+        src.body.addWidget(field("Axes (turn the wheel to find yours)", bars))
+
+        cal = theme.Card("Calibration")
+        self.lock_spin = QSpinBox(minimum=90, maximum=2880, singleStep=90, suffix="°")
+        self.lock_spin.valueChanged.connect(self.on_calibration_changed)
+        cal.body.addWidget(field("Lock-to-lock", self.lock_spin))
+        cal.body.addWidget(theme.hint("As set on the wheel base (Fanatec: SEN in the menu or Fanatec App). Zero is "
+                                      "the middle of the axis."))
+
+        game = theme.Card("In the game")
+        self.visible_check = QCheckBox("Show the wheel in the game")
+        self.visible_check.toggled.connect(self.on_visible_changed)
+        game.body.addWidget(self.visible_check)
+        self.layer_msaa_combo = QComboBox()
+        for m in layer_quality.MSAA:
+            self.layer_msaa_combo.addItem("off" if m == 1 else f"{m}x", m)
+        self.layer_msaa_combo.currentIndexChanged.connect(self.on_layer_quality_changed)
+        game.body.addWidget(field("Edge smoothing (MSAA) for the wheel and hands", self.layer_msaa_combo))
+        game.body.addWidget(theme.hint("Lower saves a little GPU (the cost is in layer.log: “our layer cost”). "
+                                       "Applies after a game restart."))
+
+        preview = theme.Card()
+        self.wheel_view = WheelView()
+        preview.body.addWidget(self.wheel_view, 1)
+        self.angle_label = theme.hint("")
+        preview.body.addWidget(self.angle_label)
+        return page(column(src, cal, game), column(preview, stretch_end=False))
+
+    # ---------- страница "Hands" ----------
+
+    def _build_hands_tab(self) -> QWidget:
+        box = theme.Card("Hand tracking (from the headset)")
+        self.hands_check = QCheckBox("Show the hands in the game")
+        self.hands_check.toggled.connect(self.on_hands_visible_changed)
+        box.body.addWidget(self.hands_check)
+        self.hands_mode_combo = QComboBox()
+        self.hands_mode_combo.addItem("Real hands (from the camera)", "passthrough")
+        self.hands_mode_combo.addItem("Silhouette (like on Quest)", "silhouette")
+        self.hands_mode_combo.currentIndexChanged.connect(self.on_hands_style_changed)
+        box.body.addWidget(field("Style", self.hands_mode_combo))
+        self.hands_margin_spin = QDoubleSpinBox(minimum=hands.MIN_MARGIN_MM, maximum=hands.MAX_MARGIN_MM,
+                                                singleStep=0.5, decimals=1, suffix=" mm")
+        self.hands_margin_spin.valueChanged.connect(self.on_hands_margin_changed)
+        self.hands_hold_spin = QSpinBox(minimum=0, maximum=hands.MAX_HOLD_MS, singleStep=50, suffix=" ms")
+        self.hands_hold_spin.valueChanged.connect(self.on_hands_style_changed)
+        grid = QGridLayout()
+        grid.setHorizontalSpacing(14)
+        grid.addWidget(field("Margin around the hands", self.hands_margin_spin), 0, 0)
+        grid.addWidget(field("Hold when a hand is lost", self.hands_hold_spin), 0, 1)
+        box.body.addLayout(grid)
+        box.body.addWidget(theme.hint("A bigger margin covers the lag in fast moves but joins the fingers. With gloves "
+                                      "the headset loses the hand for a moment: the hand stays in place this long "
+                                      "instead of blinking. With gloves also use a bigger margin (6–10 mm)."))
+
+        look = theme.Card("Silhouette look")
+        self.hands_color = hands.HandStyle().color
+        self.hands_color_button = theme.button("")
+        self.hands_color_button.clicked.connect(self.on_pick_hands_color)
+        self.hands_opacity_spin = QSpinBox(minimum=int(hands.MIN_OPACITY * 100), maximum=int(hands.MAX_OPACITY * 100),
+                                           singleStep=5, suffix=" %")
+        self.hands_opacity_spin.valueChanged.connect(self.on_hands_style_changed)
+        grid = QGridLayout()
+        grid.setHorizontalSpacing(14)
+        grid.addWidget(field("Colour", self.hands_color_button), 0, 0)
+        grid.addWidget(field("Fill inside", self.hands_opacity_spin), 0, 1)
+        look.body.addLayout(grid)
+        look.body.addWidget(theme.hint("Only for the silhouette: the real hands come from the camera."))
+        return page(column(box, look), column(), stretch=[3, 2])
+
+    def refresh_devices(self) -> None:
+        self.devices = joystick.list_devices(self.engine.api)
+        self._loading = True
+        self.source_combo.clear()
+        self.source_combo.addItem("Simulation (no wheel)", ("sim", -1, ""))
+        for d in self.devices:
+            self.source_combo.addItem(f"{d.name}  [#{d.id + 1}]", ("joy", d.id, d.name))
+        st = self.cfg.steering
+        idx = 0
+        if st.source == "joy":
+            dev = joystick.find_device(self.devices, st.device_name, st.device_id)
+            if dev:
+                idx = 1 + self.devices.index(dev)
+            elif st.device_name:
+                self.source_combo.addItem(f"{st.device_name} (not connected)", ("joy", st.device_id, st.device_name))
+                idx = self.source_combo.count() - 1
+        self.source_combo.setCurrentIndex(idx)
+        self.sim_pause_check.setChecked(st.sim_paused)
+        self.sim_pause_check.setEnabled(st.source == "sim")
+        self._loading = False
+        self.engine.reconfigure()
+
+    def on_source_changed(self, _i) -> None:
+        if self._loading or self.source_combo.currentData() is None:
+            return
+        kind, dev_id, name = self.source_combo.currentData()
+        st = self.cfg.steering
+        st.source = kind
+        if kind == "joy":
+            st.device_id, st.device_name = dev_id, name
+        self.sim_pause_check.setEnabled(kind == "sim")
+        self.engine.reconfigure()
+        self.changed()
+
+    def on_sim_pause_changed(self, on: bool) -> None:
+        if not self._loading:
+            self.cfg.steering.sim_paused = on
+            self.changed()
+
+    def on_axis_changed(self, axis: str) -> None:
+        if self._loading:
+            return
+        self.cfg.steering.axis = axis
+        self.engine.reconfigure()
+        self.changed()
+
+    def on_calibration_changed(self, *_):
+        if self._loading:
+            return
+        self.cfg.steering.lock_deg = float(self.lock_spin.value())
+        self.engine.reconfigure()  # симулацията зависи от lock_deg
+        self.changed()
+
+    def on_visible_changed(self, on: bool) -> None:
+        if not self._loading:
+            self.cfg.wheel_visible = on
+            self.changed()
+
+    def on_hands_visible_changed(self, on: bool) -> None:
+        if not self._loading:
+            self.cfg.hands_visible = on
+            self.changed()
+
+    def on_hands_margin_changed(self, v: float) -> None:
+        self.on_hands_style_changed()
+
+    def on_layer_quality_changed(self, *_args) -> None:
+        if not self._loading:
+            # edge (черната ивица) няма поле в Studio: ръчно сложената стойност във файла се пази
+            q = layer_quality.load(settings.layer_quality_path()) or layer_quality.LayerQuality()
+            q.msaa = self.layer_msaa_combo.currentData()
+            layer_quality.save(q, settings.layer_quality_path())
+            self.note_restart("edge smoothing")
+
+    def note_restart(self, what: str) -> None:
+        """Настройка, която слоят чете само при старта на играта: ако играта е пусната, жълта лента отгоре."""
+        if not settings.game_running():
+            return
+        if what not in self._restart_items:
+            self._restart_items.append(what)
+        self.restart_banner.setText("Restart the game to apply: " + ", ".join(self._restart_items) + ".")
+        self.restart_banner.show()
+
+    def hands_style_from_widgets(self) -> hands.HandStyle:
+        return hands.HandStyle(margin_mm=float(self.hands_margin_spin.value()),
+                               mode=self.hands_mode_combo.currentData(), color=tuple(self.hands_color),
+                               opacity=self.hands_opacity_spin.value() / 100.0,
+                               hold_ms=self.hands_hold_spin.value())
+
+    def _hands_file_mtime(self):
+        try:
+            return settings.hands_path().stat().st_mtime_ns
+        except OSError:
+            return None
+
+    def _load_hands_widgets(self) -> None:
+        """hands.txt -> полетата (10.12: и когато слоят го смени с клавишите в играта; иначе следващата промяна
+        в Studio връщаше старите стойности)."""
+        was = self._loading
+        self._loading = True
+        hs = hands.load(settings.hands_path()) or hands.HandStyle()
+        self.hands_margin_spin.setValue(hs.margin_mm)
+        self.hands_mode_combo.setCurrentIndex(max(0, self.hands_mode_combo.findData(hs.mode)))
+        self.hands_opacity_spin.setValue(round(hs.opacity * 100))
+        self.hands_hold_spin.setValue(hs.hold_ms)
+        self.set_hands_color(hs.color)
+        virtual = hs.mode != "passthrough"
+        self.hands_color_button.setEnabled(virtual)
+        self.hands_opacity_spin.setEnabled(virtual)
+        self._hands_mtime = self._hands_file_mtime()
+        self._loading = was
+
+    def on_hands_style_changed(self, *_args) -> None:
+        """Всички настройки на ръцете отиват заедно в hands.txt (слоят го следи)."""
+        virtual = self.hands_mode_combo.currentData() != "passthrough"
+        self.hands_color_button.setEnabled(virtual)
+        self.hands_opacity_spin.setEnabled(virtual)
+        if not self._loading:
+            hands.save(self.hands_style_from_widgets(), settings.hands_path())
+            self._hands_mtime = self._hands_file_mtime()
+
+    def set_hands_color(self, rgb: tuple[int, int, int]) -> None:
+        self.hands_color = tuple(int(c) for c in rgb)
+        r, g, b = self.hands_color
+        self.hands_color_button.setText(f"{r}, {g}, {b}")
+        text = "black" if (r * 299 + g * 587 + b * 114) / 1000 > 128 else "white"
+        self.hands_color_button.setStyleSheet(f"background-color: rgb({r},{g},{b}); color: {text}; border: 0;")
+        self.on_hands_style_changed()
+
+    def on_pick_hands_color(self) -> None:
+        c = QColorDialog.getColor(QColor(*self.hands_color), self, "Silhouette colour")
+        if c.isValid():
+            self.set_hands_color((c.red(), c.green(), c.blue()))
+
+    # ---------- страница "Model" ----------
+
+    def _build_model_tab(self) -> QWidget:
+        """10.12 (потребителят): Studio не прави модели, само внася готов (скан, CAD) с мащаб, изглаждане и ореол."""
+        form = theme.Card("Your wheel as a 3D file")
+        self.model_path_edit = QLineEdit(placeholderText="OBJ, GLB, glTF, STL, PLY, OFF")
+        self.model_path_edit.editingFinished.connect(self.on_model_option)
+        browse = theme.button("Browse")
+        browse.clicked.connect(self.on_browse_model)
+        row = QHBoxLayout()
+        row.addWidget(self.model_path_edit, 1)
+        row.addWidget(browse)
+        form.body.addWidget(field("3D file", row))
+
+        def spin(lo, hi, step, suffix=" mm", dec=1):
+            s = QDoubleSpinBox(minimum=lo, maximum=hi, singleStep=step, decimals=dec, suffix=suffix)
+            s.valueChanged.connect(self.on_model_option)
+            return s
+
+        self.size_spin = spin(100, 600, 1)
+        self.smooth_spin = spin(0, 5, 0.5)
+        self.margin_spin = spin(-10, 20, 0.5)
+        self.depth_spin = spin(0, model_import.MAX_DEPTH_MM, 5)
+        self.depth_spin.setSpecialValueText("whole")
+        self.rotate_spin = spin(-180, 180, 1, suffix="°")
+        self.axis_x_spin = spin(-100, 100, 1)
+        self.axis_y_spin = spin(-100, 100, 1)
+        grid = QGridLayout()
+        grid.setHorizontalSpacing(14)
+        grid.setVerticalSpacing(12)
+        cells = (
+            ("Diameter (outside)", self.size_spin, "The outer diameter of the wheel (widest point, seen from the "
+                                                   "front)."),
+            ("Depth", self.depth_spin, "Only this much from the face back (cuts off the base and the quick release). "
+                                       "Whole = the whole model."),
+            ("Smoothing", self.smooth_spin, "Removes steps and scan noise. Too much makes thin parts thinner."),
+            ("Halo", self.margin_spin, "The model grows this much outwards and covers the mismatch with the camera. "
+                                       "Minus = inwards."),
+            ("Axis offset right", self.axis_x_spin, "Where the wheel turns: right of the centre."),
+            ("Axis offset up", self.axis_y_spin, "Where the wheel turns: above the centre."),
+            ("Rotate", self.rotate_spin, "Around the axis, + = clockwise. The top of the wheel must be up."),
+        )
+        for i, (cap, w, tip) in enumerate(cells):
+            grid.addWidget(field(cap, w, tip), i // 2, i % 2)
+        form.body.addLayout(grid)
+        self.auto_orient_check = QCheckBox("Find the face automatically (else the file axes: x right, y up, z to you)")
+        self.auto_orient_check.toggled.connect(self.on_model_option)
+        form.body.addWidget(self.auto_orient_check)
+        self.flip_check = QCheckBox("Flip front / back")
+        self.flip_check.toggled.connect(self.on_model_option)
+        form.body.addWidget(self.flip_check)
+        buttons = QHBoxLayout()
+        buttons.setSpacing(10)
+        self.import_button = theme.button("Import", "accent")
+        self.import_button.setToolTip("Builds the model from the file with these settings. It goes to the game only "
+                                      "with “Apply to game”.")
+        self.import_button.clicked.connect(self.on_import)
+        # нов модел е предложение: в играта отива чак с „Приложи“; „Назад“ връща
+        self.apply_button = theme.button("Apply to game")
+        self.apply_button.setToolTip("The new model goes to the game (within half a second). The previous one is kept "
+                                     "for “Back”.")
+        self.apply_button.clicked.connect(self.on_apply_model)
+        self.back_button = theme.button("Back", "ghost")
+        self.back_button.setToolTip("Drops the new model; with no new one, brings back the previous (press again to "
+                                    "undo).")
+        self.back_button.clicked.connect(self.on_back_model)
+        buttons.addWidget(self.import_button)
+        buttons.addWidget(self.apply_button)
+        buttons.addWidget(self.back_button)
+        buttons.addStretch(1)
+        form.body.addLayout(buttons)
+
+        preview = theme.Card()
+        self.model_view = MeshViewPanel()
+        preview.body.addWidget(self.model_view, 1)
+        info = QHBoxLayout()
+        self.mesh_info = theme.hint("")
+        self.model_state = QLabel()
+        self.model_state.setWordWrap(True)
+        info.addWidget(self.mesh_info, 1)
+        preview.body.addLayout(info)
+        preview.body.addWidget(self.model_state)
+        self.importer = model_import.Importer()
+        return page(column(form), column(preview, stretch_end=False), stretch=[5, 6])
+
+    def on_browse_model(self) -> None:
+        exts = " ".join("*" + e for e in model_import.EXTENSIONS)
+        path, _ = QFileDialog.getOpenFileName(self, "3D model of the wheel", "", f"3D models ({exts})")
+        if path:
+            self.model_path_edit.setText(path)
+            self.on_model_option()
+
+    def model_settings_from_widgets(self) -> settings.ModelSettings:
+        return settings.ModelSettings(
+            path=self.model_path_edit.text().strip(), size_mm=self.size_spin.value(), smooth_mm=self.smooth_spin.value(),
+            margin_mm=self.margin_spin.value(), depth_mm=self.depth_spin.value(),
+            auto_orient=self.auto_orient_check.isChecked(), flip=self.flip_check.isChecked(),
+            rotate_deg=self.rotate_spin.value(), axis_x_mm=self.axis_x_spin.value(), axis_y_mm=self.axis_y_spin.value())
+
+    def on_model_option(self, *_args) -> None:
+        if not self._loading:
+            self.cfg.model = self.model_settings_from_widgets()
+            self.changed()
+
+    def on_import(self) -> bool:
+        m = self.cfg.model = self.model_settings_from_widgets()
+        self.save_settings()
+        if not m.path:
+            self.mesh_info.setText("Choose the model file.")
+            return False
+        self.mesh_info.setText("Importing...")
+        QApplication.setOverrideCursor(Qt.WaitCursor)
+        QApplication.processEvents()
+        try:
+            res = self.importer.run(m.path, m.options(), model_history.default_files().new_obj)   # предложение
+        except Exception as e:  # noqa: BLE001 - грешката отива при потребителя, Studio не пада
+            self.mesh_info.setText(f"Error: {e}")
+            return False
+        finally:
+            QApplication.restoreOverrideCursor()
+        self.load_mesh_preview()
+        self.mesh_info.setText(res.text())
+        return True
+
+    def _model_state(self, text: str, color: str) -> None:
+        self.model_state.setText(text)
+        self.model_state.setStyleSheet(f"color: {color};")
+
+    def load_mesh_preview(self) -> None:
+        """Страница Model: предложението, ако има (иначе моделът в играта); страница Wheel: моделът в играта."""
+        files = model_history.default_files()
+
+        def read(path):
+            try:
+                return wheel_mesh.read_obj(path) if path.exists() else None
+            except (OSError, ValueError):
+                return None
+        live = read(files.obj)
+        self.wheel_view.set_mesh(live)
+        path = files.preview_obj()
+        mesh = read(path) if path != files.obj else live
+        self.model_view.view.set_mesh(mesh)
+        if mesh is None:
+            self.mesh_info.setText("No model yet. Choose a file and press Import.")
+        else:
+            size = (mesh.vertices.max(axis=0) - mesh.vertices.min(axis=0)) * 1000
+            self.mesh_info.setText(f"{len(mesh.faces)} triangles, {size[0]:.0f} x {size[1]:.0f} x {size[2]:.0f} mm")
+        self.apply_button.setEnabled(files.has_new())
+        self.apply_button.setProperty("role", "accent" if files.has_new() else "")
+        self.import_button.setProperty("role", "" if files.has_new() else "accent")
+        for b in (self.apply_button, self.import_button):
+            b.style().unpolish(b)
+            b.style().polish(b)
+        self.back_button.setEnabled(files.has_new() or files.has_prev())
+        if files.has_new():
+            self._model_state("New model: NOT in the game yet. Apply to game, or Back.", theme.WARN)
+        elif mesh is not None:
+            self._model_state("This is the model in the game.", theme.MUTED)
+        else:
+            self._model_state("", theme.MUTED)
+
+    def on_apply_model(self) -> bool:
+        ok = model_history.default_files().apply()
+        self.load_mesh_preview()
+        self.reload_pose()
+        if ok:
+            self._model_state("Applied: the model is in the game. Back brings the previous one.", theme.OK)
+        return ok
+
+    def on_back_model(self) -> str:
+        what = model_history.default_files().back()
+        self.load_mesh_preview()
+        self.reload_pose()
+        if what == "discarded":
+            self._model_state("The new model is dropped. The previous one is in the game.", theme.MUTED)
+        elif what == "restored":
+            self._model_state("Restored the previous model and its position (Back again = undo).", theme.OK)
+        return what
+
+    # ---------- страница "Position" ----------
+
+    def _build_pose_tab(self) -> QWidget:
+        box = theme.Card("Model position in the room")
+        self.pose_label = QLabel()
+        self.pose_label.setWordWrap(True)
+        self.pose_label.setStyleSheet('font-family: "JetBrains Mono", Consolas, monospace;')
+        box.body.addWidget(self.pose_label)
+        self.step_combo = QComboBox()
+        self.step_combo.addItems(["1 mm / 0.2°", "5 mm / 1°", "20 mm / 5°"])
+        self.step_combo.setCurrentIndex(1)
+        box.body.addWidget(field("Step", self.step_combo))
+        g = QGridLayout()
+        g.setHorizontalSpacing(10)
+        g.setVerticalSpacing(10)
+        moves = [
+            ("Left", dict(right=-1)), ("Right", dict(right=1)),
+            ("Up", dict(up=1)), ("Down", dict(up=-1)),
+            ("Closer", dict(toward=1)), ("Farther", dict(toward=-1)),
+            ("Tilt +", dict(pitch=1)), ("Tilt −", dict(pitch=-1)),
+            ("Turn left", dict(yaw=1)), ("Turn right", dict(yaw=-1)),
+        ]
+        self.move_buttons = {}
+        for i, (text, kw) in enumerate(moves):
+            b = theme.button(text)
+            b.setAutoRepeat(True)
+            b.clicked.connect(lambda _=False, kw=kw: self.nudge(**kw))
+            g.addWidget(b, i // 2, i % 2)
+            self.move_buttons[text] = b
+        box.body.addLayout(g)
+        box.body.addWidget(theme.hint(HOTKEYS))
+        return page(column(box), column(), stretch=[3, 2])
+
+    def step_sizes(self) -> tuple[float, float]:
+        return [(0.001, 0.2), (0.005, 1.0), (0.020, 5.0)][self.step_combo.currentIndex()]
+
+    def nudge(self, right=0, up=0, toward=0, pitch=0, yaw=0) -> bool:
+        path = settings.wheel_pose_path()
+        p = placement.load(path)
+        if p is None:
+            self.pose_label.setText(NO_POSE)
+            return False
+        step, deg = self.step_sizes()
+        p.move(right * step, up * step, toward * step)
+        p.pitch_deg += pitch * deg
+        p.yaw_deg += yaw * deg
+        placement.save(p, path)
+        self.reload_pose()
+        return True
+
+    def reload_pose(self) -> None:
+        path = settings.wheel_pose_path()
+        try:
+            mtime = path.stat().st_mtime_ns
+        except OSError:
+            mtime = None
+        self._pose_mtime = mtime
+        p = placement.load(path)
+        if p is None:
+            self.pose_label.setText(NO_POSE)
+        else:
+            self.pose_label.setText(f"x {p.x * 1000:.0f}  y {p.y * 1000:.0f}  z {p.z * 1000:.0f} mm   "
+                                    f"turn {p.yaw_deg:.1f}°  tilt {p.pitch_deg:.1f}°  (STAGE)")
+
+    # ---------- общо ----------
+
+    def _load_into_widgets(self) -> None:
+        self._loading = True
+        st, m = self.cfg.steering, self.cfg.model
+        self.axis_combo.setCurrentText(st.axis)
+        self.lock_spin.setValue(int(st.lock_deg))
+        self.visible_check.setChecked(self.cfg.wheel_visible)
+        self.hands_check.setChecked(self.cfg.hands_visible)
+        lqs = layer_quality.load(settings.layer_quality_path()) or layer_quality.LayerQuality()
+        self.layer_msaa_combo.setCurrentIndex(max(0, self.layer_msaa_combo.findData(lqs.msaa)))
+        self._load_hands_widgets()
+        self.model_path_edit.setText(m.path)
+        self.size_spin.setValue(m.size_mm)
+        self.smooth_spin.setValue(m.smooth_mm)
+        self.margin_spin.setValue(m.margin_mm)
+        self.depth_spin.setValue(m.depth_mm)
+        self.auto_orient_check.setChecked(m.auto_orient)
+        self.flip_check.setChecked(m.flip)
+        self.rotate_spin.setValue(m.rotate_deg)
+        self.axis_x_spin.setValue(m.axis_x_mm)
+        self.axis_y_spin.setValue(m.axis_y_mm)
+        self._loading = False
+
+    def changed(self) -> None:
+        self.save_timer.start()
+
+    def save_settings(self) -> None:
+        self.cfg.save(self.settings_path)
+
+    def tick(self) -> None:
+        s = self.engine.state
+        self.wheel_view.set_angle(s.angle_deg)
+        conn = "connected" if s.connected else "NO DATA"
+        raw = "-" if s.raw is None else f"{s.raw:.0f}"
+        self.angle_label.setText(f"Source: {s.source} ({conn}), raw {raw}, angle {s.angle_deg:+.1f}°")
+        self.angle_pill.setText(f"{s.angle_deg:+.1f}° · {s.rate_hz:.0f} Hz")
+        src = self.engine._source
+        values = src.read_all() if isinstance(src, joystick.JoystickSource) else None
+        for a, bar in self.axis_bars.items():
+            if values is None:
+                bar.setValue(0)
+            else:
+                lo, hi = src.device.ranges.get(a, (0, 65535))
+                bar.setValue(int(1000 * (values[a] - lo) / max(hi - lo, 1)))
+
+    def game_text(self) -> str:
+        app = game_state.running_app()
+        if not app:
+            return "No game running"
+        in_car = self.engine.state.in_car
+        where = "" if in_car is None else (" · in car" if in_car else " · in menu")
+        return Path(app).stem + where
+
+    def slow_tick(self) -> None:
+        self.show_update()
+        if not self.restart_banner.isHidden() and not settings.game_running():
+            self.restart_banner.hide()  # играта е затворена: при следващото пускане всичко важи
+            self._restart_items.clear()
+        self.game_pill.setText(self.game_text())
+        layer = self._layer_status()
+        self.status.setText(layer)
+        try:
+            mtime = settings.wheel_pose_path().stat().st_mtime_ns
+        except OSError:
+            mtime = None
+        if mtime != self._pose_mtime:
+            self.reload_pose()  # слоят е преместил модела (клавиши в играта)
+        if self._hands_file_mtime() != self._hands_mtime:
+            self._load_hands_widgets()  # слоят е сменил ръцете (клавиши в играта)
+
+    @staticmethod
+    def _layer_status() -> str:
+        path = settings.layer_log_path()
+        try:
+            lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+        except OSError:
+            return "The layer has not run yet (no layer.log)."
+        return f"Layer: {lines[-1]}" if lines else "Layer: empty log."
+
+    def closeEvent(self, event):
+        self.save_settings()
+        self.engine.stop()
+        super().closeEvent(event)
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = sys.argv if argv is None else argv
+    if len(args) > 1 and args[1] == "--layer-install":   # exe като администратор (layer_install.run_elevated)
+        return layer_install.main(args[2:])
+    app = QApplication(args)
+    theme.apply(app)
+    win = MainWindow()
+    win.engine.start()
+    win.resize(1280, 800)
+    win.show()
+    return app.exec()
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

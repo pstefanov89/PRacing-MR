@@ -1,0 +1,190 @@
+"""3D изглед на модела на волана, който се върти с мишката (както се вижда в очилата: в цвета на ключа).
+
+Без OpenGL (работи и без екран, в тестовете): триъгълниците се рисуват с QPainter отзад напред, с плътно
+осветяване. Големите мешове (3D от снимките: ~300 000 триъгълника) се опростяват до ~15 000 (сливане на върховете
+в кубчета), иначе въртенето е бавно; за гледане е достатъчно.
+Осите на модела: x надясно, y нагоре, z към пилота (лицето на рима е при z = 0, хъбът е назад, z < 0).
+"""
+from __future__ import annotations
+
+import math
+
+import numpy as np
+from PySide6.QtCore import QPointF, Qt
+from PySide6.QtGui import QColor, QPainter, QPen, QPolygonF
+from PySide6.QtWidgets import QHBoxLayout, QPushButton, QVBoxLayout, QWidget
+
+from . import theme, wheel_mesh
+
+KEY = np.array([255.0, 0.0, 255.0])   # цветът на ключа (магента)
+BG = QColor(theme.PANEL)               # фонът на картите (10.12, тъмната тема)
+
+# готови гледни точки (yaw, pitch в градуси): от седалката = малко отгоре, както пилотът гледа волана
+VIEWS = {"seat": (0.0, -18.0), "front": (0.0, 0.0), "side": (-90.0, 0.0), "top": (0.0, -89.0)}
+
+
+def decimate(v: np.ndarray, f: np.ndarray, max_faces: int = 15000) -> tuple[np.ndarray, np.ndarray]:
+    """По-малко триъгълници, докато станат под max_faces; ръбовете остават (wheel_mesh.simplify)."""
+    if len(f) <= max_faces:
+        return v, f
+    span = float(np.ptp(v, axis=0).max()) or 1.0
+    # броят пада ~ с квадрата на клетката: всеки път клетката от това колко още трябва (2-3 опита, не 8)
+    t = v[f]
+    cell = float(np.linalg.norm(t[:, 1] - t[:, 0], axis=1).mean()) * math.sqrt(len(f) / max_faces)
+    cell = max(cell, span / 400.0)
+    while True:
+        nv, nf = wheel_mesh.simplify(v, f, cell)
+        if len(nf) <= max_faces or cell > span / 20:
+            return nv, nf
+        cell *= max(1.05, 1.02 * math.sqrt(len(nf) / max_faces))
+
+
+def rotation(yaw_deg: float, pitch_deg: float) -> np.ndarray:
+    """Въртене на модела пред камерата: yaw около y (вертикалата), после pitch около x."""
+    a, b = math.radians(yaw_deg), math.radians(pitch_deg)
+    Ry = np.array([[math.cos(a), 0, math.sin(a)], [0, 1, 0], [-math.sin(a), 0, math.cos(a)]])
+    Rx = np.array([[1, 0, 0], [0, math.cos(b), -math.sin(b)], [0, math.sin(b), math.cos(b)]])
+    return Rx @ Ry
+
+
+def project(v: np.ndarray, f: np.ndarray, yaw: float, pitch: float, cull: bool = False):
+    """-> (2D точки в мм, ред на рисуване отзад напред, яркост на всеки триъгълник 0..1). cull: без обърнатите
+    назад (затворен меш с нормали навън: не се виждат, а рисуването е бавно)."""
+    p = v @ rotation(yaw, pitch).T
+    tri = p[f]
+    n = np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0])
+    n /= np.linalg.norm(n, axis=1, keepdims=True) + 1e-12
+    light = np.array([-0.35, 0.5, 0.8])
+    light /= np.linalg.norm(light)
+    shade = 0.45 + 0.55 * np.abs(n @ light)
+    order = np.argsort(tri[:, :, 2].mean(axis=1))      # z към камерата: най-малкото е най-далеч
+    if cull:
+        order = order[n[order, 2] > 0]
+    return p[:, :2], order, shade
+
+
+class MeshView3D(QWidget):
+    """Ляв бутон: върти; колелце: мащаб; двоен клик: от седалката."""
+
+    def __init__(self, parent=None, max_faces: int = 40000, drag_faces: int = 10000):
+        super().__init__(parent)
+        self.setMinimumSize(320, 260)
+        self.max_faces = max_faces
+        self.drag_faces = drag_faces      # 09.12: докато се върти с мишката, по-грубият (рисуването е с QPainter)
+        self.v = np.zeros((0, 3))
+        self.f = np.zeros((0, 3), np.int64)
+        self.coarse = (self.v, self.f)
+        self.closed = False
+        self.yaw, self.pitch = VIEWS["seat"]
+        self.zoom = 1.0
+        self.extent = 0.17
+        self.info = ""
+        self._drag = None
+
+    # --- данни ---
+    def set_mesh(self, mesh: wheel_mesh.Mesh | None, info: str = "") -> None:
+        if mesh is None or len(mesh.faces) == 0:
+            self.v, self.f = np.zeros((0, 3)), np.zeros((0, 3), np.int64)
+            self.coarse = (self.v, self.f)
+        else:
+            self.v, self.f = decimate(np.asarray(mesh.vertices, float), np.asarray(mesh.faces), self.max_faces)
+            self.extent = float(np.linalg.norm(self.v, axis=1).max()) or 0.17
+            # нормалите навън (обемът > 0): обърнатите назад не се рисуват; иначе (отворен/обърнат меш) всички
+            t = self.v[self.f]
+            vol = float(np.einsum("ij,ij->i", t[:, 0], np.cross(t[:, 1], t[:, 2])).sum()) / 6
+            self.closed = vol > 0
+            self.coarse = decimate(self.v, self.f, self.drag_faces)
+        self.info = info
+        self.update()
+
+    def set_view(self, name: str) -> None:
+        self.yaw, self.pitch = VIEWS[name]
+        self.zoom = 1.0
+        self.update()
+
+    # --- мишка ---
+    def mousePressEvent(self, e):
+        self._drag = (e.position(), self.yaw, self.pitch)
+
+    def mouseMoveEvent(self, e):
+        if self._drag is None:
+            return
+        p0, y0, x0 = self._drag
+        d = e.position() - p0
+        self.yaw = y0 + d.x() * 0.5
+        self.pitch = max(-89.0, min(89.0, x0 - d.y() * 0.5))
+        self.update()
+
+    def mouseReleaseEvent(self, e):
+        self._drag = None
+        self.update()                     # подробният отново
+
+    def mouseDoubleClickEvent(self, e):
+        self.set_view("seat")
+
+    def wheelEvent(self, e):
+        self.zoom = max(0.3, min(6.0, self.zoom * (1.15 if e.angleDelta().y() > 0 else 1 / 1.15)))
+        self.update()
+
+    # --- рисуване ---
+    def paintEvent(self, _e):
+        p = QPainter(self)
+        p.fillRect(self.rect(), BG)
+        V, Fc = self.coarse if self._drag is not None else (self.v, self.f)
+        if len(Fc):
+            xy, order, shade = project(V, Fc, self.yaw, self.pitch, cull=self.closed)
+            s = 0.45 * min(self.width(), self.height()) / self.extent * self.zoom
+            cx, cy = self.width() / 2, self.height() / 2
+            sx, sy = cx + xy[:, 0] * s, cy - xy[:, 1] * s
+            cols = np.clip(KEY[None, :] * shade[:, None], 0, 255).astype(int)
+            for i in order:
+                a, b, c = Fc[i]
+                col = QColor(*cols[i])
+                p.setPen(QPen(col, 1))      # контур в същия цвят: без пукнатини между триъгълниците
+                p.setBrush(col)
+                p.drawPolygon(QPolygonF([QPointF(sx[a], sy[a]), QPointF(sx[b], sy[b]), QPointF(sx[c], sy[c])]))
+            # 04.12: оста на въртене (началото на меша, по z), най-отгоре: къде ще се върти воланът
+            ax = np.array([[0.0, 0.0, 0.06], [0.0, 0.0, -0.2]]) @ rotation(self.yaw, self.pitch).T
+            p.setPen(QPen(QColor(255, 220, 60), 2, Qt.DashLine))
+            p.drawLine(QPointF(cx + ax[0, 0] * s, cy - ax[0, 1] * s), QPointF(cx + ax[1, 0] * s, cy - ax[1, 1] * s))
+            p.setBrush(QColor(255, 220, 60))
+            p.drawEllipse(QPointF(cx + ax[0, 0] * s, cy - ax[0, 1] * s), 3, 3)
+        else:
+            p.setPen(QColor(220, 220, 220))
+            p.drawText(self.rect(), Qt.AlignCenter, "no model")
+        p.setPen(QColor(235, 235, 235))
+        p.drawText(10, 20, "drag: rotate   wheel: zoom   double-click: driver's view")
+        if self.info:
+            p.drawText(10, self.height() - 10, self.info)
+
+
+class MeshViewPanel(QWidget):
+    """Изгледът + бутони за готовите гледни точки."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        self.view = MeshView3D()
+        lay.addWidget(self.view, 1)
+        row = QHBoxLayout()
+        for name, text in (("seat", "Driver's view"), ("front", "Front"), ("side", "Side"), ("top", "Top")):
+            b = QPushButton(text)
+            b.clicked.connect(lambda _=False, n=name: self.view.set_view(n))
+            row.addWidget(b)
+        lay.addLayout(row)
+
+    def load(self, path) -> bool:
+        """Мешът от .obj файла; False, ако го няма или е повреден."""
+        from pathlib import Path
+        path = Path(path)
+        try:
+            mesh = wheel_mesh.read_obj(path) if path.exists() else None
+        except (OSError, ValueError):
+            mesh = None
+        if mesh is None:
+            self.view.set_mesh(None)
+            return False
+        size = (mesh.vertices.max(axis=0) - mesh.vertices.min(axis=0)) * 1000
+        self.view.set_mesh(mesh, f"{size[0]:.0f} x {size[1]:.0f} x {size[2]:.0f} mm (depth)")
+        return True
