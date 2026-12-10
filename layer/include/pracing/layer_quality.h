@@ -7,11 +7,12 @@
 //   msaa 4
 //   edge 0
 //   key 128 0 128
+//   recenter_auto 1
 // edge (10.12): черна ивица от толкова пиксела точно извън ключа (волана, ръцете): остатъкът от розовия ръб след
 // компресията на VD се вижда като тънка тъмна линия (воланът е черен); 0 = без нея.
 // key (10.12): цветът на ключа (sRGB 0..255); трябва да е същият като Chroma key цвета във Virtual Desktop.
-// recenter_auto (10.12) е махнат на 11.12 (всеки слага очилата, гледайки нанякъде: воланът би отишъл на грешно
-// място); стар ред в файла се пренебрегва като непознат ключ.
+// recenter_auto (10.12): при рецентриране на очилата (събитие от runtime-а) воланът идва при седалката (seat.h),
+// както при нашето действие Recenter; 0 = само с действието.
 // Без OpenXR/D3D зависимост: тества се в test_layer.cpp. Огледало: studio/pracing_mr/layer_quality.py.
 #pragma once
 #include <cmath>
@@ -25,6 +26,7 @@ struct LayerQuality {
   int msaa = 4;  // 1 (без), 2 или 4
   int edge = 0;  // пиксела черно извън ключа (0..kMaxEdge); 10.12 пробвано с 3: розовото става тъмнолилава линия, не изчезва
   int key[3] = {128, 0, 128};
+  bool recenter_auto = true;
 };
 
 constexpr int kMaxEdge = 8;
@@ -33,8 +35,8 @@ inline int ClampEdge(int e) { return e < 0 ? 0 : e > kMaxEdge ? kMaxEdge : e; }
 
 inline std::string FormatLayerQuality(const LayerQuality& q) {
   char buf[128];
-  std::snprintf(buf, sizeof(buf), "pracing-layer 1\nmsaa %d\nedge %d\nkey %d %d %d\n", q.msaa, q.edge, q.key[0],
-                q.key[1], q.key[2]);
+  std::snprintf(buf, sizeof(buf), "pracing-layer 1\nmsaa %d\nedge %d\nkey %d %d %d\nrecenter_auto %d\n", q.msaa, q.edge,
+                q.key[0], q.key[1], q.key[2], q.recenter_auto ? 1 : 0);
   return buf;
 }
 
@@ -56,6 +58,7 @@ inline bool ParseLayerQuality(const std::string& text, LayerQuality* out) {
     if (!(in >> v)) return false;
     if (key == "msaa") q.msaa = ClampMsaa(static_cast<int>(std::lround(v)));
     if (key == "edge") q.edge = ClampEdge(static_cast<int>(std::lround(v)));
+    if (key == "recenter_auto") q.recenter_auto = v != 0;
   }
   *out = q;
   return true;

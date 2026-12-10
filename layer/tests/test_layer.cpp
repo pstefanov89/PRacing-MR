@@ -494,10 +494,11 @@ int main(int argc, char** argv) {
     std::ifstream qf(q_path, std::ios::binary);
     std::string q_text((std::istreambuf_iterator<char>(qf)), {});
     LayerQuality q;
-    // 10.12: golden с edge; 11.12: recenter_auto е махнат, файл от 10.12 с този ред още се чете
-    CHECK(ParseLayerQuality(q_text, &q) && q.msaa == 2 && q.edge == 3);
-    LayerQuality q_old;
-    CHECK(ParseLayerQuality("pracing-layer 1\nmsaa 2\nrecenter_auto 1\nedge 1\n", &q_old) && q_old.edge == 1);
+    // 10.12: golden с edge и recenter_auto 0 (не по подразбиране, за да личи, че се чете)
+    CHECK(ParseLayerQuality(q_text, &q) && q.msaa == 2 && q.edge == 3 && !q.recenter_auto);
+    LayerQuality q_def;
+    CHECK(q_def.recenter_auto);
+    CHECK(ParseLayerQuality("pracing-layer 1\nmsaa 2\n", &q_def) && q_def.recenter_auto);  // стар файл: вкл.
     CHECK(FormatLayerQuality(q) == q_text);
     // v0.9.1: резолюцията е махната; стар файл със `scale` се чете, редът се пренебрегва
     LayerQuality q_odd;

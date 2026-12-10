@@ -441,8 +441,12 @@ def test_logo_icon_and_layer_card_without_status_text(window):
     assert not window.layer_note.isHidden() and window.layer_note.text().startswith("Takes effect")
 
 
-def test_recenter_is_an_action_only(window):
-    """11.12: само ръчно рецентриране (автоматичното при очилата е махнато); отварянето не пише layer.txt."""
-    from pracing_mr import bindings
-    assert not hasattr(window, "recenter_auto_check") and not settings.layer_quality_path().exists()
+def test_recenter_auto_writes_layer_txt(window):
+    """10.12: рецентриране с очилата (layer.txt recenter_auto); само отварянето не пише, другото в файла се пази."""
+    from pracing_mr import bindings, layer_quality
+    assert window.recenter_auto_check.isChecked() and not settings.layer_quality_path().exists()
+    layer_quality.save(layer_quality.LayerQuality(msaa=2), settings.layer_quality_path())
+    window.recenter_auto_check.setChecked(False)
+    q = layer_quality.load(settings.layer_quality_path())
+    assert not q.recenter_auto and q.msaa == 2
     assert "recenter" in bindings.NAMES and bindings.DEFAULTS["recenter"] == "ctrl+alt+Space"
