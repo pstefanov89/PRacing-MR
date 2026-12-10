@@ -10,7 +10,7 @@ from dataclasses import dataclass
 
 from PySide6.QtCore import QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QPainter
-from PySide6.QtWidgets import (QAbstractButton, QButtonGroup, QFrame, QGridLayout, QHBoxLayout, QLabel, QPushButton,
+from PySide6.QtWidgets import (QAbstractButton, QButtonGroup, QFrame, QHBoxLayout, QLabel, QPushButton,
                                QScrollArea, QSizePolicy, QStackedWidget, QVBoxLayout, QWidget)
 
 from . import theme
@@ -22,15 +22,15 @@ class RigObject:
     name: str
     ready: bool          # False = coming soon (tile dimmed, no switch, no sections)
     blurb: str = ""      # for the coming-soon panel
-    compact: bool = False  # 11.12: малка плочка (клавиатура, мишка, лост)
+    compact: bool = False  # 11.12: малка плочка (всички освен волана и краката)
 
 
 OBJECTS = (
     RigObject("wheel", "Wheel", True),
-    RigObject("hands", "Hands", True),
+    RigObject("hands", "Hands", True, compact=True),
     RigObject("buttonbox", "Button box", False,
               "Its own 3D model, linked to the wheel, so it moves with it when you recenter. Usually on the other "
-              "side of the wheel from the shifter."),
+              "side of the wheel from the shifter.", compact=True),
     RigObject("shifter", "Shifter", False,
               "Always visible while you drive a manual car; turned on and off here or with a wheel button.",
               compact=True),
@@ -47,7 +47,7 @@ OBJECTS = (
               "Shown only when your hand comes near.", compact=True),
 )
 
-# where the tiles sit on the map (row, column, row span, column span): roughly as seen from the seat
+# where the tiles sit on the map (row, column, ...): column = left / middle / right, row = order from the top
 # 11.12 (потребителят): ръцете горе вляво, button box горе вдясно, клавиатурата под ръцете
 MAP = {"hands": (0, 0, 1, 1), "wheel": (0, 1, 2, 1), "buttonbox": (0, 2, 1, 1),
        "keyboard": (1, 0, 1, 1), "mouse": (1, 2, 1, 1), "legs": (2, 1, 1, 1), "shifter": (2, 2, 1, 1)}
@@ -252,20 +252,23 @@ class CockpitPage(QWidget):
         row.setContentsMargins(28, 24, 28, 24)
         row.setSpacing(24)
         map_card = theme.Card("Your cockpit")
-        grid = QGridLayout()
-        grid.setSpacing(10)
+        # 11.12: три колони; малките плочки една под друга отгоре (по реда от MAP), големите (волан, крака) делят
+        # височината на средата
+        cols = QHBoxLayout()
+        cols.setSpacing(10)
+        stacks = [QVBoxLayout() for _ in range(3)]
         self.tiles: dict[str, ObjectTile] = {}
-        for obj in OBJECTS:
+        for obj in sorted(OBJECTS, key=lambda o: MAP[o.key][0]):
             t = ObjectTile(obj, extras.get(obj.key))
             t.clicked.connect(self.select)
-            r, c, rs, cs = MAP[obj.key]
-            grid.addWidget(t, r, c, rs, cs, Qt.AlignTop if obj.compact else Qt.Alignment())
+            stacks[MAP[obj.key][1]].addWidget(t, 0 if obj.compact else (3 if obj.key == "wheel" else 2))
             self.tiles[obj.key] = t
-        for c in range(3):
-            grid.setColumnStretch(c, 3 if c == 1 else 2)
-        for r, s in enumerate((3, 1, 2)):
-            grid.setRowStretch(r, s)
-        map_card.body.addLayout(grid, 1)
+        for i, s in enumerate(stacks):
+            s.setSpacing(10)
+            if i != 1:
+                s.addStretch(1)
+            cols.addLayout(s, 3 if i == 1 else 2)
+        map_card.body.addLayout(cols, 1)
         map_card.body.addWidget(theme.hint("Click an object to set it up. The switch shows or hides it in the game. "
                                            "The map is only a sketch: put things where they are on your rig in "
                                            "their own Position."))

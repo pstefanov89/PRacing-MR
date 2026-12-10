@@ -579,4 +579,5 @@ def test_map_places_from_the_user(window):
     """11.12: ръцете горе вляво, button box горе вдясно, клавиатурата под ръцете; малки клавиатура, мишка, лост."""
     from pracing_mr.cockpit import MAP, OBJECTS
     assert MAP["hands"][:2] == (0, 0) and MAP["buttonbox"][:2] == (0, 2) and MAP["keyboard"][:2] == (1, 0)
-    assert {o.key for o in OBJECTS if o.compact} == {"keyboard", "mouse", "shifter"}
+    # 11.12 (потребителят): и ръцете, и button box са малки
+    assert {o.key for o in OBJECTS if o.compact} == {"hands", "buttonbox", "keyboard", "mouse", "shifter"}
