@@ -21,7 +21,7 @@ jobs:
       is_new: ${{ steps.v.outputs.is_new }}
       sha: ${{ steps.v.outputs.sha }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           ref: ${{ github.event.pull_request.merge_commit_sha || github.sha }}
           fetch-depth: 0
@@ -42,10 +42,10 @@ jobs:
     if: needs.version.outputs.is_new == 'true'
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           ref: ${{ needs.version.outputs.sha }}
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.13"
       - name: Layer (build + tests)
@@ -63,7 +63,7 @@ jobs:
         run: powershell -ExecutionPolicy Bypass -File packaging\build_studio.ps1 -SkipLayer
       - name: Layer alone (for the update check)
         run: Copy-Item build\Release\XR_APILAYER_PRACINGLAB.dll dist\
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v5
         with:
           name: windows
           path: |
@@ -75,7 +75,7 @@ jobs:
     needs: [version, windows]
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v5
         with:
           path: out
       - name: Create release
