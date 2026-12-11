@@ -1,0 +1,191 @@
+"""Настройки на студиото и общите файлове със слоя (в %LOCALAPPDATA%\\PRacing-MR)."""
+from __future__ import annotations
+
+import json
+import os
+import sys
+from dataclasses import asdict, dataclass, field, fields
+from pathlib import Path
+
+
+# 10.12: компилирано с Nuitka (PRacingStudio.exe): Nuitka слага __compiled__ във всеки компилиран модул.
+FROZEN = "__compiled__" in globals()
+
+
+def app_dir() -> Path:
+    """Папката на програмата: при exe - до него (там е и слоят, в папка layer); иначе коренът на репото."""
+    return Path(sys.executable).resolve().parent if FROZEN else Path(__file__).resolve().parents[2]
+
+
+def data_dir() -> Path:
+    base = os.environ.get("LOCALAPPDATA") or str(Path.home())
+    return Path(base) / "PRacing-MR"
+
+
+def wheel_obj_path() -> Path:
+    return data_dir() / "wheel.obj"
+
+
+def wheel_source_path() -> Path:
+    """11.12: копие на модела в играта като изходен файл, когато няма друг (моделът е от стария скан)."""
+    return data_dir() / "wheel_source.obj"
+
+
+def wheel_pose_path() -> Path:
+    return data_dir() / "wheel_pose.txt"
+
+
+def hands_path() -> Path:
+    return data_dir() / "hands.txt"
+
+
+def fov_path() -> Path:
+    return data_dir() / "fov.txt"
+
+
+def gaze_path() -> Path:
+    return data_dir() / "gaze.txt"
+
+
+def layer_quality_path() -> Path:
+    return data_dir() / "layer.txt"
+
+
+def bindings_path() -> Path:
+    return data_dir() / "bindings.txt"
+
+
+def helmet_path() -> Path:
+    """Каската за слоя (10.12: без настройка в Studio; слоят я рисува само ако файлът го има)."""
+    return data_dir() / "helmet.rgba"
+
+
+def display_fov_path() -> Path:
+    return data_dir() / "display_fov.txt"
+
+
+def fov_preview_bg_path() -> Path:
+    """Скрийншот от играта за картинката на очилата в раздел „Поле“ (по желание)."""
+    return data_dir() / "fov_preview_bg.png"
+
+
+def game_running() -> bool:
+    """Пусната ли е игра със слоя: слоят държи layer.log отворен за запис само за себе си (четене се позволява)."""
+    path = layer_log_path()
+    if not path.exists():
+        return False
+    if sys.platform != "win32":
+        return False
+    # Отваряне само за четене, което не позволява на другите да пишат: ако слоят го държи за запис -> отказ.
+    # (До v0.9.4 тук се отваряше за запис и ако слоят отваряше лога точно тогава, оставаше без лог: iRacing.)
+    import ctypes
+    from ctypes import wintypes
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    k32.CreateFileW.restype = wintypes.HANDLE
+    k32.CreateFileW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, wintypes.LPVOID, wintypes.DWORD,
+                                wintypes.DWORD, wintypes.HANDLE]
+    GENERIC_READ, FILE_SHARE_READ, OPEN_EXISTING, ERROR_SHARING_VIOLATION = 0x80000000, 1, 3, 32
+    h = k32.CreateFileW(str(path), GENERIC_READ, FILE_SHARE_READ, None, OPEN_EXISTING, 0, None)
+    if h == wintypes.HANDLE(-1).value or h is None:
+        return ctypes.get_last_error() == ERROR_SHARING_VIOLATION
+    k32.CloseHandle(h)
+    return False
+
+
+def layer_log_path() -> Path:
+    return data_dir() / "layer.log"
+
+
+@dataclass
+class ModelSettings:
+    """Внесеният модел (model_import.ImportOptions + файлът). 10.12: Studio не прави модели, само внася готов."""
+    path: str = ""
+    size_mm: float = 330.0
+    smooth_mm: float = 1.0
+    margin_mm: float = 2.0
+    inner_mm: float = 0.0       # 11.12: ореолът в отворите между спиците (margin_mm е само по външния ръб)
+    depth_mm: float = 0.0
+    auto_orient: bool = True
+    flip: bool = False
+    rotate_deg: float = 0.0
+    axis_x_mm: float = 0.0
+    axis_y_mm: float = 0.0
+
+    def options(self):
+        from .model_import import ImportOptions
+        return ImportOptions(**{f.name: getattr(self, f.name) for f in fields(ImportOptions)})
+
+
+@dataclass
+class SteeringSettings:
+    source: str = "sim"  # "sim" или "joy"
+    device_name: str = ""  # име на устройството (OEM); при смяна на номера се търси по име
+    device_id: int = -1
+    axis: str = "X"
+    lock_deg: float = 900.0  # lock-to-lock, както е настроен в софтуера на базата
+    sim_amplitude_deg: float = 90.0
+    sim_period_s: float = 4.0
+    sim_paused: bool = False  # симулацията стои: воланът е прав (0 градуса)
+
+
+@dataclass
+class StudioSettings:
+    steering: SteeringSettings = field(default_factory=SteeringSettings)
+    model: ModelSettings = field(default_factory=ModelSettings)
+    # 11.12: с какви настройки е моделът в играта и предишният (Revert връща към model_live; None = незнайно)
+    model_live: ModelSettings | None = None
+    model_prev: ModelSettings | None = None
+    wheel_visible: bool = True
+    hands_visible: bool = True
+    # действие (bindings.NAMES) -> {"device": име, "device_id": номер, "button": от 1}; клавишите са в bindings.txt
+    buttons: dict = field(default_factory=dict)
+    # полето на играта (fov_profiles.FovSettings като речник); до 10.12 се казваше "helmet" (с каската)
+    fov: dict = field(default_factory=dict)
+
+    def fov_settings(self):
+        from .fov_profiles import from_dict
+        return from_dict(self.fov)
+
+    def button_bindings(self):
+        from .bindings import NAMES, ButtonBinding
+        out = {}
+        for name, b in self.buttons.items():
+            try:
+                if name in NAMES:
+                    out[name] = ButtonBinding(str(b["device"]), int(b["device_id"]), int(b["button"]))
+            except (KeyError, TypeError, ValueError):
+                continue  # повреден запис: пропуска се
+        return out
+
+    def to_dict(self) -> dict:
+        return asdict(self)
+
+    @classmethod
+    def from_dict(cls, d: dict) -> "StudioSettings":
+        def pick(dc, src):
+            names = {f.name for f in fields(dc)}
+            return dc(**{k: v for k, v in (src or {}).items() if k in names})
+
+        fov = d.get("fov", d.get("helmet"))
+        def maybe(src):
+            return pick(ModelSettings, src) if isinstance(src, dict) else None
+
+        return cls(steering=pick(SteeringSettings, d.get("steering")), model=pick(ModelSettings, d.get("model")),
+                   model_live=maybe(d.get("model_live")), model_prev=maybe(d.get("model_prev")),
+                   wheel_visible=bool(d.get("wheel_visible", True)),
+                   hands_visible=bool(d.get("hands_visible", True)),
+                   buttons=dict(d.get("buttons") or {}) if isinstance(d.get("buttons"), dict) else {},
+                   fov=dict(fov) if isinstance(fov, dict) else {})
+
+    def save(self, path: str | Path | None = None) -> None:
+        path = Path(path) if path else data_dir() / "studio.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(self.to_dict(), indent=2), encoding="utf-8")
+
+    @classmethod
+    def load(cls, path: str | Path | None = None) -> "StudioSettings":
+        path = Path(path) if path else data_dir() / "studio.json"
+        try:
+            return cls.from_dict(json.loads(path.read_text(encoding="utf-8")))
+        except (OSError, ValueError, TypeError):
+            return cls()

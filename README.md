@@ -1,200 +1,103 @@
-# PRacing-MR
+# PRacing MR
 
-OpenXR Overlays for Sim Racing
+**Your real wheel and hands, inside the game.** Mixed reality for sim racing on Quest 3, built especially for sim
+racers.
 
-## Project Overview
+PRacing MR shows your real steering wheel and your real hands in VR while the game is all around you. It draws a 3D
+model of your wheel in the chroma key colour of Virtual Desktop, so the headset cameras show through exactly where
+the wheel is. The model turns with your wheel, so what you see is the real wheel in your real hands, not a virtual
+copy.
 
-PRacing-MR is a Mixed Reality Python application designed for the Pico 4 headset. It leverages OpenXR (via pyopenxr) and OpenGL to create interactive overlays for sim racing applications. The project aims to provide an immersive racing experience by rendering real-time telemetry data and other useful information directly into the mixed reality environment.
+Download and news: **[pracinglab.com](https://www.pracinglab.com/)**
 
-### Key Technologies
+## What you need
 
-- **OpenXR (pyopenxr)**: Cross-platform API for mixed reality and virtual reality devices
-- **OpenGL (PyOpenGL)**: Graphics rendering library for creating 3D overlays
-- **GLFW**: Window and input management for OpenGL
-- **PyQt6**: Modern Qt GUI for Python
-- **rembg**: AI background removal for cropping images
-- **Nuitka**: Python compiler for creating distributable executables (DLL-based or single-file)
-- **Pico 4**: Target mixed reality headset
+- Meta Quest 3 and [Virtual Desktop](https://www.vrdesktop.net/) with its OpenXR runtime (VDXR)
+- Windows PC and a wheel base that Windows sees as a game controller
+- An OpenXR game. Tested in **iRacing** and **Assetto Corsa**, lap after lap
+- A 3D model of your own wheel (OBJ, GLB, glTF, STL, PLY or OFF), for example from a 3D scan or the maker's CAD file
 
-### Features (Planned)
+## Features
 
-- Real-time telemetry overlay rendering
-- OpenXR integration for Pico 4 headset
-- Optimized OpenGL rendering pipeline
-- Standalone executable generation using Nuitka
+- **Your wheel, live:** the model follows the wheel angle from the base and turns with the real wheel.
+- **Your hands:** from the headset's hand tracking, either the real hands from the cameras or a Quest-style
+  silhouette.
+- **Recenter like in the game:** sit, press Recenter, and the wheel comes back to its place, also after the headset
+  was taken off. Put it on the same wheel button you use to recenter the game.
+- **Image and performance:** crop the game's field of view to save GPU, emulate eye tracking for foveated rendering
+  in iRacing, set antialiasing for the wheel and hands.
+- **Controls:** every action on a keyboard key or a button on your wheel or button box.
 
-## Installation
+Coming next: button box, shifter, keyboard and mouse that show up when your hand comes near, a window to your legs
+and pedals, and a test drive cockpit to set everything up without a game.
 
-### Prerequisites
+## Getting started
 
-- Anaconda or Miniconda installed
-- Python 3.10 or higher
-- Pico 4 headset with OpenXR runtime support
+1. Install **PRacing MR Studio** from [pracinglab.com](https://www.pracinglab.com/) and open it.
+2. Press **Inject PRacingXR**. Windows asks for admin once. Games load the layer the next time they start.
+3. **Cockpit view → Wheel → Input:** choose your wheel base and its steering axis, and set lock-to-lock as on the
+   base.
+4. **Cockpit view → Wheel → Model:** choose your wheel's 3D file, set its outer diameter and check the preview.
+   Then press **Save to game**.
+5. In **Virtual Desktop**:
+   - turn on passthrough with the **chroma key** colour R 128, G 0, B 128;
+   - keep the key tolerance low;
+   - set FOV Tangent to 100 %;
+   - for hands, turn on *Settings → Streaming → Advanced Options → Forward tracking data to PC*.
+6. Start the game and sit in your driving position. Press **Ctrl+Alt+C** to place the wheel in front of you, then
+   move it onto the real one with the arrow keys or from **Cockpit view → Wheel → Position**.
+7. Later, sit the same way and press **Recenter** (**Ctrl+Alt+Space**) whenever the wheel is off.
 
-### Setup Steps
+Studio must be running while you drive: it sends the wheel angle to the game.
 
-1. **Clone the repository**:
-   ```bash
-   git clone https://github.com/pstefanov89/PRacing-MR.git
-   cd PRacing-MR
-   ```
+## Default keys
 
-2. **Create Conda environment**:
-   ```bash
-   conda env create -f environment.yml
-   ```
+| Keys | Action |
+|---|---|
+| Ctrl+Alt+Space | Recenter: wheel back to your seat |
+| Ctrl+Alt+C | Place the wheel in front of you |
+| Ctrl+Alt+Arrows, PageUp/PageDown | Move the wheel (with Shift: finer steps) |
+| Ctrl+Alt+Home/End, Insert/Delete | Tilt / turn the wheel |
+| Ctrl+Alt+M | Show / hide the wheel |
+| Ctrl+Alt+H | Show / hide the hands |
+| Ctrl+Alt+V | Hands: real / silhouette |
+| Ctrl+Alt+B | Black border on / off |
+| Ctrl+Alt+P | Pause the whole layer |
 
-3. **Activate the environment**:
-   ```bash
-   conda activate pracing-mr
-   ```
+All of them can be changed, or put on wheel buttons, in Studio under **Controls**.
 
-4. **Install extra dependencies (if needed):**
-   ```bash
-   pip install rembg PyQt6 pygame
-   ```
+## If something is off
 
-5. **Verify installation**:
-   ```bash
-   python -c "import xr; import OpenGL.GL; import rembg; import PyQt6; print('All dependencies installed successfully!')"
-   ```
+The layer writes what it does to `%LOCALAPPDATA%\PRacing-MR\layer.log`. Please attach this file when you
+[report a problem](https://github.com/pstefanov89/PRacing-MR/issues).
 
-### Alternative Installation (pip)
+## For developers
 
-If you prefer using pip directly without Conda:
+The project has two parts that talk through shared memory:
 
-```bash
-# Create a virtual environment
-python -m venv venv
-
-# Activate the virtual environment
-# On Windows:
-venv\Scripts\activate
-# On Linux/Mac:
-source venv/bin/activate
-
-# Install dependencies
-pip install -r requirements.txt
-```
-
-## Build Instructions
-
-### Running the Application
-
-To run the application in development mode:
-
-```bash
-conda activate pracing-mr
-python control_main.py
-```
-
-### Building with Nuitka
-
-Nuitka compiles Python code into a distributable executable. For best compatibility and smaller size, use DLL-based (not --onefile) mode:
-
-#### Build Standalone Executable (DLL-based, recommended)
-
-1. **Ensure Nuitka is installed**:
-   ```bash
-   conda activate pracing-mr
-   pip install nuitka
-   ```
-
-2. **Build the executable (DLL/folder mode):**
-   ```bash
-   python -m nuitka --standalone --enable-plugin=numpy --enable-plugin=pyqt6 --enable-plugin=pillow --enable-plugin=tk-inter --output-dir=dist control_main.py
-   ```
-
-   This will create a folder `dist/control_main.dist/` with an .exe and DLLs. You can zip this folder for distribution.
-
-3. **If you want a single file (not recommended for rembg/AI):**
-   ```bash
-   python -m nuitka --standalone --onefile --enable-plugin=numpy --enable-plugin=pyqt6 --enable-plugin=pillow --enable-plugin=tk-inter --output-dir=dist control_main.py
-   ```
-   > Note: --onefile will make startup slower and the .exe will be much larger (often 300MB+). DLL/folder mode is preferred for AI/ML apps.
-
-#### Build Options Explained
-
-- `--standalone`: Creates a folder with all DLLs and dependencies
-- `--onefile`: Packages everything into a single executable (not recommended for rembg/AI)
-- `--enable-plugin=numpy|pyqt6|pillow|tk-inter`: Ensures all plugins and dependencies are included
-- `--output-dir=dist`: Specifies output directory
-
-#### Running the Compiled Application
-
-After building, run the executable from the output folder:
-
-```bash
-# Windows
-dist\control_main.dist\control_main.exe
-
-# Linux/Mac
-./dist/control_main.dist/control_main.bin
-```
-
-## Development
-
-### Project Structure
+| Folder | What |
+|---|---|
+| `layer/` | OpenXR API layer in C++ (D3D11): draws the wheel and hands in the key colour, crops the field of view |
+| `studio/` | PRacing MR Studio in Python (PySide6): wheel input, model import, settings, layer install |
+| `packaging/` | Nuitka build, Inno Setup installer, portable zip |
+| `tests_golden/` | Files shared by the Python and C++ tests |
 
 ```
-PRacing-MR/
-├── main.py              # Main application entry point
-├── requirements.txt     # Python dependencies
-├── environment.yml      # Conda environment specification
-├── .gitignore          # Git ignore rules
-└── README.md           # This file
+pip install -e "./studio[ui,dev]"
+python -m pytest studio
+cmake -S layer -B build && cmake --build build --config Release && ctest --test-dir build -C Release
 ```
 
-### Dependencies
+On Windows the tests also run both parts together. `layer_harness.exe` is a fake OpenXR runtime that loads the real
+layer DLL, while the Python tests drive Studio and check the pixels. If you change the shared memory layout in
+`studio/pracing_mr/shm.py`, change `layer/include/pracing/shm_layout.h` too and run
+`python studio/tests/test_shm.py --regen`.
 
-- **pyopenxr**: OpenXR Python bindings
-- **PyOpenGL**: Python bindings for OpenGL
-- **PyOpenGL_accelerate**: Acceleration for PyOpenGL
-- **glfw**: Window and input handling
-- **Pillow**: Image processing library
-- **numpy**: Numerical computing library
-- **inputs**: Cross-platform input device support
-- **rembg**: AI background removal for cropping
-- **PyQt6**: Modern Qt GUI for Python
-- **pygame**: Joystick/gamepad support
-- **nuitka**: Python to C++ compiler
-
-## Troubleshooting
-
-### Common Issues
-
-1. **OpenXR runtime not found**:
-   - Ensure your Pico 4 headset is connected and the OpenXR runtime is properly configured
-   - Install the appropriate OpenXR runtime for your system
-
-2. **OpenGL context creation failed**:
-   - Update your graphics drivers
-   - Verify OpenGL support on your system
-
-3. **Import errors after Nuitka compilation**:
-   - Make sure to include all necessary plugins (e.g., `--enable-plugin=numpy`)
-   - Check that all dependencies are properly bundled
-
-### Getting Help
-
-If you encounter issues:
-- Check the [Issues](https://github.com/pstefanov89/PRacing-MR/issues) page
-- Create a new issue with detailed information about your problem
-- Include system information, error messages, and steps to reproduce
+Build the Windows app with `packaging\build_studio.ps1` (details in [docs/STUDIO.md](docs/STUDIO.md)). The version
+is in `VERSION` and `studio/pracing_mr/__init__.py`: raise both together.
 
 ## License
 
-This project is open source. Please check the repository for license details.
+Free and open source under the GNU GPL v3.
 
-## Contributing
-
-Contributions are welcome! Please feel free to submit pull requests or open issues for bugs and feature requests.
-
-## Roadmap
-
-- [ ] Complete OpenXR session implementation
-- [ ] Add telemetry data integration
-- [ ] Implement customizable overlay UI
-- [ ] Add support for multiple sim racing games
-- [ ] Optimize rendering performance
-- [ ] Create comprehensive testing suite
+Made by Preslav at [PRacing Lab](https://www.pracinglab.com/).

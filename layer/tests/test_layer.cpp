@@ -1,0 +1,817 @@
+#include <cstring>
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <fstream>
+#include <iterator>
+#include <string>
+#include <vector>
+
+#include "pracing/actions.h"
+#include "pracing/controller_grab.h"
+#include "pracing/fov_border.h"
+#include "pracing/fov_crop.h"
+#include "pracing/gaze.h"
+#include "pracing/hand_mesh.h"
+#include "pracing/helmet.h"
+#include "pracing/layer_quality.h"
+#include "pracing/obj_mesh.h"
+#include "pracing/seat.h"
+#include "pracing/shm_layout.h"
+#include "pracing/space_watch.h"
+#include "pracing/wheel_angle.h"
+#include "pracing/wheel_pose.h"
+#include "pracing/xr_math.h"
+
+static int failures = 0;
+#define CHECK(cond)                                                      \
+  do {                                                                   \
+    if (!(cond)) {                                                       \
+      std::fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond); \
+      ++failures;                                                        \
+    }                                                                    \
+  } while (0)
+#define NEAR(a, b, eps) CHECK(std::fabs((a) - (b)) <= (eps))
+
+int main(int argc, char** argv) {
+  using namespace pracing;
+
+  // Golden файл, записан от Python енкодера
+  std::string path = argc > 1 ? argv[1] : "tests_golden/shm_v2.bin";
+  std::ifstream f(path, std::ios::binary);
+  std::vector<char> buf((std::istreambuf_iterator<char>(f)), {});
+  CHECK(buf.size() == 48);  // v2
+  ShmBlock b{};
+  CHECK(ParseShm(buf.data(), buf.size(), &b));
+  CHECK(b.seq == 4);
+  CHECK(b.flags == kFlagInCar);
+  CHECK(b.timestamp_us == 1234567890123ull);
+  NEAR(b.angle_deg, -123.5f, 1e-6);
+  NEAR(b.delay_ms, 42.5f, 1e-6);
+  CHECK(IsVisible(b, 0) && !IsVisible(b, 1) && IsVisible(b, 2) && !IsVisible(b, 64));
+  CHECK(b.actions == 0b1000000001u);
+
+  // Отхвърляне на лоши данни
+  std::vector<char> bad = buf;
+  bad[0] ^= 0x55;
+  CHECK(!ParseShm(bad.data(), bad.size(), &b));
+  CHECK(!ParseShm(buf.data(), 10, &b));
+  std::vector<char> odd = buf;
+  odd[8] = 5;  // seq нечетно
+  CHECK(!ParseShm(odd.data(), odd.size(), &b));
+
+  // xr_math: въртене на 90 градуса около +Y обръща погледа (-Z) към -X
+  const float kHalfPi = 1.57079632679f;
+  Quat yaw90 = QuatAxisAngle({0, 1, 0}, kHalfPi);
+  Vec3 fw = Rotate(yaw90, {0, 0, -1});
+  NEAR(fw.x, -1.0f, 1e-6);
+  NEAR(fw.y, 0.0f, 1e-6);
+  NEAR(fw.z, 0.0f, 1e-6);
+
+  // Поза * обратната = единична
+  Pose pose{QuatMul(yaw90, QuatAxisAngle({1, 0, 0}, 0.3f)), {0.1f, 1.2f, -0.4f}};
+  Mat4 id = Mul(PoseToMatrix(pose), InversePoseMatrix(pose));
+  for (int i = 0; i < 4; ++i)
+    for (int j = 0; j < 4; ++j) NEAR(id.m[i][j], i == j ? 1.0f : 0.0f, 1e-5);
+
+  // Проекция: ръбовете на асиметричния fov отиват в NDC -1/+1, near -> 0, far -> 1
+  Fov fov{-0.9f, 0.7f, 0.8f, -0.6f};
+  Mat4 proj = ProjectionD3D(fov, 0.05f, 100.0f);
+  auto ndc = [&](Vec3 p) {
+    Vec4 c = Transform(proj, p);
+    return Vec3{c.x / c.w, c.y / c.w, c.z / c.w};
+  };
+  NEAR(ndc({std::tan(-0.9f) * 3, 0, -3}).x, -1.0f, 1e-5);
+  NEAR(ndc({std::tan(0.7f) * 3, 0, -3}).x, 1.0f, 1e-5);
+  NEAR(ndc({0, std::tan(0.8f) * 2, -2}).y, 1.0f, 1e-5);
+  NEAR(ndc({0, std::tan(-0.6f) * 2, -2}).y, -1.0f, 1e-5);
+  NEAR(ndc({0, 0, -0.05f}).z, 0.0f, 1e-5);
+  NEAR(ndc({0, 0, -100.0f}).z, 1.0f, 1e-5);
+
+  // PlaceInFront: глава гледа към -X и надолу 30 градуса; фигурите са на 0.6 м по хоризонтала, 0.25 м по-ниско,
+  // с лице (+Z) към човека (+X)
+  Pose head{QuatMul(yaw90, QuatAxisAngle({1, 0, 0}, -0.5236f)), {0.5f, 1.2f, 0.3f}};
+  Pose placed = PlaceInFront(head, 0.6f, 0.25f);
+  NEAR(placed.p.x, 0.5f - 0.6f, 1e-5);
+  NEAR(placed.p.y, 1.2f - 0.25f, 1e-5);
+  NEAR(placed.p.z, 0.3f, 1e-5);
+  Vec3 normal = Rotate(placed.q, {0, 0, 1});
+  NEAR(normal.x, 1.0f, 1e-5);
+  NEAR(normal.y, 0.0f, 1e-5);
+
+  // Геометрия: брой върхове и радиуси на пръстена
+  std::vector<Vec3> tri;
+  AppendQuad(tri, 0, 0, 0.2f, 0.2f);
+  CHECK(tri.size() == 6);
+  tri.clear();
+  AppendRing(tri, 0.15f, 0, 0.12f, 0.15f, 32);
+  CHECK(tri.size() == 32 * 6);
+  bool radii_ok = true;
+  for (const Vec3& v : tri) {
+    float r = std::hypot(v.x - 0.15f, v.y);
+    if (std::fabs(r - 0.12f) > 1e-5f && std::fabs(r - 0.15f) > 1e-5f) radii_ok = false;
+  }
+  CHECK(radii_ok);
+
+  // Цвят на ключа: след sRGB кодиране (както прави хардуерът при запис) и закръгляне се получава точно байтът
+  for (int byte : {0, 128, 255}) {
+    CHECK(std::lround(ShaderValueForByte(byte, false) * 255.0f) == byte);
+    CHECK(std::lround(LinearToSrgb(ShaderValueForByte(byte, true)) * 255.0f) == byte);
+  }
+  NEAR(ShaderValueForByte(128, true), 0.2158f, 1e-4);  // 128 в sRGB е ~21.6% линейно
+
+  // OBJ: квадрат като четириъгълник (ветрило -> 2 триъгълника) + триъгълник с отрицателни индекси и "a/b/c"
+  std::string err;
+  std::vector<Vec3> obj = ParseObjTriangles(
+      "# test\nv 0 0 0\nv 1 0 0\nv 1 1 0\nv 0 1 0\nf 1 2 3 4\nf -4/1/1 -3//2 -1\n", &err);
+  CHECK(obj.size() == 9);
+  NEAR(obj[5].x, 0.0f, 1e-6);  // втори триъгълник: 1, 3, 4 -> последният е (0, 1, 0)
+  NEAR(obj[5].y, 1.0f, 1e-6);
+  NEAR(obj[8].y, 1.0f, 1e-6);  // -1 = четвъртият връх
+  CHECK(ParseObjTriangles("v 0 0 0\nf 1 2 3\n", &err).empty());
+  CHECK(err.find("bad face index") != std::string::npos);
+  CHECK(ParseObjTriangles("v 0 0 0\n", &err).empty());
+
+  // Поза на волана: пред главата (глава гледа към -X), местене в рамката на волана, файлов формат
+  WheelPlacement wp = PlaceWheelInFront(head, 0.6f, 0.25f);
+  NEAR(wp.yaw_deg, 90.0f, 1e-3);
+  NEAR(wp.p.x, -0.1f, 1e-5);
+  Vec3 wn = Rotate(ToPose(wp).q, {0, 0, 1});
+  NEAR(wn.x, 1.0f, 1e-5);  // лицето гледа към човека (+X)
+  MoveWheel(wp, 0.01f, 0.02f, 0.03f);  // надясно за пилота = -Z, към пилота = +X
+  NEAR(wp.p.x, -0.1f + 0.03f, 1e-5);
+  NEAR(wp.p.y, 0.95f + 0.02f, 1e-5);
+  NEAR(wp.p.z, 0.3f - 0.01f, 1e-5);
+  wp.pitch_deg = 20;
+  Vec3 top = Rotate(ToPose(wp).q, {0, 1, 0});
+  CHECK(top.x > 0.3f);  // + наклон: горният край към пилота
+  WheelPlacement back;
+  CHECK(ParsePlacement(FormatPlacement(wp), &back));
+  NEAR(back.p.x, wp.p.x, 1e-4);
+  NEAR(back.p.z, wp.p.z, 1e-4);
+  NEAR(back.yaw_deg, wp.yaw_deg, 1e-3);
+  NEAR(back.pitch_deg, 20.0f, 1e-3);
+  CHECK(!ParsePlacement("garbage", &back));
+
+  // Golden файл на позата: същият текст се чете и пише от Python (studio/pracing_mr/placement.py)
+  std::string pose_path = path.substr(0, path.find_last_of("/\\") + 1) + "wheel_pose_v1.txt";
+  std::ifstream pf(pose_path, std::ios::binary);
+  std::string pose_text((std::istreambuf_iterator<char>(pf)), {});
+  WheelPlacement golden;
+  CHECK(ParsePlacement(pose_text, &golden));
+  NEAR(golden.p.x, 0.125f, 1e-6);
+  NEAR(golden.p.z, -0.4f, 1e-6);
+  NEAR(golden.yaw_deg, 12.5f, 1e-6);
+  NEAR(golden.pitch_deg, -3.0f, 1e-6);
+  CHECK(FormatPlacement(golden) == pose_text);
+
+  // Въртене с волана: +90 градуса = надясно, т.е. горният край отива вдясно за пилота (+X при yaw 0)
+  WheelPlacement straight;
+  Vec3 top90 = Rotate(ToPose(straight, 90.0f).q, {0, 1, 0});
+  NEAR(top90.x, 1.0f, 1e-5);
+  NEAR(top90.y, 0.0f, 1e-5);
+  Vec3 top0 = Rotate(ToPose(straight, 0.0f).q, {0, 1, 0});
+  NEAR(top0.y, 1.0f, 1e-6);
+  // с наклон оста на въртене е наклонената ос на волана: лицето (+Z) не се мести от въртенето
+  straight.pitch_deg = 20;
+  Vec3 n0 = Rotate(ToPose(straight, 0.0f).q, {0, 0, 1});
+  Vec3 n1 = Rotate(ToPose(straight, 135.0f).q, {0, 0, 1});
+  NEAR(n0.y, n1.y, 1e-5);
+  NEAR(n0.z, n1.z, 1e-5);
+
+  // WheelAngle: забавяне, остаряване, видимост
+  auto block = [](uint64_t t_us, float angle, float delay_ms, uint64_t mask) {
+    ShmBlock b{};
+    b.magic = kMagic;
+    b.version = kVersion;
+    b.timestamp_us = t_us;
+    b.angle_deg = angle;
+    b.delay_ms = delay_ms;
+    b.visible_mask = mask;
+    return b;
+  };
+  WheelAngle wa;
+  // 04.12: без студио нищо не е видимо (досега беше видимо)
+  CHECK(!wa.Fresh(10.0) && !wa.Alive(10.0) && !wa.Visible(10.0) && !wa.ObjectVisible(10.0, kObjHands));
+  NEAR(wa.Angle(10.0), 0.0f, 1e-9);
+  for (int i = 0; i <= 10; ++i) wa.Update(block(10'000'000 + i * 10'000, i * 10.0f, 40.0f, 1));  // 10..10.1 s
+  CHECK(wa.Fresh(10.1));
+  // 10.12: винаги последният ъгъл (до 10.12: отпреди delay_ms, тук 40 ms -> 60°; забавянето е махнато)
+  NEAR(wa.Angle(10.1), 100.0f, 1e-6);
+  NEAR(wa.Angle(10.075), 100.0f, 1e-6);
+  NEAR(wa.AgeS(10.103), 0.003, 1e-6);
+  wa.Update(block(10'100'000, 999.0f, 40.0f, 1));  // повторен timestamp: не влиза
+  NEAR(wa.Angle(10.1), 100.0f, 1e-6);
+  CHECK(!wa.Fresh(11.5));  // 1.4 s без данни: ъгълът е 0, но студиото още се брои за живо (кратко забавяне)
+  NEAR(wa.Angle(11.5), 0.0f, 1e-9);
+  CHECK(wa.Alive(11.5) && wa.Visible(11.5));
+  CHECK(!wa.Alive(13.2) && !wa.Visible(13.2));  // над 3 s: студиото е спряно -> воланът не се вижда
+  wa.Update(block(10'110'000, 100.0f, 40.0f, 0));  // студиото скрива волана
+  CHECK(!wa.Visible(10.11));
+  CHECK(!wa.Visible(14.0));  // 04.12: без студио: скрит (досега: видим)
+  CHECK(!ParsePlacement("pracing-wheel-pose 2\n0 0 0 0 0\n", &back));
+  wa.Update(block(10'120'000, 0.0f, 40.0f, 1u << kObjHands));  // само ръцете
+  CHECK(!wa.Visible(10.12) && wa.ObjectVisible(10.12, kObjHands));
+  // 10.12: позната игра, играчът не е в колата -> нищо; в колата -> пак по visible_mask
+  ShmBlock menu = block(10'130'000, 0.0f, 40.0f, 3);
+  menu.flags = kFlagGameKnown;
+  wa.Update(menu);
+  CHECK(wa.OutOfCar(10.13) && !wa.Visible(10.13) && !wa.ObjectVisible(10.13, kObjHands));
+  CHECK(!wa.OutOfCar(14.0));  // студиото е спряно: не се брои
+  menu.timestamp_us = 10'140'000;
+  menu.flags = kFlagGameKnown | kFlagInCar;
+  wa.Update(menu);
+  CHECK(!wa.OutOfCar(10.14) && wa.Visible(10.14) && wa.ObjectVisible(10.14, kObjHands));
+  menu.timestamp_us = 10'150'000;
+  menu.flags = 0;  // без позната игра: както преди
+  wa.Update(menu);
+  CHECK(!wa.OutOfCar(10.15) && wa.Visible(10.15));
+
+  // Ръце: силуетът на синтетичната ръка (в равнината XY) покрива дланта и пръстите, а между пръстите е празно
+  auto covered = [](const std::vector<Vec3>& t, float x, float y) {
+    for (size_t i = 0; i + 2 < t.size(); i += 3) {
+      const Vec3 &a = t[i], &b = t[i + 1], &c = t[i + 2];
+      float d1 = (x - b.x) * (a.y - b.y) - (a.x - b.x) * (y - b.y);
+      float d2 = (x - c.x) * (b.y - c.y) - (b.x - c.x) * (y - c.y);
+      float d3 = (x - a.x) * (c.y - a.y) - (c.x - a.x) * (y - a.y);
+      bool neg = d1 < 0 || d2 < 0 || d3 < 0, pos = d1 > 0 || d2 > 0 || d3 > 0;
+      if (!(neg && pos)) return true;
+    }
+    return false;
+  };
+  JointSample hand[kHandJoints];
+  MakeTestHand({0, 0, 0}, true, hand);
+  HandStyle style;  // 4 мм запас
+  std::vector<Vec3> ht;
+  size_t n_tris = AppendHand(ht, hand, style);
+  CHECK(n_tris > 2000 && n_tris == ht.size() / 3);
+  const int kIdxDistal = 9, kMidDistal = 14;
+  Vec3 idx = hand[kIdxDistal].p, mid = hand[kMidDistal].p;
+  CHECK(covered(ht, 0, 0));                                   // дланта
+  CHECK(covered(ht, idx.x, idx.y));                           // става на показалеца
+  CHECK(covered(ht, hand[kThumbTip].p.x, hand[kThumbTip].p.y));
+  CHECK(!covered(ht, (idx.x + mid.x) / 2, (idx.y + mid.y) / 2));  // между показалеца и средния
+  CHECK(!covered(ht, 0.2f, 0.0f));
+  // ръбът е точно на радиус + запас: 1 мм вътре е покрито, 1 мм вън не (по хоризонтала от ставата на показалеца)
+  float edge = hand[kIdxDistal].radius + style.margin_m;
+  CHECK(covered(ht, idx.x - edge + 0.001f, idx.y));
+  CHECK(!covered(ht, idx.x - edge - 0.002f, idx.y));
+  // По-голям запас затваря пролуката
+  HandStyle wide;
+  wide.margin_m = 0.015f;
+  std::vector<Vec3> wt;
+  AppendHand(wt, hand, wide);
+  CHECK(covered(wt, (idx.x + mid.x) / 2, (idx.y + mid.y) / 2));
+  // Запас в минус (04.12): ръбът е навътре (радиус - 3 мм); при много минус костта остава с kMinHandRadiusM
+  HandStyle thin;
+  thin.margin_m = -0.003f;
+  std::vector<Vec3> thin_t;
+  AppendHand(thin_t, hand, thin);
+  float tedge = hand[kIdxDistal].radius - 0.003f;
+  CHECK(covered(thin_t, idx.x - tedge + 0.001f, idx.y));
+  CHECK(!covered(thin_t, idx.x - tedge - 0.001f, idx.y));
+  thin.margin_m = -0.5f;
+  thin_t.clear();
+  CHECK(AppendHand(thin_t, hand, thin) > 0);
+  CHECK(covered(thin_t, idx.x - kMinHandRadiusM + 0.0005f, idx.y));
+  // Лява ръка: огледална
+  JointSample left[kHandJoints];
+  MakeTestHand({0, 0, 0}, false, left);
+  NEAR(left[kThumbTip].p.x, -hand[kThumbTip].p.x, 1e-6);
+  // Невалидни стави: без китка нищо; без връх на пръста само липсва върхът
+  JointSample partial[kHandJoints];
+  MakeTestHand({0, 0, 0}, true, partial);
+  partial[kWrist].valid = false;
+  std::vector<Vec3> none;
+  CHECK(AppendHand(none, partial, style) == 0 && none.empty());
+  MakeTestHand({0, 0, 0}, true, partial);
+  partial[10].valid = false;  // върхът на показалеца
+  std::vector<Vec3> pt;
+  size_t n_partial = AppendHand(pt, partial, style);
+  CHECK(n_partial > 0 && n_partial < n_tris);
+  CHECK(!covered(pt, hand[10].p.x, hand[10].p.y + 0.004f));
+  // Всички върхове са близо до ставите (няма NaN или избягали точки)
+  bool finite = true;
+  for (const Vec3& v : ht) finite &= std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z) &&
+                                     std::fabs(v.x) < 0.2f && std::fabs(v.y) < 0.2f && std::fabs(v.z) < 0.05f;
+  CHECK(finite);
+
+  // Нормали за виртуалните ръце: по една на връх, единични, сочат навън. Навън = от най-близката точка по костите
+  // (отсечките между ставите, които AppendHand свързва) към върха. Върхове, заровени в друга кост (по-близо до оста
+  // ѝ от радиуса - 0.5 мм), не се виждат и се пропускат: при първия опит без това излязоха 96.9% (19584 върха),
+  // разликата е от сферите на основите на пръстите, които влизат една в друга.
+  std::vector<Vec3> nt, nn;
+  CHECK(AppendHand(nt, hand, style, &nn) == n_tris && nn.size() == nt.size() &&
+        std::memcmp(nt.data(), ht.data(), ht.size() * sizeof(Vec3)) == 0);  // нормалите не сменят геометрията
+  std::vector<std::pair<int, int>> bones = {{kWrist, kThumbMetacarpal}, {kIndexProximal, kMiddleProximal},
+                                            {kMiddleProximal, kRingProximal}, {kRingProximal, kLittleProximal},
+                                            {kThumbProximal, kIndexProximal}};
+  for (int i = kThumbMetacarpal; i < kThumbTip; ++i) bones.push_back({i, i + 1});
+  for (int base = kIndexMetacarpal; base < kHandJoints; base += 5) {
+    bones.push_back({kWrist, base});
+    for (int i = base; i < base + 4; ++i) bones.push_back({i, i + 1});
+  }
+  auto dot = [](Vec3 a, Vec3 b) { return a.x * b.x + a.y * b.y + a.z * b.z; };
+  size_t unit = 0, outward = 0, visible = 0;
+  for (size_t i = 0; i < nt.size(); ++i) {
+    if (std::fabs(dot(nn[i], nn[i]) - 1.0f) < 1e-3f) ++unit;
+    float best = 1e9f;
+    Vec3 q{};
+    bool buried = false;
+    for (auto [ja, jb] : bones) {
+      Vec3 pa = hand[ja].p, ab = Sub(hand[jb].p, pa);
+      float tt = std::clamp(dot(Sub(nt[i], pa), ab) / dot(ab, ab), 0.0f, 1.0f);
+      Vec3 c = Add(pa, Scale(ab, tt));
+      float dist = std::sqrt(dot(Sub(nt[i], c), Sub(nt[i], c)));
+      float rad = hand[ja].radius + (hand[jb].radius - hand[ja].radius) * tt + style.margin_m;
+      buried |= dist < rad - 0.0005f;
+      if (dist < best) best = dist, q = c;
+    }
+    if (buried) continue;
+    ++visible;
+    if (dot(nn[i], Sub(nt[i], q)) >= 0) ++outward;
+  }
+  CHECK(unit == nt.size());
+  // Измерено: 5746 от 19584 върха са видими (половината от всяка сфера е в костта до нея) и всичките сочат навън.
+  CHECK(visible > nt.size() / 5 && outward >= visible * 99 / 100);
+  if (outward < visible * 99 / 100 || visible <= nt.size() / 5) std::printf("normals: %zu of %zu visible outward\n", outward, visible);
+
+  // hands.txt: същият текст пише и Python (studio/pracing_mr/hands.py)
+  std::string hands_path = path.substr(0, path.find_last_of("/\\") + 1) + "hands_v1.txt";
+  std::ifstream hf(hands_path, std::ios::binary);
+  std::string hands_text((std::istreambuf_iterator<char>(hf)), {});
+  HandStyle hs;
+  CHECK(ParseHandStyle(hands_text, &hs));
+  NEAR(hs.margin_m, 0.0065f, 1e-6);
+  // v0.4: golden-ът получи mode/color/opacity; стойностите са различни от подразбиращите се, за да се види, че и
+  // двата езика ги четат и пишат. v0.5.1: осветените ръце (mode virtual) са махнати -> silhouette, а плътността
+  // е до 0.7 (при 1.0 силуетът в очилата беше просто бял) -> 0.55 вместо 0.85.
+  CHECK(hs.mode == kHandSilhouette && hs.color[0] == 40 && hs.color[1] == 42 && hs.color[2] == 48);
+  NEAR(hs.opacity, 0.55f, 1e-6);
+  // v0.9.8: + hold_ms (задържане при изгубена ръка: с ръкавици мигаше); golden 450, по подразбиране 300
+  CHECK(hs.hold_ms == 450 && HandStyle{}.hold_ms == 300);
+  HandStyle hold_style;
+  CHECK(ParseHandStyle("pracing-hands 1\nhold_ms 99999\n", &hold_style) && hold_style.hold_ms == kMaxHandHoldMs);
+  CHECK(ParseHandStyle("pracing-hands 1\nhold_ms -5\n", &hold_style) && hold_style.hold_ms == 0);
+  CHECK(FormatHandStyle(hs) == hands_text);
+  HandStyle legacy;  // файл от v0.4/v0.5 с осветени ръце и плътност 1.0 (както беше у потребителя)
+  CHECK(ParseHandStyle("pracing-hands 1\nmode virtual\nopacity 1.00\n", &legacy) && legacy.mode == kHandSilhouette);
+  NEAR(legacy.opacity, kMaxHandOpacity, 1e-6);
+  HandStyle old_file;  // файл от v0.3 (само запас): режимът остава пасстру
+  CHECK(ParseHandStyle("pracing-hands 1\nmargin_mm 5.0\n", &old_file) && old_file.mode == kHandPassthrough);
+  HandStyle bad_style;
+  CHECK(!ParseHandStyle("pracing-hands 1\nmode glove\n", &bad_style) && bad_style.mode == kHandPassthrough);
+  HandStyle sil;
+  CHECK(ParseHandStyle("pracing-hands 1\nmode silhouette\n", &sil) && sil.mode == kHandSilhouette);
+  CHECK(FormatHandStyle(sil).find("mode silhouette\n") != std::string::npos);
+  CHECK(!ParseHandStyle("pracing-hands 1\ncolor 1 2\n", &bad_style));
+  CHECK(ParseHandStyle("pracing-hands 1\ncolor 300 -5 7\nopacity 0\n", &bad_style));
+  CHECK(bad_style.color[0] == 255 && bad_style.color[1] == 0 && bad_style.color[2] == 7);
+  NEAR(bad_style.opacity, 0.1f, 1e-6);  // поне 0.1: напълно прозрачните ръце са безсмислени
+  HandStyle keep;
+  CHECK(!ParseHandStyle("pracing-hands 2\nmargin_mm 1\n", &keep) && keep.margin_m == HandStyle{}.margin_m);
+  CHECK(ParseHandStyle("pracing-hands 1\nmargin_mm 99\nfuture_key 3\n", &keep));
+  NEAR(keep.margin_m, 0.030f, 1e-6);  // ограничено до 30 мм, непознатите ключове се пропускат
+  CHECK(ParseHandStyle("pracing-hands 1\nmargin_mm -4\n", &keep));
+  NEAR(keep.margin_m, -0.004f, 1e-6);  // 04.12: в минус = по-тънки ръце
+  CHECK(ParseHandStyle("pracing-hands 1\nmargin_mm -99\n", &keep));
+  NEAR(keep.margin_m, kMinHandMarginM, 1e-6);
+
+  // Черна рамка (fov_border.h): играта рисува 75% от тангенса на полето -> рамка само извън нейната част
+  {
+    const float a = 0.785398f;  // 45 градуса
+    Fov view{-a, a, a, -a};
+    auto scaled = [&](float k) {
+      float b = std::atan(std::tan(a) * k);
+      return Fov{-b, b, b, -b};
+    };
+    CHECK(FovBorder(view, view).empty());
+    CHECK(FovBorder(view, scaled(0.9995f)).empty());  // под ~0.1%: шум, без рамка
+    CHECK(FovBorder(view, scaled(1.2f)).empty());     // играта рисува повече: нищо за покриване
+    CHECK(FovBorder(view, Fov{0.1f, -0.1f, 0.1f, -0.1f}).empty());  // невалидно поле: никога черен екран
+    std::vector<Vec3> frame = FovBorder(view, scaled(0.75f));
+    CHECK(frame.size() == 24);  // 4 правоъгълника
+    auto inside = [&](float x, float y) {
+      for (size_t i = 0; i + 2 < frame.size(); i += 3) {
+        Vec3 p = frame[i], q = frame[i + 1], r = frame[i + 2];
+        float d1 = (x - q.x) * (p.y - q.y) - (p.x - q.x) * (y - q.y);
+        float d2 = (x - r.x) * (q.y - r.y) - (q.x - r.x) * (y - r.y);
+        float d3 = (x - p.x) * (r.y - p.y) - (r.x - p.x) * (y - p.y);
+        bool neg = d1 < 0 || d2 < 0 || d3 < 0, pos = d1 > 0 || d2 > 0 || d3 > 0;
+        if (!(neg && pos)) return true;
+      }
+      return false;
+    };
+    CHECK(!inside(0, 0) && !inside(0.74f, 0.74f) && !inside(-0.74f, 0));      // картината на играта
+    CHECK(inside(0.76f, 0) && inside(0, -0.76f) && inside(-0.99f, 0.99f));    // ивицата около нея
+    for (const Vec3& v : frame) CHECK(v.z == kBorderDepth && v.z < 1.0f);         // зад всичко, но минава LESS с 1
+    // Асиметрично поле (като на Quest): играта е по-тясна само вляво
+    Fov asym{-0.9f, 0.7f, 0.8f, -0.85f};
+    Fov game = asym;
+    game.left = -0.8f;
+    std::vector<Vec3> one = FovBorder(asym, game);
+    CHECK(one.size() == 6);
+    NEAR(one[0].x, -1.0f, 1e-6);
+  }
+
+  // Намалено поле на играта (fov_crop.h)
+  {
+    Fov quest{-0.9f, 0.75f, 0.8f, -0.85f};  // асиметрично, като едно око на Quest 3 (радиани)
+    FovCrop crop{0.75f, 0.75f, 0.70f, 0.70f};  // навън, навътре, нагоре, надолу (27.11: беше едно хоризонтално)
+    Fov c = CropFov(quest, crop);
+    NEAR(std::tan(c.left), std::tan(quest.left) * 0.75f, 1e-5);
+    NEAR(std::tan(c.right), std::tan(quest.right) * 0.75f, 1e-5);
+    NEAR(std::tan(c.up), std::tan(quest.up) * 0.70f, 1e-5);
+    NEAR(std::tan(c.down), std::tan(quest.down) * 0.70f, 1e-5);
+    CHECK(c.left < 0 && c.down < 0);  // знаците остават
+    Fov same = CropFov(quest, FovCrop{});
+    NEAR(same.left, quest.left, 1e-6);
+    CHECK(!FovCrop{}.Active() && crop.Active());
+    // Резолюция: същата плътност на пикселите, в границите на runtime-а
+    CHECK(CropSize(2304, 0.75f, 4096) == 1728 && CropSize(2436, 0.70f, 4096) == 1705);
+    CHECK(CropSize(100, 0.01f, 4096) == 16 && CropSize(3000, 1.0f, 2048) == 2048);
+    // Рамката покрива точно изрязаното: в NDC на пълното поле границата на играта е там, където тангентът е k пъти
+    std::vector<Vec3> frame = FovBorder(quest, c);
+    CHECK(frame.size() == 24);
+    float l = std::tan(quest.left), r = std::tan(quest.right);
+    float edge_x = (2 * std::tan(c.right) - (r + l)) / (r - l);  // NDC x на десния край на играта
+    bool has_edge = false;
+    for (const Vec3& v : frame) has_edge |= std::fabs(v.x - edge_x) < 1e-5f;
+    CHECK(has_edge);
+    // fov.txt: същият текст пише Python (studio/pracing_mr/fov.py)
+    std::string fov_path = path.substr(0, path.find_last_of("/\\") + 1) + "fov_v1.txt";
+    std::ifstream ff(fov_path, std::ios::binary);
+    std::string fov_text((std::istreambuf_iterator<char>(ff)), {});
+    FovCrop fc;
+    CHECK(ParseFovCrop(fov_text, &fc));
+    NEAR(fc.outer, 0.75f, 1e-6);  // 27.11: golden-ът е с навън/навътре поотделно (беше horizontal 0.75)
+    NEAR(fc.inner, 0.90f, 1e-6);
+    // навън е вляво за лявото око и вдясно за дясното
+    FovCrop oi;
+    oi.outer = 0.5f;
+    Fov l_eye = CropFov(quest, oi, 0), r_eye = CropFov(quest, oi, 1);
+    NEAR(std::tan(l_eye.left), std::tan(quest.left) * 0.5f, 1e-5);
+    NEAR(l_eye.right, quest.right, 1e-6);
+    NEAR(std::tan(r_eye.right), std::tan(quest.right) * 0.5f, 1e-5);
+    NEAR(r_eye.left, quest.left, 1e-6);
+    // v0.9.2: вертикално несиметрично (up/down вместо vertical); golden-ът е с различни стойности
+    NEAR(fc.up, 0.70f, 1e-6);
+    NEAR(fc.down, 0.55f, 1e-6);
+    CHECK(FormatFovCrop(fc) == fov_text);
+    FovCrop old_v;  // стар файл с vertical: еднакво нагоре и надолу
+    CHECK(ParseFovCrop("pracing-fov 1\nvertical 0.6\n", &old_v));
+    NEAR(old_v.up, 0.6f, 1e-6);
+    NEAR(old_v.down, 0.6f, 1e-6);
+    // несиметрично: нагоре и надолу се режат поотделно, резолюцията по y следва точно
+    Fov asym_eye{-0.9f, 0.7f, 0.8f, -0.9f};
+    FovCrop ud;
+    ud.up = 0.5f;
+    ud.down = 0.8f;
+    Fov cut = CropFov(asym_eye, ud);
+    NEAR(std::tan(cut.up), std::tan(0.8f) * 0.5f, 1e-5);
+    NEAR(std::tan(cut.down), std::tan(-0.9f) * 0.8f, 1e-5);
+    float ux = 0, uy = 0;
+    CropRatio(asym_eye, cut, &ux, &uy);
+    NEAR(ux, 1.0f, 1e-6);
+    NEAR(uy, (std::tan(0.8f) * 0.5f + std::tan(0.9f) * 0.8f) / (std::tan(0.8f) + std::tan(0.9f)), 1e-5);
+    // v0.8.2: golden-ът получи border (цвят на рамката) 40 90 200; стар файл без него остава черен
+    CHECK(fc.border[0] == 40 && fc.border[1] == 90 && fc.border[2] == 200);
+    FovCrop old_fov;
+    CHECK(ParseFovCrop("pracing-fov 1\nhorizontal 0.8\n", &old_fov) && old_fov.border[0] == 0 && old_fov.border[2] == 0);
+    CHECK(!ParseFovCrop("pracing-fov 1\nborder 1 2\n", &old_fov));
+    FovCrop fov_keep;
+    CHECK(!ParseFovCrop("pracing-fov 2\nhorizontal 0.6\n", &fov_keep) && !fov_keep.Active());
+    CHECK(!ParseFovCrop("pracing-fov 1\nhorizontal x\n", &fov_keep) && !fov_keep.Active());
+    CHECK(ParseFovCrop("pracing-fov 1\nhorizontal 0.1\nvertical 7\nfuture 1\n", &fov_keep));
+    NEAR(fov_keep.outer, kMinFovCrop, 1e-6);  // под минимума се ограничава; старото horizontal = навън и навътре
+    NEAR(fov_keep.inner, kMinFovCrop, 1e-6);
+    NEAR(fov_keep.up, 1.0f, 1e-6);
+  }
+
+  // Качество на слоя (layer_quality.h): golden общ с Python
+  {
+    std::string q_path = path.substr(0, path.find_last_of("/\\") + 1) + "layer_v1.txt";
+    std::ifstream qf(q_path, std::ios::binary);
+    std::string q_text((std::istreambuf_iterator<char>(qf)), {});
+    LayerQuality q;
+    // 10.12: golden с edge и recenter_auto 0 (не по подразбиране, за да личи, че се чете)
+    CHECK(ParseLayerQuality(q_text, &q) && q.msaa == 2 && q.edge == 3 && !q.recenter_auto);
+    LayerQuality q_def;
+    CHECK(q_def.recenter_auto);
+    CHECK(ParseLayerQuality("pracing-layer 1\nmsaa 2\n", &q_def) && q_def.recenter_auto);  // стар файл: вкл.
+    CHECK(FormatLayerQuality(q) == q_text);
+    // v0.9.1: резолюцията е махната; стар файл със `scale` се чете, редът се пренебрегва
+    LayerQuality q_odd;
+    CHECK(ParseLayerQuality("pracing-layer 1\nscale 0.1\nmsaa 3\n", &q_odd) && q_odd.msaa == 2);
+    CHECK(!ParseLayerQuality("pracing-layer 1\nmsaa x\n", &q_odd));
+    CHECK(ParseLayerQuality("pracing-layer 1\nedge 20\n", &q_odd) && q_odd.edge == kMaxEdge);
+    CHECK(q.key[0] == 128 && q.key[1] == 0 && q.key[2] == 128);  // 10.12: цветът на ключа от golden
+    CHECK(ParseLayerQuality("pracing-layer 1\nkey 0 300 -5\nmsaa 1\n", &q_odd) && q_odd.key[0] == 0 &&
+          q_odd.key[1] == 255 && q_odd.key[2] == 0 && q_odd.msaa == 1);
+    CHECK(!ParseLayerQuality("pracing-layer 1\nkey 1 2\n", &q_odd));
+  }
+
+  // Емулиран поглед (gaze.h): файлът и посоката
+  {
+    GazeConfig gc;
+    CHECK(!gc.on);  // без файл: изключено
+    CHECK(ParseGaze("pracing-gaze 1\non 1\npitch -15\n", &gc) && gc.on && gc.pitch_deg == -15.0f);
+    GazeConfig g_back;
+    CHECK(ParseGaze(FormatGaze(gc), &g_back) && g_back.on && g_back.pitch_deg == -15.0f);
+    GazeConfig g_clamp;
+    CHECK(ParseGaze("pracing-gaze 1\non 1\npitch -90\n", &g_clamp) && g_clamp.pitch_deg == kMinGazePitchDeg);
+    CHECK(!ParseGaze("pracing-gaze 1\npitch x\n", &g_clamp) && g_clamp.pitch_deg == kMinGazePitchDeg);
+    CHECK(!ParseGaze("pracing-fov 1\non 1\n", &g_clamp));
+
+    const Pose g_none{{0, 0, 0, 1}, {0, 0, 0}};
+    // глава права в (0, 1.2, 0): погледът тръгва от главата и сочи напред (-z) и надолу с 15°
+    Pose g_head{{0, 0, 0, 1}, {0, 1.2f, 0}};
+    Pose g_gz = GazePose(g_head, -15.0f, g_none);
+    Vec3 g_fwd = Rotate(g_gz.q, {0, 0, -1});
+    NEAR(g_gz.p.y, 1.2f, 1e-6f);
+    NEAR(g_fwd.y, -std::sin(15.0f * 3.14159265f / 180), 1e-5f);
+    NEAR(g_fwd.z, -std::cos(15.0f * 3.14159265f / 180), 1e-5f);
+    NEAR(g_fwd.x, 0.0f, 1e-6f);
+    // глава завъртяна наляво с 90° (гледа към -x): надолу остава надолу, напред е -x
+    Pose g_left{QuatAxisAngle({0, 1, 0}, 3.14159265f / 2), {0, 1.2f, 0}};
+    Vec3 g_f2 = Rotate(GazePose(g_left, -15.0f, g_none).q, {0, 0, -1});
+    NEAR(g_f2.x, -std::cos(15.0f * 3.14159265f / 180), 1e-5f);
+    NEAR(g_f2.y, -std::sin(15.0f * 3.14159265f / 180), 1e-5f);
+    NEAR(g_f2.z, 0.0f, 1e-5f);
+    // наклонена глава (гледа нагоре с 20°): наклонът е спрямо главата -> -15 + 20 = 5° нагоре
+    Pose g_up{QuatAxisAngle({1, 0, 0}, 20.0f * 3.14159265f / 180), {0, 1.2f, 0}};
+    Vec3 g_f3 = Rotate(GazePose(g_up, -15.0f, g_none).q, {0, 0, -1});
+    NEAR(g_f3.y, std::sin(5.0f * 3.14159265f / 180), 1e-5f);
+  }
+
+  // Действия и клавиши (actions.h): golden общ с Python
+  {
+    std::string b_path = path.substr(0, path.find_last_of("/\\") + 1) + "bindings_v1.txt";
+    std::ifstream bf(b_path, std::ios::binary);
+    std::string b_text((std::istreambuf_iterator<char>(bf)), {});
+    Bindings bb;
+    CHECK(ParseBindings(b_text, &bb));
+    CHECK(bb.keys[kActWheelToggle].key == vk::kF1 + 4 && !bb.keys[kActWheelToggle].ctrl);
+    CHECK(bb.keys[kActHandsMode].ctrl && !bb.keys[kActHandsMode].alt && bb.keys[kActHandsMode].key == 'V');
+    CHECK(bb.keys[kActPause].key == 0);  // none
+    CHECK(bb.keys[kActBorder].alt && !bb.keys[kActBorder].ctrl && bb.keys[kActBorder].key == 'B');
+    CHECK(bb.keys[kActHandsMarginLess].key == vk::kOem4);
+    CHECK(FormatBindings(bb) == b_text);
+    // по подразбиране: точно сегашните Ctrl+Alt клавиши (без махнатите A и O)
+    Bindings def;
+    CHECK(def.keys[kActMoveToward].key == vk::kPrior && def.keys[kActMoveToward].ctrl && def.keys[kActMoveToward].alt);
+    CHECK(FormatBindings(def).find("wheel_toggle ctrl+alt+M\n") != std::string::npos);
+    // всяко име на клавиш се чете обратно в същия клавиш
+    int named = 0;
+    for (int key = 1; key < 256; ++key) {
+      std::string n = KeyName(key);
+      if (n.empty()) continue;
+      ++named;
+      CHECK(KeyFromName(n) == key);
+    }
+    CHECK(named == 26 + 10 + 12 + 10 + 1 + 10);  // букви, цифри, F1-F12, стрелки и др., интервал, препинателни
+    CHECK(KeyFromName("m") == 'M' && KeyFromName("F13") == 0 && KeyFromName("Foo") == 0);
+    Bindings keep_b;
+    CHECK(!ParseBindings("pracing-bindings 1\nwheel_toggle ctrl+alt+Nope\n", &keep_b));
+    CHECK(!ParseBindings("pracing-bindings 2\n", &keep_b));
+    CHECK(ParseBindings("pracing-bindings 1\nfuture_action ctrl+Q\nreload none\n", &keep_b));
+    CHECK(keep_b.keys[kActReload].key == 0 && keep_b.keys[kActWheelToggle].key == 'M');  // липсващите: подразб.
+    // 10.12: Recenter е последното действие (битовете на старите не се местят), Ctrl+Alt+Space
+    CHECK(kActRecenter == kActBorder + 1 && std::string(ActionTable()[kActRecenter].name) == "recenter");
+    CHECK(def.keys[kActRecenter].key == vk::kSpace && def.keys[kActRecenter].ctrl && def.keys[kActRecenter].alt);
+  }
+
+  // 10.12: рецентриране спрямо седалката (seat.h)
+  {
+    Pose look{{0, 0, 0, 1}, {0.0f, 1.2f, 0.0f}};                         // гледа към -Z
+    NEAR(SeatFromHead(look).yaw_deg, 0.0f, 1e-3);
+    Pose turned{QuatAxisAngle({0, 1, 0}, 90.0f * kDegToRad), {0, 1.2f, 0}};  // завъртяна наляво: гледа към -X
+    NEAR(SeatFromHead(turned).yaw_deg, 90.0f, 1e-3);
+    // гледа надолу към волана (наклон 35°) и леко наклонена встрани: седалката е само по хоризонтала
+    Pose down{QuatMul(QuatAxisAngle({0, 1, 0}, 20.0f * kDegToRad),
+                      QuatMul(QuatAxisAngle({1, 0, 0}, -35.0f * kDegToRad), QuatAxisAngle({0, 0, 1}, 8.0f * kDegToRad))),
+              {0.1f, 1.1f, 0.2f}};
+    NEAR(SeatFromHead(down).yaw_deg, 20.0f, 0.5f);
+
+    SeatFrame sa;
+    sa.p = {0.0f, 1.2f, 0.0f};
+    WheelPlacement w;
+    w.p = {0.05f, 0.9f, -0.45f};
+    w.yaw_deg = 3;
+    w.pitch_deg = -12;
+    // същото място: нищо не мърда
+    WheelPlacement same = RecenterPlacement(sa, sa, w);
+    NEAR(same.p.x, w.p.x, 1e-5);
+    NEAR(same.p.z, w.p.z, 1e-5);
+    NEAR(same.yaw_deg, w.yaw_deg, 1e-3);
+    // пространството се е разместило (свалени очила): същата глава е на (0.3, 1.25, 0.2), завъртяна с 40°
+    SeatFrame sb;
+    sb.p = {0.3f, 1.25f, 0.2f};
+    sb.yaw_deg = 40;
+    WheelPlacement moved = RecenterPlacement(sa, sb, w);
+    Vec3 rel = Rotate(QuatAxisAngle({0, 1, 0}, 40.0f * kDegToRad), Sub(w.p, sa.p));
+    NEAR(moved.p.x, sb.p.x + rel.x, 1e-4);
+    NEAR(moved.p.y, sb.p.y + rel.y, 1e-4);
+    NEAR(moved.p.z, sb.p.z + rel.z, 1e-4);
+    NEAR(moved.yaw_deg, 43.0f, 0.05f);
+    NEAR(moved.pitch_deg, -12.0f, 0.05f);                              // наклонът на волана остава
+    // и обратно: пак при старата седалка -> старото място
+    WheelPlacement back_w = RecenterPlacement(sb, sa, moved);
+    NEAR(back_w.p.x, w.p.x, 1e-4);
+    NEAR(back_w.p.z, w.p.z, 1e-4);
+    NEAR(back_w.yaw_deg, w.yaw_deg, 0.05f);
+    // седалката следва изместването на пространството като волана
+    Pose sh{QuatAxisAngle({0, 1, 0}, 30.0f * kDegToRad), {0.1f, -0.2f, 0.05f}};
+    SeatFrame a2 = ShiftSeat(sh, sa);
+    NEAR(a2.yaw_deg, 30.0f, 1e-3);
+    NEAR(a2.p.y, 1.0f, 1e-4);
+    // файлът
+    SeatFrame rs;
+    CHECK(ParseSeat(FormatSeat(sb), &rs) && std::fabs(rs.p.z - 0.2f) < 1e-5 && std::fabs(rs.yaw_deg - 40) < 1e-3);
+    CHECK(!ParseSeat("pracing-seat 2\n0 0 0 0\n", &rs) && !ParseSeat("garbage", &rs));
+  }
+
+  // Видим ли е воланът (SphereInFrustum): око в 0, гледа към -Z, 45 градуса във всяка посока
+  {
+    Mat4 vp = ProjectionD3D(Fov{-0.785398f, 0.785398f, 0.785398f, -0.785398f}, 0.05f, 100.0f);
+    CHECK(SphereInFrustum(vp, {0, 0, -0.5f}, 0.15f));       // точно отпред
+    CHECK(!SphereInFrustum(vp, {0, 0, 0.5f}, 0.15f));       // зад главата
+    CHECK(!SphereInFrustum(vp, {2.0f, 0, -0.5f}, 0.15f));   // далеч вдясно
+    CHECK(SphereInFrustum(vp, {0.6f, 0, -0.5f}, 0.15f));    // центърът е извън (x > z), но ръбът влиза
+    CHECK(!SphereInFrustum(vp, {0.8f, 0, -0.5f}, 0.15f));   // целият е извън
+    CHECK(SphereInFrustum(vp, {0, -0.6f, -0.5f}, 0.15f) && !SphereInFrustum(vp, {0, -0.8f, -0.5f}, 0.15f));
+    CHECK(!SphereInFrustum(vp, {0, 0, -200.0f}, 0.15f));    // отвъд далечната равнина
+  }
+
+  // Каска (helmet.h): golden от Python, 4x2 пиксела, span 1.5 x 0.75; alpha горе 255 0 0 255, долу 255 0 128 255
+  {
+    std::string h_path = path.substr(0, path.find_last_of("/\\") + 1) + "helmet_v1.bin";
+    std::ifstream hf2(h_path, std::ios::binary);
+    std::string h_data((std::istreambuf_iterator<char>(hf2)), {});
+    HelmetImage hi;
+    CHECK(ParseHelmet(h_data, &hi) && hi.width == 4 && hi.height == 2 && hi.Valid());
+    NEAR(hi.span_x, 1.5f, 1e-6);
+    NEAR(hi.span_y, 0.75f, 1e-6);
+    CHECK(HelmetAlphaAt(hi, -1.0f, 0.3f) == 255 && HelmetAlphaAt(hi, -0.3f, 0.3f) == 0);
+    CHECK(HelmetAlphaAt(hi, 0.3f, -0.3f) == 128 && HelmetAlphaAt(hi, 1.0f, -0.3f) == 255);
+    CHECK(HelmetAlphaAt(hi, 5.0f, 5.0f) == 255);  // извън картината: ръбът ѝ
+    CHECK(hi.rgba[0] == 10 && hi.rgba[1] == 20 && hi.rgba[2] == 30);
+    HelmetImage bad_h;
+    CHECK(!ParseHelmet(h_data.substr(0, h_data.size() - 1), &bad_h));  // скъсан файл
+    std::string wrong = h_data;
+    wrong[0] = 'X';
+    CHECK(!ParseHelmet(wrong, &bad_h));
+  }
+
+  // Прозорец (отворът на каската) върху несиметричното поле на Quest и запомненото поле на очите
+  {
+    Fov eye{-0.94f, 0.70f, 0.77f, -0.96f};  // ~ лявото око на Quest 3 (радиани): навън по-широко, към носа по-тясно
+    FovCrop w;
+    w.window[0] = 0.9f, w.window[1] = 0.9f, w.window[2] = 0.6f, w.window[3] = 0.7f;
+    CHECK(w.Active() && w.WindowActive());
+    Fov c = CropFov(eye, w);
+    NEAR(std::tan(c.left), -0.9f, 1e-5);    // навън: режe се до прозореца
+    NEAR(c.right, 0.70f, 1e-6);             // към носа окото е по-тясно от прозореца: остава
+    NEAR(std::tan(c.up), 0.6f, 1e-5);
+    NEAR(std::tan(c.down), -0.7f, 1e-5);
+    float rx = 0, ry = 0;
+    CropRatio(eye, c, &rx, &ry);
+    NEAR(rx, (0.9f + std::tan(0.70f)) / (std::tan(0.94f) + std::tan(0.70f)), 1e-5);
+    NEAR(ry, 1.3f / (std::tan(0.77f) + std::tan(0.96f)), 1e-5);
+    // прозорец, който не се пресича с окото: без рязане
+    FovCrop far;
+    far.window[0] = 0.1f, far.window[1] = 0.1f, far.window[2] = 0.1f, far.window[3] = 0.1f;
+    Fov odd_eye{0.2f, 0.9f, 0.5f, -0.5f};
+    NEAR(CropFov(odd_eye, far).left, 0.2f, 1e-6);
+    // запомненото поле
+    DisplayFov dfov;
+    dfov.eyes[0] = eye;
+    dfov.eyes[1] = Fov{-0.70f, 0.94f, 0.77f, -0.96f};
+    dfov.width = 3072;
+    dfov.height = 3264;
+    DisplayFov d_back;
+    CHECK(ParseDisplayFov(FormatDisplayFov(dfov), &d_back) && d_back.valid);
+    NEAR(d_back.eyes[1].right, 0.94f, 1e-5);
+    CHECK(d_back.width == 3072 && d_back.height == 3264);
+    // файл до v0.9.4 (без size): чете се, резолюцията не се знае
+    CHECK(ParseDisplayFov("pracing-display 1\nleft -1 1 1 -1\nright -1 1 1 -1\n", &d_back) && d_back.width == 0);
+    CHECK(!ParseDisplayFov("pracing-display 1\nleft 1 0 1 0\nright 0 1 1 0\n", &d_back));
+    // 03.12: скок на пространство (нулиране): бавното движение не е скок, 10 см или 30° за кадър е
+    {
+      SpaceWatch sw;
+      float dp = 0, dr = 0;
+      Pose pa{{0, 0, 0, 1}, {0, 1.2f, 0}};
+      CHECK(!sw.Update(pa, &dp, &dr));                       // първата поза: само се запомня
+      Pose pb = pa;
+      pb.p.x += 0.01f;                                      // 1 см: глава
+      CHECK(!sw.Update(pb, &dp, &dr) && dp < 0.011f);
+      Pose pc = pb;
+      pc.p.z += 0.10f;                                      // 10 см наведнъж: нулиране
+      CHECK(sw.Update(pc, &dp, &dr));
+      NEAR(dp, 0.10f, 1e-4);
+      Pose pd = pc;
+      pd.q = {0, std::sin(0.2618f), 0, std::cos(0.2618f)};  // 30° около вертикалата
+      CHECK(sw.Update(pd, &dp, &dr));
+      NEAR(dr, 30.0f, 0.05f);
+    }
+    // 09.12 (AC: свалени/сложени очила): STAGE се мести; воланът се мести със същото изместване, за да остане на
+    // мястото си в стаята. Изместването е скокът на главата (истинската глава за кадър не мърда).
+    {
+      Pose shift{QuatAxisAngle({0, 1, 0}, 30.0f * kDegToRad), {0.1f, -0.238f, 0.05f}};   // старо -> ново
+      Pose rhead{QuatAxisAngle({0, 1, 0}, 0.2f), {0.02f, 1.25f, 0.01f}};
+      Pose rhead2 = ComposePose(shift, rhead);
+      Pose got = SpaceShift(rhead, rhead2);
+      Vec3 ra = Rotate(got.q, {1, 2, 3}), rb = Rotate(shift.q, {1, 2, 3});
+      NEAR(ra.x, rb.x, 1e-4);
+      NEAR(ra.z, rb.z, 1e-4);
+      NEAR(got.p.y, -0.238f, 1e-4);
+      WheelPlacement rw;
+      rw.p = {0.0f, 0.85f, -0.4f};
+      rw.yaw_deg = 5;
+      rw.pitch_deg = -15;
+      WheelPlacement w2 = ShiftPlacement(got, rw);
+      Vec3 expect = Add(Rotate(shift.q, rw.p), shift.p);                 // точката в новите координати
+      NEAR(w2.p.x, expect.x, 1e-4);
+      NEAR(w2.p.y, expect.y, 1e-4);
+      NEAR(w2.p.z, expect.z, 1e-4);
+      NEAR(w2.yaw_deg, 35.0f, 0.05f);                                  // + завъртането на пространството
+      NEAR(w2.pitch_deg, -15.0f, 0.05f);
+      // скок без събитие не мести; със събитие до 1 s след него: да
+      RecenterFollow rf;
+      Pose ap;
+      CHECK(!rf.OnJump(10.0, got, &ap));
+      CHECK(!rf.OnEvent(12.0, &ap));                                   // скокът е 2 s преди събитието: не
+      CHECK(rf.OnJump(12.5, got, &ap) && std::fabs(ap.p.y + 0.238f) < 1e-4);
+      CHECK(!rf.OnJump(14.0, got, &ap));                               // прозорецът е минал
+      // скок натам и обратно (в лога: 747 мм / 152°, после 744 мм / 147°), после истинското: сборът е истинското
+      RecenterFollow rf2;
+      Pose t1{QuatAxisAngle({0, 1, 0}, 2.6f), {0.4f, 0.06f, -0.6f}};
+      Pose t1back = InversePose(t1);
+      CHECK(!rf2.OnJump(20.00, t1, &ap) && !rf2.OnJump(20.10, t1back, &ap) && !rf2.OnJump(20.30, shift, &ap));
+      CHECK(rf2.OnEvent(20.35, &ap));
+      NEAR(ap.p.x, 0.1f, 1e-4);
+      NEAR(ap.p.y, -0.238f, 1e-4);
+      NEAR(ap.p.z, 0.05f, 1e-4);
+    }
+    // кой е рязал полето: формата, който чете Studio (fov_check.py, тест test_fov_check.py със същия текст)
+    FovState fs{Fov{-0.9f, 0.7f, 0.75f, -0.95f}, Fov{-0.8f, 0.6f, 0.7f, -0.9f}, Fov{-0.8f, 0.6f, 0.7f, -0.9f}};
+    CHECK(FormatFovState(fs) ==
+          "pracing-fovstate 1\nruntime -0.900000 0.700000 0.750000 -0.950000\ngiven -0.800000 0.600000 0.700000 "
+          "-0.900000\ngame -0.800000 0.600000 0.700000 -0.900000\n");
+    CHECK(SameFov(fs.given, fs.game) && !SameFov(fs.runtime, fs.given));
+  }
+
+  // ComposePose: поза в пространството на играта -> в нашето (STAGE)
+  {
+    Pose parent{QuatAxisAngle({0, 1, 0}, 1.5707963f), {1, 0, 0}};  // завъртяно на 90 градуса около Y, изместено
+    Pose child{{0, 0, 0, 1}, {0, 0, -1}};                            // 1 м напред в пространството на parent
+    Pose c = ComposePose(parent, child);
+    NEAR(c.p.x, 0.0f, 1e-5);  // напред (-Z) завъртяно на +90 около Y е -X; плюс отместването +1 по X
+    NEAR(c.p.z, 0.0f, 1e-5);
+    Pose ident = ComposePose(Pose{{0, 0, 0, 1}, {0, 0, 0}}, child);
+    NEAR(ident.p.z, -1.0f, 1e-6);
+    Quat q2 = ComposePose(parent, parent).q;  // 180 градуса около Y
+    NEAR(std::fabs(q2.y), 1.0f, 1e-5);
+  }
+
+  // Местене с контролер (controller_grab.h)
+  {
+    WheelPlacement w0;
+    w0.p = {0.1f, 0.9f, -0.5f};
+    w0.yaw_deg = 10;
+    w0.pitch_deg = -12;
+    Pose ctrl{QuatAxisAngle({0, 1, 0}, 0.3f), {0.3f, 0.8f, -0.4f}};
+    Pose off = GrabOffset(ctrl, w0);
+    WheelPlacement same = GrabFollow(ctrl, off);  // без движение: същата поза
+    NEAR(same.p.x, 0.1f, 1e-5);
+    NEAR(same.p.y, 0.9f, 1e-5);
+    NEAR(same.p.z, -0.5f, 1e-5);
+    NEAR(same.yaw_deg, 10.0f, 1e-3);
+    NEAR(same.pitch_deg, -12.0f, 1e-3);
+    Pose moved = ctrl;
+    moved.p = Add(moved.p, {0.05f, -0.02f, 0.1f});  // контролерът само се мести: воланът също толкова
+    WheelPlacement m = GrabFollow(moved, off);
+    NEAR(m.p.x, 0.15f, 1e-5);
+    NEAR(m.p.y, 0.88f, 1e-5);
+    NEAR(m.p.z, -0.4f, 1e-5);
+    NEAR(m.yaw_deg, 10.0f, 1e-3);
+    // контролерът се завърта на 20 градуса около вертикалата (около себе си): yaw +20, воланът обикаля контролера
+    Pose turned{QuatMul(QuatAxisAngle({0, 1, 0}, 20 * kDegToRad), ctrl.q), ctrl.p};
+    WheelPlacement gt = GrabFollow(turned, off);
+    NEAR(gt.yaw_deg, 30.0f, 1e-3);
+    NEAR(gt.pitch_deg, -12.0f, 1e-3);
+    float d0 = std::hypot(w0.p.x - ctrl.p.x, w0.p.z - ctrl.p.z), d1 = std::hypot(gt.p.x - ctrl.p.x, gt.p.z - ctrl.p.z);
+    NEAR(d0, d1, 1e-5);
+    // завъртане около оста на волана (кормуване с ръката): позата не се накланя, yaw/наклон остават
+    Pose rolled{QuatMul(ctrl.q, QuatMul(off.q, QuatMul(QuatAxisAngle({0, 0, 1}, 0.5f), QuatConj(off.q)))), ctrl.p};
+    WheelPlacement r = GrabFollow(rolled, off);
+    NEAR(r.yaw_deg, 10.0f, 1e-3);
+    NEAR(r.pitch_deg, -12.0f, 1e-3);
+    // хващане: и двата бутона; пускане под по-нисък праг
+    CHECK(!GrabHeld(false, 1.0f, 0.0f) && !GrabHeld(false, 0.0f, 1.0f) && GrabHeld(false, 0.8f, 0.8f));
+    CHECK(GrabHeld(true, 0.5f, 0.5f) && !GrabHeld(false, 0.5f, 0.5f) && !GrabHeld(true, 0.3f, 1.0f));
+  }
+
+  if (failures == 0) std::puts("layer tests passed");
+  return failures ? 1 : 0;
+}

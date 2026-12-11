@@ -1,0 +1,28 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "pracing-mr"
+dynamic = ["version"]
+requires-python = ">=3.10"
+dependencies = ["numpy"]
+
+[project.optional-dependencies]
+dev = ["pytest"]
+ui = ["PySide6", "scipy", "scikit-image", "trimesh"]
+
+[project.scripts]
+pracing-studio = "pracing_mr.gui:main"
+
+[tool.setuptools.dynamic]
+version = { attr = "pracing_mr.__version__" }
+
+[tool.setuptools.packages.find]
+include = ["pracing_mr*"]
+
+[tool.setuptools.package-data]
+pracing_mr = ["assets/*.png", "assets/*.ico"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

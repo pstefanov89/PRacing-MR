@@ -1,0 +1,637 @@
+"""Смоук тест на GUI без екран (QT_QPA_PLATFORM=offscreen): прозорецът се отваря, контролите сменят настройките,
+внасянето пише модела, бутоните местят позата във файла, който слоят следи."""
+# 10.12: Studio е на английски: очакваните текстове в проверките са преведени (същите съобщения).
+import os
+
+import pytest
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+pytest.importorskip("PySide6")
+trimesh = pytest.importorskip("trimesh")
+
+from PySide6.QtWidgets import QApplication  # noqa: E402
+
+from pracing_mr import placement, settings, shm, wheel_mesh  # noqa: E402
+from pracing_mr.engine import Engine  # noqa: E402
+from pracing_mr.gui import MainWindow  # noqa: E402
+from pracing_mr.settings import StudioSettings  # noqa: E402
+from test_joystick import FakeApi  # noqa: E402
+
+
+@pytest.fixture
+def window(tmp_path, monkeypatch):
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    app = QApplication.instance() or QApplication([])
+    cfg = StudioSettings()
+    eng = Engine(cfg, block=shm.SharedBlock(), api=FakeApi())
+    win = MainWindow(cfg, eng, settings_path=tmp_path / "studio.json")
+    yield win
+    win.close()
+    app.processEvents()
+
+
+def test_default_engine_finds_wheel(tmp_path, monkeypatch):
+    """Studio без подаден Engine (като pracing-studio): двигателят трябва да има api и да намери базата.
+    Преди: Engine без api -> source "none", /wheel за очилата казваше „няма волан“, а менюто го виждаше."""
+    import pracing_mr.gui as gui
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    monkeypatch.setattr(gui.joystick, "default_api", lambda: FakeApi())
+    monkeypatch.setattr(gui.shm, "SHM_NAME", f"PRacingMR.Test.{os.getpid()}.default_engine")
+    app = QApplication.instance() or QApplication([])
+    cfg = StudioSettings()
+    cfg.steering.source, cfg.steering.device_name = "joy", "Simagic Alpha"
+    win = MainWindow(cfg, settings_path=tmp_path / "studio.json")
+    try:
+        st = win.engine.step(now=1.0)
+        assert st.source == "Simagic Alpha" and st.connected
+    finally:
+        win.close()
+        app.processEvents()
+
+
+def test_lists_devices_and_selects_wheel(window):
+    combo = window.source_combo
+    labels = [combo.itemText(i) for i in range(combo.count())]
+    assert labels[0].startswith("Simulation") and any("Simagic Alpha" in t for t in labels)
+    combo.setCurrentIndex(1)
+    assert window.cfg.steering.source == "joy" and window.cfg.steering.device_name == "Simagic Alpha"
+    window.engine.step(now=1.0)
+    window.tick()
+    assert window.axis_bars["X"].value() == 500  # 32768 от 65535
+    assert window.axis_bars["Z"].value() == 1000
+
+
+def test_sim_pause_checkbox(window):
+    assert window.cfg.steering.source == "sim" and window.sim_pause_check.isEnabled()
+    window.sim_pause_check.setChecked(True)
+    assert window.cfg.steering.sim_paused
+    window.engine.step(now=1.0)
+    assert window.engine.block.read()["angle_deg"] == pytest.approx(0, abs=0.01)
+    window.source_combo.setCurrentIndex(1)  # истински волан: паузата не важи
+    assert not window.sim_pause_check.isEnabled()
+    window.save_settings()
+    assert StudioSettings.load(window.settings_path).steering.sim_paused
+
+
+def test_calibration_widgets_drive_engine(window):
+    window.source_combo.setCurrentIndex(1)
+    window.lock_spin.setValue(540)
+    window.visible_check.setChecked(False)
+    st = window.cfg.steering
+    assert (st.lock_deg, window.cfg.wheel_visible) == (540, False)
+    window.engine._source.api.positions[0]["X"] = 65535
+    window.engine.step(now=1.0)
+    d = window.engine.block.read()
+    assert d["angle_deg"] == pytest.approx(270, abs=0.01) and d["delay_ms"] == 0   # 10.12: без забавяне
+    # Скрит волан = без бита на волана; ръцете (OBJ_HANDS, v0.3) са отделна отметка и остават включени.
+    assert d["visible_mask"] == 1 << shm.OBJ_HANDS
+    window.save_settings()
+    assert StudioSettings.load(window.settings_path).steering.lock_deg == 540
+
+
+def ring_file(tmp_path, name="волан.stl"):
+    """Рим 330 мм в сантиметри (както от друга програма), лицето към +z."""
+    f = tmp_path / name
+    m = trimesh.creation.torus(major_radius=15.0, minor_radius=1.5)
+    m.export(f)
+    return f
+
+
+def test_import_writes_proposal_then_apply(window, tmp_path):
+    window.model_path_edit.setText(str(ring_file(tmp_path)))
+    window.size_spin.setValue(310)
+    window.axis_y_spin.setValue(-12)
+    window.margin_spin.setValue(0)
+    window.auto_orient_check.setChecked(False)
+    assert window.on_import()
+    # нов модел е предложение; в играта (wheel.obj) отива чак с „Приложи“
+    # 11.12: „Apply to game“ стана „Save to game“ (същото: прегледът отива в играта)
+    assert not settings.wheel_obj_path().exists() and window.save_model_button.isEnabled()
+    assert "NOT in the game" in window.model_state.text()
+    import re
+    info = window.mesh_info.text()
+    scale = float(re.search(r"file: ([0-9.]+) mm per unit", info).group(1))
+    assert "triangles" in info and abs(scale - 310 / 33) < 1e-3   # 310 мм / 33 см
+    assert len(window.model_view.view.f) and not window.wheel_view.polys  # Волан = моделът в играта (още няма)
+    assert window.on_apply_model()
+    assert settings.wheel_obj_path().exists() and window.wheel_view.polys and not window.save_model_button.isEnabled()
+    assert window.cfg.model_live == window.cfg.model and not window.model_form.title_label.text().endswith("*")
+    m = window.cfg.model
+    assert (m.size_mm, m.axis_y_mm, m.auto_orient) == (310, -12, False)
+    v = wheel_mesh.read_obj(settings.wheel_obj_path()).vertices * 1000
+    assert abs(v[:, 0].max() - 155) < 2 and abs(v[:, 1].max() - 167) < 2     # оста е 12 мм под центъра
+    window.save_settings()
+    assert StudioSettings.load(window.settings_path).model == m
+
+
+def test_back_discards_then_restores_previous(window, tmp_path):
+    window.model_path_edit.setText(str(ring_file(tmp_path)))
+    window.size_spin.setValue(300)
+    window.on_import()
+    window.on_apply_model()
+    first = wheel_mesh.read_obj(settings.wheel_obj_path()).vertices[:, 0].max()
+    window.size_spin.setValue(350)
+    window.on_import()
+    assert window.on_back_model() == "discarded"  # не ти харесва: махнато, в играта е старият
+    assert wheel_mesh.read_obj(settings.wheel_obj_path()).vertices[:, 0].max() == first
+    window.on_import()
+    window.on_apply_model()
+    assert wheel_mesh.read_obj(settings.wheel_obj_path()).vertices[:, 0].max() > first
+    assert window.on_back_model() == "restored" and "Restored" in window.model_state.text()
+    assert wheel_mesh.read_obj(settings.wheel_obj_path()).vertices[:, 0].max() == first
+
+
+def test_import_reports_bad_file(window, tmp_path):
+    assert not window.on_import() and "Choose the model file" in window.mesh_info.text()
+    window.model_path_edit.setText(str(tmp_path / "missing.obj"))
+    assert not window.on_import()
+    assert window.mesh_info.text().startswith("Error") and not window.save_model_button.isEnabled()
+
+
+def test_pracingxr_buttons(window, monkeypatch):
+    from pracing_mr import layer_install as li
+    state = {"entries": []}
+    monkeypatch.setattr(li, "registered", lambda hive=None, key=li.IMPLICIT_KEY: list(state["entries"]))
+    monkeypatch.setattr(li, "copy_layer", lambda src=None: li.install_dir() / f"{li.LAYER}.json")
+
+    def elevate(args):
+        state["entries"] = [(args[1], 0)] if args[0] == "register" else []
+        return 0
+    assert window.inject_button.text() == "Inject PRacingXR" and window.remove_button.text() == "Remove PRacingXR"
+    assert window.on_layer(True, elevate)
+    assert "PRacingXR: injected" in window.layer_label.text() and window.remove_button.isEnabled()
+    assert window.on_layer(False, elevate)
+    assert "not injected" in window.layer_label.text() and not window.remove_button.isEnabled()
+    assert not window.on_layer(True, lambda args: 1)  # UAC отказ / грешка: съобщение, без срив
+    assert "Error" in window.layer_label.text()
+
+
+def test_pose_buttons_edit_shared_file(window):
+    assert not window.nudge(right=1)  # няма поза още
+    assert "Ctrl+Alt+C" in window.pose_label.text()
+    placement.save(placement.WheelPlacement(0, 1, -0.5, 0, 0), settings.wheel_pose_path())
+    window.step_combo.setCurrentIndex(2)  # 20 мм / 5°
+    assert window.nudge(right=1)
+    assert window.nudge(pitch=-1)
+    p = placement.load(settings.wheel_pose_path())
+    assert p.x == pytest.approx(0.02) and p.pitch_deg == pytest.approx(-5)
+    assert "x 20" in window.pose_label.text()
+
+
+def test_mouse_wheel_does_not_change_unfocused_fields(window):
+    # 10.12: скролване на страницата над поле (запаса на ръцете) не го сменя; след клик (фокус) - сменя
+    from PySide6.QtCore import QPoint, QPointF, Qt
+    from PySide6.QtGui import QWheelEvent
+    from PySide6.QtWidgets import QApplication
+    spin = window.hands_margin_spin
+    spin.setValue(0.0)
+
+    def wheel():
+        ev = QWheelEvent(QPointF(5, 5), QPointF(5, 5), QPoint(0, 0), QPoint(0, -120), Qt.MouseButton.NoButton,
+                         Qt.KeyboardModifier.NoModifier, Qt.ScrollPhase.NoScrollPhase, False)
+        QApplication.sendEvent(spin, ev)
+    wheel()
+    assert spin.value() == 0.0
+    assert spin.focusPolicy() == Qt.FocusPolicy.StrongFocus or not spin.isVisible()
+    window.show()
+    spin.setFocus()
+    QApplication.processEvents()
+    if spin.hasFocus():  # offscreen може да не дава фокус
+        wheel()
+        assert spin.value() == -0.5
+
+
+def test_hands_follow_the_layer_keys(window):
+    # 10.12: слоят сменя hands.txt (клавишите в играта); Studio го показва и не го връща при следваща промяна
+    import os
+    from pracing_mr import hands
+    window.hands_margin_spin.setValue(2.0)
+    hands.save(hands.HandStyle(margin_mm=-9.0), settings.hands_path())
+    st = settings.hands_path().stat()
+    os.utime(settings.hands_path(), ns=(st.st_atime_ns, st.st_mtime_ns + 10_000_000))  # друг запис, друго време
+    window.slow_tick()
+    assert window.hands_margin_spin.value() == -9.0
+    assert hands.load(settings.hands_path()).margin_mm == -9.0  # самото показване не пише
+    window.hands_hold_spin.setValue(500)
+    assert hands.load(settings.hands_path()) == hands.HandStyle(margin_mm=-9.0, hold_ms=500)
+
+
+def test_hands_controls(window):
+    from pracing_mr import hands
+    assert window.hands_check.isChecked() and window.hands_margin_spin.value() == hands.HandStyle().margin_mm
+    window.hands_check.setChecked(False)
+    assert window.cfg.hands_visible is False
+    window.engine.step(now=1.0)
+    assert window.engine.block.read()["visible_mask"] & (1 << shm.OBJ_HANDS) == 0
+    window.hands_margin_spin.setValue(9.5)
+    assert hands.load(settings.hands_path()).margin_mm == 9.5  # файлът, който слоят следи
+    # Виртуални ръце: цветът и плътността се включват само в този режим; всичко се пише заедно, без да губи запаса
+    assert not window.hands_color_button.isEnabled()
+    window.hands_mode_combo.setCurrentIndex(window.hands_mode_combo.findData("silhouette"))
+    assert window.hands_color_button.isEnabled() and window.hands_opacity_spin.isEnabled()
+    window.set_hands_color((30, 32, 40))
+    window.hands_opacity_spin.setValue(60)
+    assert window.hands_opacity_spin.maximum() == 70  # над 0.7 силуетът е просто бял
+    assert hands.load(settings.hands_path()) == hands.HandStyle(margin_mm=9.5, mode="silhouette", color=(30, 32, 40),
+                                                                opacity=0.6)
+    assert "30, 32, 40" in window.hands_color_button.text()
+    window.save_settings()
+    assert StudioSettings.load(window.settings_path).hands_visible is False
+
+
+def test_layer_quality_controls(window):
+    from pracing_mr import layer_quality as lq
+    assert window.layer_msaa_combo.currentData() == 4
+    assert not settings.layer_quality_path().exists()  # само отварянето не пише
+    window.layer_msaa_combo.setCurrentIndex(window.layer_msaa_combo.findData(2))
+    assert lq.load(settings.layer_quality_path()) == lq.LayerQuality(2)
+    # 10.12: edge се слага само на ръка във файла; смяната на MSAA не го връща на 3
+    lq.save(lq.LayerQuality(2, edge=0), settings.layer_quality_path())
+    window.layer_msaa_combo.setCurrentIndex(window.layer_msaa_combo.findData(1))
+    assert lq.load(settings.layer_quality_path()) == lq.LayerQuality(1, edge=0)
+    assert not hasattr(window, "layer_scale_spin")  # v0.9.1: резолюцията е махната
+
+
+def test_bindings_tab_keys_and_buttons(window):
+    from PySide6.QtCore import Qt
+    from pracing_mr import bindings
+    from pracing_mr.bindings_tab import combo_from_event, qt_key_name
+    tab = window.bindings_tab
+    assert tab.key_buttons["wheel_toggle"].text() == "Ctrl+Alt+M"
+    assert not settings.bindings_path().exists()  # само отварянето не пише
+    # клавиш: пише bindings.txt, който слоят чете
+    tab.set_key("pause", "F9")
+    assert bindings.load(settings.bindings_path())["pause"] == "F9"
+    assert tab.key_buttons["pause"].text() == "F9"
+    tab.reset_keys()
+    assert bindings.load(settings.bindings_path()) == bindings.DEFAULTS
+    assert combo_from_event(Qt.Key_BracketLeft, Qt.ControlModifier | Qt.AltModifier) == "ctrl+alt+["
+    assert qt_key_name(Qt.Key_F12) == "F12" and qt_key_name(Qt.Key_Escape) is None
+
+    # бутон: първият НОВ бутон на някое устройство (вече държан бутон не се брои)
+    api = window.engine.api
+    api.buttons[3] = 0b1  # бутон 1 на „Generic“ е натиснат още преди записа
+    tab.start_button_capture("hands_mode")
+    assert not tab.poll_button_capture()
+    api.buttons[3] = 0b1 | 0b1000  # натиска бутон 4
+    assert tab.poll_button_capture()
+    assert tab.pad_buttons["hands_mode"].text() == "Generic #4"
+    assert window.cfg.button_bindings()["hands_mode"].button == 4
+    window.engine.step(now=1.0)
+    assert window.engine.block.read()["actions"] == 1 << bindings.NAMES.index("hands_mode")
+    # без натискане записът свършва сам; × маха бутона
+    tab.start_button_capture("pause")
+    tab._capture_left = 1
+    assert not tab.poll_button_capture() and tab._capture_action is None
+    tab.set_button("hands_mode", None)
+    assert "hands_mode" not in window.cfg.buttons and tab.pad_buttons["hands_mode"].text() == "—"
+
+
+def test_wheel_view_paints(window, tmp_path):
+    window.model_path_edit.setText(str(ring_file(tmp_path)))
+    assert window.on_import() and window.on_apply_model()
+    window.wheel_view.set_angle(45)
+    img = window.wheel_view.grab().toImage()
+    assert img.width() > 0
+    # рим: центърът е празен, а по хоризонталата през него има рим в цвета на ключа
+    y = img.height() // 2
+    row = [img.pixelColor(x, y) for x in range(img.width())]
+    key = [x for x, c in enumerate(row) if (c.red(), c.green(), c.blue()) == (128, 0, 128)]
+    c = img.pixelColor(img.width() // 2, y)
+    assert (c.red(), c.green(), c.blue()) != (128, 0, 128)
+    assert key and min(key) < img.width() // 3 and max(key) > 2 * img.width() // 3
+
+
+def test_fov_tab_halves(window):
+    # всяка страна е половина (до 50 %, 50 + 50 = цялото поле); 10.12: без каска
+    from pracing_mr import fov
+    tab = window.fov_tab
+    assert not settings.fov_path().exists()
+    # 27.11: хоризонталът е навън/навътре поотделно (беше едно „Хоризонтално 75 %“); до всяко реалните градуси
+    tab.spins["out"].setValue(30)
+    tab.spins["in"].setValue(45)
+    tab.spins["top"].setValue(40)  # отрязани 10 % отгоре
+    tab.set_color((200, 30, 30))
+    assert tab.apply()
+    assert tab.v_total.text() == "90.0 %" and tab.h_total.text() == "75.0 %"   # 28.11: с един знак
+    assert fov.load(settings.fov_path()) == fov.FovCrop(0.6, 0.9, 0.8, 1.0, (200, 30, 30))
+    assert tab.deg["out"].text() == "39.6° of 54.0°" and tab.deg["bottom"].text() == "55.0° of 55.0°"   # Quest 3: atan(tan 54° * 0.6) = 39.55°
+    assert tab.spins["top"].maximum() == 50 and tab.spins["top"].minimum() == 10
+    assert window.cfg.fov["crop_out"] == 30 and window.cfg.fov["color"] == (200, 30, 30)
+
+
+def test_fov_tab_removes_old_helmet(window):
+    """10.12: каската е махната от Studio; останал helmet.rgba от стара версия се маха (иначе слоят го рисува)."""
+    settings.helmet_path().parent.mkdir(parents=True, exist_ok=True)
+    settings.helmet_path().write_bytes(b"old")
+    assert window.fov_tab.apply() and not settings.helmet_path().exists()
+
+
+def test_restart_banner_only_while_game_runs(window, monkeypatch):
+    tab = window.fov_tab
+    monkeypatch.setattr(settings, "game_running", lambda: False)
+    tab.spins["out"].setValue(40)
+    assert tab.apply() and window.restart_banner.isHidden()  # играта не е пусната: няма какво да се рестартира
+    monkeypatch.setattr(settings, "game_running", lambda: True)
+    tab.spins["out"].setValue(35)
+    assert tab.apply()
+    window.layer_msaa_combo.setCurrentIndex(window.layer_msaa_combo.findData(2))
+    assert not window.restart_banner.isHidden()
+    tab.set_color((1, 2, 3))  # цветът важи веднага: не добавя нищо
+    assert tab.apply() and window._restart_items == ["field of view", "edge smoothing"]
+    monkeypatch.setattr(settings, "game_running", lambda: False)
+    window.slow_tick()  # играта е затворена: лентата изчезва
+    assert window.restart_banner.isHidden()
+
+
+
+def test_view_tab_shows_game_resolution(window):
+    # Колко пиксела ще рисува играта: от полето и резолюцията на очилата, които слоят запомня (display_fov.txt)
+    from pracing_mr import fov
+    tab = window.fov_tab
+    tab.spins["out"].setValue(30)
+    tab.spins["in"].setValue(45)
+    assert "start the game" in tab.resolution.text()  # още няма display_fov.txt
+    settings.display_fov_path().parent.mkdir(parents=True, exist_ok=True)
+    settings.display_fov_path().write_text(
+        "pracing-display 1\nleft -0.942478 0.698132 0.767945 -0.959931\n"
+        "right -0.698132 0.942478 0.767945 -0.959931\nsize 3072 3264\n", encoding="ascii")
+    tab.spins["top"].setValue(35)
+    display = fov.load_display(settings.display_fov_path())
+    w, h = fov.game_resolution(display, fov.FovCrop(0.6, 0.9, 0.7, 1.0))
+    assert f"{w} × {h} per eye (of 3072 × 3264" in tab.resolution.text()  # обновява се веднага
+
+
+def test_fov_profile_recommended_writes_fov(window, tmp_path):
+    """Профил „Quest 3 (препоръчан)“ от списъка -> полетата и fov.txt (хоризонтално цялото, само отгоре/отдолу)."""
+    from pracing_mr import fov
+    from pracing_mr.fov_profiles import RECOMMENDED
+    tab = window.fov_tab
+    i = tab.profile_combo.findText(RECOMMENDED)
+    assert i >= 0
+    tab.on_profile(i)
+    assert tab.apply()
+    c = fov.load(settings.fov_path())
+    assert c.outer == c.inner == 1.0 and abs(c.up - 0.8) < 1e-6 and abs(c.down - 0.7) < 1e-6
+    assert tab.profile_combo.currentText() == RECOMMENDED
+
+
+def test_optimize_banner_and_button(window, tmp_path, monkeypatch):
+    """27.11 (потребителят): Studio само казва, че трябва оптимизация, и бутон я прави."""
+    from test_layer_order import fake_elevate, setup_like_27_11
+    setup_like_27_11(tmp_path, monkeypatch)
+    window.refresh_layer_status()
+    assert not window.optimize_button.isHidden() and "reordered" in window.layer_label.text()
+    assert window.on_optimize(fake_elevate)
+    assert window.optimize_button.isHidden() and "Optimized" in window.layer_label.text()
+
+
+def test_view_tab_headset_picture_follows_cut(window, tmp_path):
+    """28.11: при рамка се вижда картинка на очилата; сменя се с процентите и с картинката от играта."""
+    import numpy as np
+    tab = window.fov_tab
+    tab.update_visible()
+    before = tab.preview.pixmap().toImage()
+    assert not before.isNull()
+    tab.spins["out"].setValue(25)
+    after = tab.preview.pixmap().toImage()
+    assert after != before
+    shot = tmp_path / "кокпит.png"
+    from pracing_mr import fov_preview
+    assert fov_preview.to_qimage(np.full((90, 160, 3), (0, 200, 0), np.uint8)).save(str(shot), "PNG")
+    tab.on_preview_bg(str(shot))
+    assert settings.fov_preview_bg_path().exists() and tab.preview.pixmap().toImage() != after
+
+
+def test_3d_mesh_shows_from_the_front():
+    """28.11: 3D мешът (без лице при z = 0) не се виждаше в Studio."""
+    import numpy as np
+    from pracing_mr import gui
+    # куб от -0.1 до -0.2 по z (като хъб зад рима): силуетът не е празен
+    v = np.array([[x, y, z] for x in (-0.1, 0.1) for y in (-0.1, 0.1) for z in (-0.1, -0.2)], float)
+    f = np.array([[0, 1, 3], [0, 3, 2], [4, 6, 7], [4, 7, 5], [0, 4, 5], [0, 5, 1], [2, 3, 7], [2, 7, 6],
+                  [0, 2, 6], [0, 6, 4], [1, 5, 7], [1, 7, 3]])
+    polys = gui.front_polygons(wheel_mesh.Mesh(v, f))
+    assert polys and max(abs(p).max() for p in polys) == 100.0
+
+
+def test_view_tab_gaze_pitch_user_setting(window):
+    """09.12 (потребителят): колко надолу/нагоре е погледът за foveated се сменя от потребителя; пише се веднага."""
+    from pracing_mr import gaze
+    tab = window.fov_tab
+    assert not tab.gaze_check.isChecked() and not tab.gaze_pitch.isEnabled() and not settings.gaze_path().exists()
+    tab.gaze_check.setChecked(True)
+    assert tab.gaze_pitch.isEnabled() and gaze.load(settings.gaze_path()) == gaze.Gaze(True, -12.0)
+    tab.gaze_pitch.setValue(8)                      # нагоре
+    assert gaze.load(settings.gaze_path()) == gaze.Gaze(True, 8.0)
+    tab.gaze_pitch.setValue(-25)                    # надолу
+    tab.gaze_check.setChecked(False)
+    assert gaze.load(settings.gaze_path()) == gaze.Gaze(False, -25.0)
+    tab.gaze_check.setChecked(True)
+    tab.load()                                      # отново от файла
+    assert tab.gaze_check.isChecked() and tab.gaze_pitch.value() == -25
+
+
+def test_logo_icon_and_layer_card_without_status_text(window):
+    """10.12: логото е иконата (прозорец, exe, инсталатор); под „Layer injected“ няма постоянен текст."""
+    from pracing_mr import theme
+    assert not theme.app_icon().isNull() and not theme.emblem(40).isNull()
+    assert {s.width() for s in theme.app_icon().availableSizes()} >= {16, 32, 48, 256}
+    window.refresh_layer_status()
+    assert window.layer_note.isHidden() and window.layer_label.isHidden()
+    window.refresh_layer_status("Takes effect the next time the game starts.")
+    assert not window.layer_note.isHidden() and window.layer_note.text().startswith("Takes effect")
+
+
+def test_recenter_auto_writes_layer_txt(window):
+    """10.12: рецентриране с очилата (layer.txt recenter_auto); само отварянето не пише, другото в файла се пази."""
+    from pracing_mr import bindings, layer_quality
+    assert window.recenter_auto_check.isChecked() and not settings.layer_quality_path().exists()
+    layer_quality.save(layer_quality.LayerQuality(msaa=2), settings.layer_quality_path())
+    window.recenter_auto_check.setChecked(False)
+    q = layer_quality.load(settings.layer_quality_path())
+    assert not q.recenter_auto and q.msaa == 2
+    assert "recenter" in bindings.NAMES and bindings.DEFAULTS["recenter"] == "ctrl+alt+Space"
+
+
+def test_cockpit_page_tiles_and_panels(window):
+    """11.12: Cockpit = карта с обектите + панелът на избрания; четири страници вместо шест таба."""
+    from pracing_mr import gui
+    # 11.12: и About (потребителят: проверка за обновление и за автора)
+    assert [k for k, _m, _t in gui.PAGES] == ["cockpit", "view", "controls", "test", "about"]
+    c = window.cockpit
+    assert c.selected == "wheel" and list(c.panels["wheel"].buttons) == ["Input", "Model", "Position", "Visibility"]
+    assert c.tiles["wheel"].isAncestorOf(window.wheel_view)   # живият волан е в плочката
+    # плочката „Coming soon“: без превключвател, панелът е само обяснение
+    c.tiles["shifter"].clicked.emit("shifter")
+    assert c.selected == "shifter" and c.panel_stack.currentWidget() is c.panels["shifter"]
+    assert c.tiles["shifter"].switch.isHidden() and c.tiles["shifter"].property("selected")
+    assert not c.tiles["wheel"].property("selected")
+    c.open("wheel", "Position")
+    assert c.panels["wheel"].current_section() == "Position"
+
+
+def test_tile_switch_is_show_in_game(window):
+    """Превключвателят на плочката и отметката „Show ... in the game“ са едно и също (двупосочно, пише настройките)."""
+    tiles = window.cockpit.tiles
+    window.visible_check.setChecked(True)
+    assert tiles["wheel"].switch.isChecked()
+    tiles["wheel"].switch.click()
+    assert not window.visible_check.isChecked() and not window.cfg.wheel_visible
+    tiles["hands"].switch.setChecked(not window.hands_check.isChecked())
+    assert window.hands_check.isChecked() == tiles["hands"].switch.isChecked() == window.cfg.hands_visible
+
+
+def test_tile_status_says_what_is_missing(window):
+    """Без модел плочката на волана казва това (оранжево); с модел и вход: показан/скрит и лока."""
+    window.refresh_tiles()
+    assert window.cockpit.tiles["wheel"].status.text().startswith("No model")
+    obj = settings.wheel_obj_path()
+    obj.parent.mkdir(parents=True, exist_ok=True)
+    obj.write_text("v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n", encoding="ascii")
+    window.engine.step(now=1.0)
+    window.visible_check.setChecked(False)
+    window.refresh_tiles()
+    assert window.engine.state.connected   # симулацията по подразбиране е „вход“
+    assert window.cockpit.tiles["wheel"].status.text() == "Hidden in the game"
+    window.visible_check.setChecked(True)
+    window.refresh_tiles()
+    assert window.cockpit.tiles["wheel"].status.text() == f"Shown · {window.lock_spin.value()}° lock"
+    window.hands_check.setChecked(False)
+    window.refresh_tiles()
+    assert window.cockpit.tiles["hands"].status.text() == "Hidden in the game"
+
+
+def test_sections_use_the_width(window):
+    """11.12 (потребителят): на голям екран картите са една до друга (всичко се вижда), на малък - една под друга."""
+    from PySide6.QtCore import QSize
+    from PySide6.QtGui import QResizeEvent
+    from pracing_mr.cockpit import Reflow
+    from pracing_mr import theme
+    r = Reflow([theme.Card("a"), theme.Card("b"), theme.Card("c")], min_col=400)
+    for width, cols in ((380, 1), (820, 2), (1300, 3), (2000, 3), (500, 1)):
+        r.resizeEvent(QResizeEvent(QSize(width, 600), r.size()))
+        assert r.columns == cols, width
+    # всички карти са в подредбата и точно веднъж
+    placed = [r.row.itemAt(i).layout().itemAt(j).widget() for i in range(r.row.count())
+              for j in range(r.row.itemAt(i).layout().count()) if r.row.itemAt(i).layout().itemAt(j).widget()]
+    assert sorted(id(c) for c in placed) == sorted(id(c) for c in r.cards)
+
+
+def test_names_from_the_user(window):
+    """11.12: имената, които потребителят поиска; & в менюто не изчезва."""
+    assert window.nav_buttons["view"].text() == "Image && performance"
+    assert window.nav_buttons["cockpit"].text() == "Cockpit view"
+    assert window.fov_tab.gaze_box.findChild(type(window.fov_tab.gaze_check)).text().startswith("Emulate eye tracking")
+    assert "legs" in window.cockpit.tiles and window.cockpit.tiles["legs"].obj.name == "Legs & pedals"
+    assert {"keyboard", "mouse"} <= set(window.cockpit.tiles)
+
+
+def test_model_change_shows_star_and_revert_brings_back(window, tmp_path):
+    """11.12 (потребителят): промениш нещо -> звездичка, Save / Revert; Revert връща настройките на модела в играта."""
+    window.model_path_edit.setText(str(ring_file(tmp_path)))
+    window.on_model_option()
+    window.size_spin.setValue(300)
+    assert window.on_save_model() and settings.wheel_obj_path().exists()
+    assert not window.model_form.title_label.text().endswith("*") and not window.revert_model_button.isEnabled()
+    window.size_spin.setValue(350)           # промяна: звездичка, прегледът ще се построи сам (таймер)
+    assert window.model_form.title_label.text().endswith("*") and window.revert_model_button.isEnabled()
+    assert window.preview_timer.isActive()
+    window.start_preview()
+    assert window._build is not None
+    window.poll_preview(wait=True)
+    assert model_history_files().has_new()   # прегледът е построен във фона, още не е в играта
+    window.on_revert_model()
+    assert window.size_spin.value() == 300 and not model_history_files().has_new()
+    assert not window.model_form.title_label.text().endswith("*")
+
+
+def model_history_files():
+    from pracing_mr import model_history
+    return model_history.default_files()
+
+
+def test_smoothing_is_percent(window):
+    """11.12: изглаждането е в %; 100 % = SMOOTH_MAX_MM, пази се в мм (старите настройки остават)."""
+    from pracing_mr import gui
+    window.smooth_spin.setValue(50)
+    assert window.model_settings_from_widgets().smooth_mm == gui.SMOOTH_MAX_MM / 2
+    m = window.model_settings_from_widgets()
+    m.smooth_mm = 3.0
+    window._model_into_widgets(m)
+    assert window.smooth_spin.value() == 75
+
+
+def test_check_for_updates_says_all_three(window):
+    from pracing_mr import __version__
+    major, minor, patch = (int(x) for x in __version__.split("."))
+    assert window.on_check_updates(fetch=lambda: {"tag_name": f"v{major}.{minor + 1}.0", "html_url": "u"}) == "new"
+    assert "is out" in window.update_result.text() and not window.update_button.isHidden()
+    assert window.on_check_updates(fetch=lambda: {"tag_name": f"v{__version__}"}) == "latest"
+    assert "latest" in window.update_result.text()
+
+    def fail():
+        raise OSError("offline")
+    assert window.on_check_updates(fetch=fail) == "error"
+
+
+def test_map_places_from_the_user(window):
+    """11.12: ръцете горе вляво, button box горе вдясно, клавиатурата под ръцете; малки клавиатура, мишка, лост."""
+    from pracing_mr.cockpit import MAP, OBJECTS
+    assert MAP["hands"][:2] == (0, 0) and MAP["buttonbox"][:2] == (0, 2) and MAP["keyboard"][:2] == (1, 0)
+    # 11.12 (потребителят): и ръцете, и button box са малки
+    assert {o.key for o in OBJECTS if o.compact} == {"hands", "buttonbox", "keyboard", "mouse", "shifter"}
+
+
+def test_settings_without_a_file_say_so(window):
+    """11.12: без 3D файл настройките нямат от какво да строят: казва го и бутонът за файла е оранжев."""
+    window.model_path_edit.setText("")
+    window.smooth_spin.setValue(20)
+    window.start_preview()
+    assert "3D file first" in window.model_state.text() and window._build is None
+    assert window.browse_button.property("role") == "accent"
+
+
+def test_model_in_the_game_becomes_the_source_without_a_file(tmp_path, monkeypatch):
+    """11.12 (потребителят): „имам зареден файл, искам него да оптимизирам“: без изходен файл моделът в играта
+    става изходен (копие) с настройки, с които излиза същият, и без звездичка (нищо не е променено)."""
+    import trimesh as tm
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    ring = tm.creation.annulus(0.13, 0.165, 0.03)
+    ring.apply_translation([0.01, -0.02, -0.03])        # оста не е в центъра на кръга
+    obj = settings.wheel_obj_path()
+    obj.parent.mkdir(parents=True, exist_ok=True)
+    wheel_mesh.write_obj(wheel_mesh.Mesh(ring.vertices, ring.faces), obj)
+    app = QApplication.instance() or QApplication([])
+    cfg = StudioSettings()
+    win = MainWindow(cfg, Engine(cfg, block=shm.SharedBlock(), api=FakeApi()), settings_path=tmp_path / "s.json")
+    try:
+        m = win.cfg.model
+        assert m.path == str(settings.wheel_source_path()) and settings.wheel_source_path().exists()
+        assert m.size_mm == pytest.approx(330, abs=0.5) and (m.margin_mm, m.smooth_mm) == (0, 0)
+        assert (m.axis_x_mm, m.axis_y_mm) == pytest.approx((-10, 20), abs=0.5)
+        assert not win.model_dirty() and win.model_path_edit.text() == m.path
+        win.smooth_spin.setValue(50)                    # вече има от какво да се строи
+        assert win.model_dirty() and win.save_model_button.isEnabled()
+    finally:
+        win.close()
+        app.processEvents()
+
+
+@pytest.mark.parametrize("ext", ["obj", "stl", "ply", "glb"])
+def test_export_writes_the_preview_in_mm(window, tmp_path, ext):
+    """11.12: Export: моделът от прегледа като файл, в мм (диаметърът ~ настройката)."""
+    import trimesh as tm
+    window.model_path_edit.setText(str(ring_file(tmp_path)))
+    window.size_spin.setValue(300)
+    window.margin_spin.setValue(0)
+    window.auto_orient_check.setChecked(False)
+    assert window.on_import()
+    out = tmp_path / f"out.{ext}"
+    assert window.on_export_model(str(out)) and "Exported" in window.model_state.text()
+    m = tm.load(out, force="mesh")
+    assert len(m.faces) > 100 and m.extents[:2].max() == pytest.approx(300, abs=4)
+
+
+def test_export_without_a_model(window, tmp_path):
+    assert not window.on_export_model(str(tmp_path / "x.obj")) and "No model" in window.model_state.text()
