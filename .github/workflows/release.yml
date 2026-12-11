@@ -1,24 +1,30 @@
 name: Release
 # Версия при мърджнат PR в main (или на ръка: Actions -> Release -> Run workflow). Версията е от файла VERSION;
 # ако таг v<VERSION> вече съществува, нищо не се публикува.
+# 11.12: на всеки отворен PR се билдва същото (exe, инсталация, zip) без публикуване: грешка в билда се вижда преди merge.
 # 10.12: Studio се компилира с Nuitka (packaging/build_studio.ps1): инсталация (Inno Setup) + портабъл zip + слоят
 # отделно (XR_APILAYER_PRACINGLAB.dll). Подписването (SignPath) ще се добави тук преди качването.
 on:
   pull_request:
-    types: [closed]
+    types: [opened, synchronize, reopened, closed]
     branches: [main]
   workflow_dispatch:
+
+concurrency:
+  group: release-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event.action != 'closed' }}
 
 permissions:
   contents: write
 
 jobs:
   version:
-    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.merged == true
+    # затворен без merge: нищо
+    if: github.event_name == 'workflow_dispatch' || github.event.action != 'closed' || github.event.pull_request.merged == true
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.v.outputs.version }}
-      is_new: ${{ steps.v.outputs.is_new }}
+      publish: ${{ steps.v.outputs.publish }}
       sha: ${{ steps.v.outputs.sha }}
     steps:
       - uses: actions/checkout@v5
@@ -26,20 +32,27 @@ jobs:
           ref: ${{ github.event.pull_request.merge_commit_sha || github.sha }}
           fetch-depth: 0
       - id: v
+        env:
+          EVENT: ${{ github.event_name }}
+          ACTION: ${{ github.event.action }}
         run: |
           V=$(cat VERSION | tr -d '[:space:]')
           echo "version=$V" >> "$GITHUB_OUTPUT"
           echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
-          if git rev-parse "v$V" >/dev/null 2>&1; then
-            echo "is_new=false" >> "$GITHUB_OUTPUT"
+          if [ "$EVENT" = "pull_request" ] && [ "$ACTION" != "closed" ]; then
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+            echo "Open PR: build only, no release."
+          elif git rev-parse "v$V" >/dev/null 2>&1; then
+            echo "publish=false" >> "$GITHUB_OUTPUT"
             echo "Tag v$V already exists - bump VERSION to publish a release."
           else
-            echo "is_new=true" >> "$GITHUB_OUTPUT"
+            echo "publish=true" >> "$GITHUB_OUTPUT"
           fi
 
   windows:
     needs: version
-    if: needs.version.outputs.is_new == 'true'
+    # отворен PR: проверка на билда; merge/на ръка: само ако версията е нова
+    if: needs.version.outputs.publish == 'true' || github.event.action != 'closed' && github.event_name == 'pull_request'
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v5
@@ -73,6 +86,7 @@ jobs:
 
   publish:
     needs: [version, windows]
+    if: needs.version.outputs.publish == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v5
