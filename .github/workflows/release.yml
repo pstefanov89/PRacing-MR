@@ -97,6 +97,9 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           V=${{ needs.version.outputs.version }}
-          gh release create "v$V" out/*/* --repo "${{ github.repository }}" \
+          # download-artifact v5: един артефакт се разархивира направо в out/ (v4 - в out/<име>/)
+          mapfile -t FILES < <(find out -type f)
+          ls -l "${FILES[@]}"
+          gh release create "v$V" "${FILES[@]}" --repo "${{ github.repository }}" \
             --target "${{ needs.version.outputs.sha }}" \
             --title "PRacing MR v$V" --generate-notes
