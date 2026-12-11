@@ -55,7 +55,7 @@ jobs:
           ctest --test-dir build -C Release --output-on-failure
       - name: Studio tests
         run: |
-          pip install "./studio[ui,dev]" "nuitka>=4.4" ordered-set zstandard  # 2.8.9: exe crashed on import numpy (10.12)
+          pip install -e "./studio[ui,dev]" "nuitka>=4.4" ordered-set zstandard  # 2.8.9: exe crashed on import numpy (10.12)
           python -m pytest studio -q
       - name: Inno Setup
         run: choco install innosetup --no-progress -y

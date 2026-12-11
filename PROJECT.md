@@ -598,7 +598,7 @@ PRacing-MR/
                # src/ (API layer DLL), manifest/, tests/, tools/ (xr_probe.py, install_layer.ps1, shm_probe.cpp)
   scanner/     # Unity (за сега само LogForwarder.cs)
   tests_golden/  # бинарни файлове, общи за Python и C++ тестове
-  github-workflows/  # ci.yml, release.yml -> копирани в .github/workflows/ (инструментите на асистента не пишат там)
+  .github/workflows/ # ci.yml, release.yml (11.12: преместени от github-workflows/)
 ```
 
 ## 11. Среда за разработка

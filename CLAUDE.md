@@ -16,7 +16,8 @@ chroma key (магента), който Virtual Desktop пробива до па
 - Версията е в `VERSION` и `studio/pracing_mr/__init__.py` (има тест за съвпадение).
 - Файлове за Windows PowerShell да са ASCII или UTF-8 с BOM (Windows PowerShell 5.1 чупи кирилицата без BOM).
 - MSVC: `/utf-8` е включен в CMake (в коментарите има кирилица).
-- Не пиши в `.github/workflows/` без нужда: файловете са в `github-workflows/` и се копират на ръка.
+- CI и релийзът са в `.github/workflows/` (от 11.12; до тогава стояха в `github-workflows/`). Релийз: при мърджнат PR в main
+  с нова версия във `VERSION` (или Actions -> Release -> Run workflow).
 
 ## Среда на потребителя
 Windows, Miniconda (препоръчана conda среда), Git Bash и PowerShell. C++ workload във VS Build Tools трябва да се инсталира преди Spike 1.

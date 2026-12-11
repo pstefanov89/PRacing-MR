@@ -130,7 +130,7 @@ PRacingXR“** най-горе в Studio: копира DLL-а в `%LOCALAPPDATA%
   Inno Setup 6, `dist\PRacingStudio-<версия>-setup.exe` (инсталира за потребителя, без администратор).
 - В exe-то „Инжектирай“ взима слоя от папката `layer` до него; администраторската част е `PRacingStudio.exe
   --layer-install ...`. Настройките и при портабъл, и при инсталация са в `%LOCALAPPDATA%\PRacing-MR` (там ги чете слоят).
-- Релийз: `github-workflows/release.yml` (копира се на ръка в `.github/workflows/`): при мърджнат PR в main с нова
+- Релийз: `.github/workflows/release.yml`: при мърджнат PR в main с нова
   версия във `VERSION` (или Run workflow): тестове, билд, инсталация, zip и слоят отделно в GitHub Release.
 - Studio (само exe-то) проверява при старт за по-нов релийз: зелен бутон „Нова версия X“ горе, отваря страницата.
 - Nuitka трябва да е 4.4 или по-нова: с 2.8.9 exe-то падаше без съобщение още на `import numpy` (0xC0000409).
