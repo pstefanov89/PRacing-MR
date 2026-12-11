@@ -1222,34 +1222,23 @@ def test_controllers_can_be_disabled(tmp_path):
     assert placement.load(data / "wheel_pose.txt").x == pytest.approx(0.0)
 
 
-def test_wheel_stays_in_the_room_when_vd_resets_the_space(setup):
-    # 09.12 (AC): свалени и сложени очила -> VD нулира, STAGE се мести с 238 мм (без поза в събитието), воланът
-    # оставаше на старите координати (24 см по-ниско в стаята). Сега се мести със скока на главата.
+def test_vd_space_reset_keeps_the_wheel_in_the_cockpit(setup):
+    # 09.12-10.12 воланът следваше нулирането (оставаше на мястото си в стаята). 11.12 (потребителят, AC): след
+    # свалени очила и рецентриране воланът „избяга“, веднъж застана настрани. VD слага главата в началото на
+    # пространството и картината на играта се мести с него; воланът трябва да се мести също, т.е. координатите му
+    # в STAGE не се пипат. Затова тестът сега проверява обратното: и скок, и събитие не местят волана.
     h, data = setup
     h.frame([])
-    assert h.cmd("recenter 0.1 -0.238 0 30 1") == "ok"
+    h.cmd("recenter 0.1 -0.238 0 30 0")
+    h.frame([])                                   # скокът (в AC 10 ms преди събитието)
+    assert h.cmd("spaceevent") == "ok"
     h.frame([])
     h.frame([])
     assert h.quit() == 0
     p = placement.load(data / "wheel_pose.txt")
-    c, s_ = math.cos(math.radians(30)), math.sin(math.radians(30))
-    # старото място (0, 1.2, Z), завъртяно на 30° около вертикалата и изместено -> новите координати
-    assert (p.x, p.y, p.z) == pytest.approx((Z * s_ + 0.1, 1.2 - 0.238, Z * c), abs=1e-3)
-    assert p.yaw_deg == pytest.approx(30.0, abs=0.1)
-    assert "wheel follows the space reset" in (data / "layer.log").read_text(encoding="utf-8")
-
-
-def test_space_jump_before_the_event_counts_too(setup):
-    # в лога на AC скокът е 10 ms преди събитието
-    h, data = setup
-    h.frame([])
-    h.cmd("recenter 0 -0.2 0 0 0")
-    h.frame([])                                   # скокът: чака събитие
-    assert placement.load(data / "wheel_pose.txt").y == pytest.approx(1.2)
-    h.cmd("spaceevent")
-    h.frame([])
-    assert h.quit() == 0
-    assert placement.load(data / "wheel_pose.txt").y == pytest.approx(1.0, abs=1e-3)
+    assert (p.x, p.y, p.z, p.yaw_deg) == pytest.approx((0.0, 1.2, Z, 0.0))
+    log = (data / "layer.log").read_text(encoding="utf-8")
+    assert "wheel follows" not in log and "the wheel keeps its place in the cockpit" in log
 
 
 def test_head_jump_without_space_event_does_not_move_the_wheel(setup):
@@ -1273,8 +1262,8 @@ def _press(h, block, bit):
 
 
 def test_recenter_brings_the_wheel_back_to_the_seat(setup):
-    # 10.12 (потребителят): рецентрираш, наместваш волана; после пространството се разместя (свалени очила), без
-    # събитие, което слоят да хване -> воланът е на грешно място в стаята. Второ рецентриране от същото място
+    # 10.12 (потребителят): рецентрираш, наместваш волана; после пространството се разместя (свалени очила)
+    # -> воланът е на грешно място в стаята. Второ рецентриране (действието, Ctrl+Alt+Space) от същото място
     # (главата пак в позиция за каране) го връща точно там: изместването на главата = изместването на пространството.
     from pracing_mr import bindings
     h, data = setup
@@ -1295,23 +1284,24 @@ def test_recenter_brings_the_wheel_back_to_the_seat(setup):
     assert h.quit() == 0
     p = placement.load(data / "wheel_pose.txt")
     c, s_ = math.cos(math.radians(30)), math.sin(math.radians(30))
-    # същото като при проследеното нулиране (test_wheel_stays_in_the_room_when_vd_resets_the_space)
+    # старото място (0, 1.2, Z), завъртяно на 30° около вертикалата и изместено -> новите координати
     assert (p.x, p.y, p.z) == pytest.approx((Z * s_ + 0.1, 1.2 - 0.238, Z * c), abs=1e-3)
     assert p.yaw_deg == pytest.approx(30.0, abs=0.1)
     log = (data / "layer.log").read_text(encoding="utf-8")
     assert "recenter (action): seat saved" in log and "recenter (action): wheel to the seat" in log
 
 
-def test_headset_recenter_event_does_not_move_the_wheel_twice(setup):
-    # събитие от очилата: воланът следва скока веднага, после (0.5 s) автоматичното рецентриране при седалката;
-    # седалката се е изместила със същия скок, затова второто не мести нищо повече
+def test_headset_recenter_event_does_not_recenter_to_the_seat(setup):
+    # 10.12 събитие от очилата + recenter_auto 1 (по подразбиране в layer.txt) водеше волана при седалката.
+    # 11.12: вече не (виж test_vd_space_reset_keeps_the_wheel_in_the_cockpit); старият layer.txt не пречи.
     from pracing_mr import bindings
     h, data = setup
+    (data / "layer.txt").write_text("pracing-layer 1\nrecenter_auto 1\n", encoding="utf-8")
     block = h.studio
     try:
         write_angle(block, 0.0, mask=1)
         h.sleep(1100)
-        _press(h, block, 1 << bindings.NAMES.index("recenter"))
+        _press(h, block, 1 << bindings.NAMES.index("recenter"))   # седалката е запомнена
         assert h.cmd("recenter 0.1 -0.238 0 30 1") == "ok"
         h.frame([])
         h.frame([])
@@ -1322,7 +1312,35 @@ def test_headset_recenter_event_does_not_move_the_wheel_twice(setup):
         block.close()
     assert h.quit() == 0
     p = placement.load(data / "wheel_pose.txt")
-    c, s_ = math.cos(math.radians(30)), math.sin(math.radians(30))
-    assert (p.x, p.y, p.z) == pytest.approx((Z * s_ + 0.1, 1.2 - 0.238, Z * c), abs=1e-3)
+    assert (p.x, p.y, p.z, p.yaw_deg) == pytest.approx((0.0, 1.2, Z, 0.0))
     log = (data / "layer.log").read_text(encoding="utf-8")
-    assert "wheel follows the space reset" in log and "recenter (headset recentered): wheel to the seat" in log
+    assert "wheel follows" not in log and "wheel to the seat" not in log
+
+
+def test_place_wheel_by_the_hands(setup):
+    # 11.12: ръцете на венеца на 9 и 3 + „Place the wheel“ -> воланът по дланите (центърът 2 см по-далеч от тях)
+    from pracing_mr import bindings
+    h, data = setup
+    place = 1 << bindings.NAMES.index("wheel_place")
+    h.hand("left", (-0.17, 0.95, -0.45))
+    h.hand("right", (0.17, 0.95, -0.45))
+    left, right = h.joint("left", 0), h.joint("right", 0)   # 0 = XR_HAND_JOINT_PALM_EXT
+    block = h.studio
+    try:
+        write_angle(block, 0.0, mask=1)
+        h.sleep(1100)
+        _press(h, block, place)
+        p = placement.load(data / "wheel_pose.txt")
+        assert (p.x, p.y, p.z) == pytest.approx(((left[0] + right[0]) / 2, (left[1] + right[1]) / 2,
+                                                 (left[2] + right[2]) / 2 - 0.02), abs=1e-4)
+        assert p.yaw_deg == pytest.approx(0.0, abs=0.01)
+        # само една ръка: както досега, пред главата (0.6 м напред, 0.25 м надолу)
+        h.hand("left")
+        _press(h, block, place)
+    finally:
+        block.close()
+    assert h.quit() == 0
+    p = placement.load(data / "wheel_pose.txt")
+    assert (p.x, p.y, p.z) == pytest.approx((0.0, 0.95, -0.6), abs=1e-3)
+    log = (data / "layer.log").read_text(encoding="utf-8")
+    assert "wheel placed by the hands" in log and "wheel placed in front of the head" in log

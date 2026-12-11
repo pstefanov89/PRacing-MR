@@ -41,6 +41,29 @@ inline WheelPlacement PlaceWheelInFront(const Pose& head, float dist, float drop
   return w;
 }
 
+// 11.12: по дланите (XR_HAND_JOINT_PALM_EXT) с ръце на венеца на 9 и 3, воланът прав. Центърът е между
+// дланите, малко напред (дланта е пред оста на венеца); yaw по линията ляво -> дясно (локалната +X на волана е
+// надясно за пилота); наклонът остава. false: ръцете не са на волан (разстояние или лицето не гледа към главата).
+constexpr float kPalmToRim = 0.02f;
+constexpr float kPalmsMin = 0.20f, kPalmsMax = 0.50f;
+
+inline bool PlaceWheelFromPalms(Vec3 left, Vec3 right, Vec3 head, float pitch_deg, WheelPlacement* out) {
+  Vec3 r = Sub(right, left);
+  const float span = std::sqrt(r.x * r.x + r.y * r.y + r.z * r.z);
+  const float flat = std::sqrt(r.x * r.x + r.z * r.z);
+  if (span < kPalmsMin || span > kPalmsMax || flat < 0.8f * span) return false;  // ръцете не са една до друга
+  WheelPlacement w;
+  w.yaw_deg = std::atan2(-r.z, r.x) / kDegToRad;
+  w.pitch_deg = pitch_deg;
+  Vec3 face = Rotate(YawQuat(w), {0, 0, 1});
+  Vec3 mid = Scale(Add(left, right), 0.5f);
+  Vec3 to_head = Sub(head, mid);
+  if (to_head.x * face.x + to_head.z * face.z <= 0) return false;  // ръцете кръстосани или пилотът е отзад
+  w.p = Sub(mid, Scale(face, kPalmToRim));
+  *out = w;
+  return true;
+}
+
 // Местене в рамката на волана (по yaw): right = надясно за пилота, up = нагоре, toward = към пилота.
 inline void MoveWheel(WheelPlacement& w, float right, float up, float toward) {
   Quat q = YawQuat(w);

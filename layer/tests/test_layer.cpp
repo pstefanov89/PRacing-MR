@@ -819,6 +819,35 @@ int main(int argc, char** argv) {
     CHECK(NextGrabStep(false, 0.1f, 0.1f, false) == GrabStep::kNone);
   }
 
+  {
+    // 11.12: воланът по дланите. Пилотът гледа към -Z: лява длан при x -0.17, дясна при +0.17 -> yaw 0, лице към +Z,
+    // центърът 2 см по-далеч от дланите; наклонът се пази
+    WheelPlacement w;
+    CHECK(PlaceWheelFromPalms({-0.17f, 0.9f, -0.5f}, {0.17f, 0.9f, -0.5f}, {0, 1.2f, 0}, 12.0f, &w));
+    NEAR(w.yaw_deg, 0.0f, 1e-3);
+    NEAR(w.pitch_deg, 12.0f, 1e-6);
+    NEAR(w.p.x, 0.0f, 1e-5);
+    NEAR(w.p.y, 0.9f, 1e-5);
+    NEAR(w.p.z, -0.52f, 1e-5);
+    // пилотът гледа към -X: дясно = -Z -> yaw 90, лицето към +X (като PlaceWheelInFront по-горе)
+    CHECK(PlaceWheelFromPalms({-0.5f, 0.9f, 0.17f}, {-0.5f, 0.9f, -0.17f}, {0, 1.2f, 0}, 0.0f, &w));
+    NEAR(w.yaw_deg, 90.0f, 1e-3);
+    NEAR(w.p.x, -0.52f, 1e-5);
+    Vec3 face = Rotate(ToPose(w).q, {0, 0, 1});
+    NEAR(face.x, 1.0f, 1e-5);
+    // завъртян волан (30° около вертикалата): yaw 30
+    const float c30 = std::cos(30 * kDegToRad), s30 = std::sin(30 * kDegToRad);
+    CHECK(PlaceWheelFromPalms({-0.17f * c30, 0.9f, 0.17f * s30 - 0.5f}, {0.17f * c30, 0.9f, -0.17f * s30 - 0.5f},
+                              {0, 1.2f, 0}, 0.0f, &w));
+    NEAR(w.yaw_deg, 30.0f, 1e-2);
+    // не: ръцете кръстосани (лицето от пилота), твърде близо, твърде далеч, една над друга
+    CHECK(!PlaceWheelFromPalms({0.17f, 0.9f, -0.5f}, {-0.17f, 0.9f, -0.5f}, {0, 1.2f, 0}, 0.0f, &w));
+    CHECK(!PlaceWheelFromPalms({-0.05f, 0.9f, -0.5f}, {0.05f, 0.9f, -0.5f}, {0, 1.2f, 0}, 0.0f, &w));
+    CHECK(!PlaceWheelFromPalms({-0.4f, 0.9f, -0.5f}, {0.4f, 0.9f, -0.5f}, {0, 1.2f, 0}, 0.0f, &w));
+    CHECK(!PlaceWheelFromPalms({0.0f, 0.75f, -0.5f}, {0.05f, 1.05f, -0.5f}, {0, 1.2f, 0}, 0.0f, &w));
+    NEAR(w.yaw_deg, 30.0f, 1e-2);  // при отказ w не се пипа
+  }
+
   if (failures == 0) std::puts("layer tests passed");
   return failures ? 1 : 0;
 }

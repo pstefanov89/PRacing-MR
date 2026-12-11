@@ -1181,26 +1181,15 @@ class MainWindow(QMainWindow):
         box.body.addLayout(g)
         box.body.addWidget(theme.hint(HOTKEYS))
 
-        # 10.12: рецентриране като в играта (layer seat.h)
+        # 10.12: рецентриране като в играта (layer seat.h); 11.12: рецентрирането на очилата (Meta) мести волана
+        # заедно с кокпита, слоят не го компенсира
         rc = theme.Card("Recenter")
         rc.body.addWidget(theme.hint(
-            "Sit in your driving position and recenter, then set the wheel in place. Later, recenter again from the "
-            "same position and the wheel comes back exactly there, also after the headset was taken off. Put "
-            "Recenter (Controls) on the same wheel button you use to recenter the game: one press, both in place. "
-            "The wheel stays fixed in the room between recenters; moving your head does not move it."))
-        self.recenter_auto_check = QCheckBox("Also when the headset recenters")
-        self.recenter_auto_check.toggled.connect(self.on_recenter_auto_changed)
-        rc.body.addWidget(self.recenter_auto_check)
-        rc.body.addWidget(theme.hint("Holding the Meta button, or putting the headset back on. Turn this off if you "
-                                     "often put it on away from the seat. Applies after a game restart."))
+            "Put your hands on the wheel at 9 and 3, wheel straight, and press Place the wheel (Controls): the "
+            "model goes where your hands are. After that, recenter the headset (hold the Meta button) from your "
+            "driving position, the same as for the game: the wheel moves with the cockpit and stays in place, also "
+            "after the headset was taken off."))
         return section(rc, box)
-
-    def on_recenter_auto_changed(self, on: bool) -> None:
-        if not self._loading:
-            q = layer_quality.load(settings.layer_quality_path()) or layer_quality.LayerQuality()
-            q.recenter_auto = on
-            layer_quality.save(q, settings.layer_quality_path())
-            self.note_restart("recenter with the headset")
 
     def step_sizes(self) -> tuple[float, float]:
         return [(0.001, 0.2), (0.005, 1.0), (0.020, 5.0)][self.step_combo.currentIndex()]
@@ -1244,7 +1233,6 @@ class MainWindow(QMainWindow):
         self.hands_check.setChecked(self.cfg.hands_visible)
         lqs = layer_quality.load(settings.layer_quality_path()) or layer_quality.LayerQuality()
         self.layer_msaa_combo.setCurrentIndex(max(0, self.layer_msaa_combo.findData(lqs.msaa)))
-        self.recenter_auto_check.setChecked(lqs.recenter_auto)
         self._load_hands_widgets()
         self._model_into_widgets(m)
         self._loading = False

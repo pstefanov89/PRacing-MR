@@ -203,7 +203,6 @@ struct Session {
   SeatFrame seat;                 // 10.12: главата при последното рецентриране (seat.h)
   bool seat_valid = false;
   bool recenter_requested = false;
-  double recenter_at = -1;        // автоматично рецентриране след събитие от очилата (време; -1 = няма)
   bool out_of_car = false;  // Studio: позната игра, играчът не е в колата
   bool visible = true;
   bool failed = false;
@@ -214,7 +213,6 @@ struct Session {
   // 03.12: тест за нулирането (дали VDXR мести STAGE или LOCAL): главата в STAGE и STAGE в LOCAL всеки кадър
   XrSpace local_space = XR_NULL_HANDLE, view_space = XR_NULL_HANDLE;
   SpaceWatch head_watch, stage_watch;
-  RecenterFollow recenter;        // 09.12: воланът остава на мястото си в стаята при нулиране (свалени очила)
   uint64_t space_events_seen = 0;
   bool display_checked = false;  // полето на очите е сравнено с display_fov.txt в тази сесия
   FovState fov_state{};           // последното записано във fov_state.txt
@@ -649,6 +647,24 @@ void UpdateHands(Session& s, XrTime time) {
   if (!s.renderer.SetHandGeometry(s.hand_tris, s.hand_normals)) s.hand_tris.clear();
 }
 
+// Ръката се следи; palm (ако не е nullptr): центърът на дланта в STAGE, само ако позицията ѝ е валидна.
+bool LocatePalm(Session& s, int h, XrTime time, Vec3* palm) {
+  if (s.hand_trackers[h] == XR_NULL_HANDLE) return false;
+  XrHandJointsLocateInfoEXT li{XR_TYPE_HAND_JOINTS_LOCATE_INFO_EXT};
+  li.baseSpace = s.space;
+  li.time = time;
+  XrHandJointLocationEXT locs[kHandJoints] = {};
+  XrHandJointLocationsEXT out{XR_TYPE_HAND_JOINT_LOCATIONS_EXT};
+  out.jointCount = kHandJoints;
+  out.jointLocations = locs;
+  if (XR_FAILED(g_next.LocateHandJointsEXT(s.hand_trackers[h], &li, &out)) || !out.isActive) return false;
+  if (!palm) return true;
+  const XrHandJointLocationEXT& l = locs[kPalm];
+  if (!(l.locationFlags & XR_SPACE_LOCATION_POSITION_VALID_BIT)) return false;
+  *palm = {l.pose.position.x, l.pose.position.y, l.pose.position.z};
+  return true;
+}
+
 void LogLayerCost(Session& s, const char* when);
 bool FindGameImage(const XrCompositionLayerProjectionView& v, D3D11Renderer::GameImage* out);
 
@@ -1006,23 +1022,27 @@ bool RenderLayer(Session& s, XrTime time, bool wheel_on, bool hands_on, const Xr
   // В първите кадри VDXR може да върне глава в (0,0,0); не поставяме волана по такава поза.
   bool head_valid = head.p.x != 0 || head.p.y != 0 || head.p.z != 0;
   if ((!s.placed || s.place_requested) && head_valid) {
-    s.wheel = PlaceWheelInFront(head, kPlaceDistance, kPlaceDrop);
+    // 11.12: ръцете на венеца (9 и 3) -> воланът по дланите; иначе пред главата, както досега
+    Vec3 palm[2];
+    const bool by_hands = s.place_requested && s.placed && LocatePalm(s, 0, time, &palm[0]) &&
+                          LocatePalm(s, 1, time, &palm[1]) &&
+                          PlaceWheelFromPalms(palm[0], palm[1], head.p, s.wheel.pitch_deg, &s.wheel);
+    if (!by_hands) s.wheel = PlaceWheelInFront(head, kPlaceDistance, kPlaceDrop);
     s.placed = true;
     s.place_requested = false;
     s.probe = true;
     SavePlacement(s);
-    s.seat = SeatFromHead(head);  // наместен пред главата: това е и седалката
+    s.seat = SeatFromHead(head);  // наместен от мястото за каране: това е и седалката
     s.seat_valid = true;
     SaveSeat(s);
-    Log("wheel placed at (%.3f, %.3f, %.3f), yaw %.1f", s.wheel.p.x, s.wheel.p.y, s.wheel.p.z, s.wheel.yaw_deg);
+    Log("wheel placed %s at (%.3f, %.3f, %.3f), yaw %.1f", by_hands ? "by the hands" : "in front of the head",
+        s.wheel.p.x, s.wheel.p.y, s.wheel.p.z, s.wheel.yaw_deg);
   }
-  const bool auto_due = s.recenter_at > 0 && NowSeconds() >= s.recenter_at;
-  if (auto_due || s.recenter_requested) {
+  if (s.recenter_requested) {
     Pose now_head;
     if (LocateHead(s, time, &now_head)) {   // без валидна глава: опит в следващия кадър
-      Recenter(s, now_head, s.recenter_requested ? "action" : "headset recentered");
+      Recenter(s, now_head, "action");
       s.recenter_requested = false;
-      s.recenter_at = -1;
     }
   }
   wheel_on = wheel_on && s.placed;
@@ -1155,34 +1175,15 @@ XrResult XRAPI_CALL Hook_xrDestroySession(XrSession session) {
   return g_next.DestroySession(session);
 }
 
-// 09.12: пространството е нулирано (свалени и сложени очила във VD): воланът се мести със същото изместване, за
-// да остане на мястото си в стаята, и се записва (следващото пускане е в новите координати).
-void FollowSpaceShift(Session& s, const Pose& shift) {
-  if (EnvFlag("PRACING_NO_RECENTER_FOLLOW")) return;
-  float dp = 0, dr = 0;
-  PoseDelta(shift, Pose{{0, 0, 0, 1}, {0, 0, 0}}, &dp, &dr);
-  if (dp < 0.005f && dr < 0.5f) return;
-  s.wheel = ShiftPlacement(shift, s.wheel);
-  SavePlacement(s);
-  if (s.seat_valid) {  // седалката е място в стаята, както воланът
-    s.seat = ShiftSeat(shift, s.seat);
-    SaveSeat(s);
-  }
-  Log("wheel follows the space reset (%.0f mm, %.1f deg): (%.3f, %.3f, %.3f), yaw %.1f, pitch %.1f", dp * 1000, dr,
-      s.wheel.p.x, s.wheel.p.y, s.wheel.p.z, s.wheel.yaw_deg, s.wheel.pitch_deg);
-}
-
 // Скок на пространство (нулиране): в лога, с колко и кое (тест 03.12).
 void WatchSpaces(Session& s, XrTime time) {
-  double now = NowSeconds();
   uint64_t ev = g_space_events.load();
   if (ev != s.space_events_seen) {
     s.space_events_seen = ev;
-    Pose shift;
-    if (s.recenter.OnEvent(now, &shift)) FollowSpaceShift(s, shift);
-    // 10.12: рецентрирали са очилата (или са сложени отново): воланът при седалката, след като проследяването се
-    // успокои (половин секунда; следващото събитие отлага)
-    if (s.quality.recenter_auto && s.seat_valid && !EnvFlag("PRACING_NO_RECENTER_FOLLOW")) s.recenter_at = now + 0.5;
+    // 11.12: воланът не следва нулирането. VD слага главата в началото на пространството и картината на играта
+    // се мести заедно с него; воланът (в координатите на STAGE) се мести със същото и остава на мястото си в кокпита.
+    // Ако го компенсирахме (09.12-10.12), той оставаше в стаята, а кокпитът отиваше другаде (и настрани при завъртане).
+    Log("space reset by the runtime: the wheel keeps its place in the cockpit");
   }
   auto watch = [&](XrSpace what, XrSpace base, SpaceWatch& w, const char* name) {
     if (what == XR_NULL_HANDLE || base == XR_NULL_HANDLE) return;
@@ -1194,8 +1195,6 @@ void WatchSpaces(Session& s, XrTime time) {
     if (w.Update(ToPose(loc.pose), &dp, &dr)) {
       Log("space jump: %s moved %.0f mm, %.1f deg in one frame (now %.3f %.3f %.3f)", name, dp * 1000, dr,
           loc.pose.position.x, loc.pose.position.y, loc.pose.position.z);
-      Pose shift;
-      if (&w == &s.head_watch && s.recenter.OnJump(now, SpaceShift(w.prev, w.last), &shift)) FollowSpaceShift(s, shift);
     }
   };
   watch(s.view_space, s.space, s.head_watch, "head in anchor space");
@@ -1852,17 +1851,7 @@ bool LocateController(Session& s, int h, XrTime time, Pose* out) {
 }
 
 // Следи ли се ръката от камерите (XR_EXT_hand_tracking). Тогава бутоните на „контролера“ са жестове на ръката.
-bool HandTracked(Session& s, int h, XrTime time) {
-  if (s.hand_trackers[h] == XR_NULL_HANDLE) return false;
-  XrHandJointsLocateInfoEXT li{XR_TYPE_HAND_JOINTS_LOCATE_INFO_EXT};
-  li.baseSpace = s.space;
-  li.time = time;
-  XrHandJointLocationEXT locs[kHandJoints] = {};
-  XrHandJointLocationsEXT out{XR_TYPE_HAND_JOINT_LOCATIONS_EXT};
-  out.jointCount = kHandJoints;
-  out.jointLocations = locs;
-  return XR_SUCCEEDED(g_next.LocateHandJointsEXT(s.hand_trackers[h], &li, &out)) && out.isActive;
-}
+bool HandTracked(Session& s, int h, XrTime time) { return LocatePalm(s, h, time, nullptr); }
 
 void UpdateControllers(Session& s, XrTime time) {
   if (!g_ctrl.ready || g_ctrl_attached.load() != s.handle) return;
