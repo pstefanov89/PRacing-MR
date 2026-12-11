@@ -810,6 +810,13 @@ int main(int argc, char** argv) {
     // хващане: и двата бутона; пускане под по-нисък праг
     CHECK(!GrabHeld(false, 1.0f, 0.0f) && !GrabHeld(false, 0.0f, 1.0f) && GrabHeld(false, 0.8f, 0.8f));
     CHECK(GrabHeld(true, 0.5f, 0.5f) && !GrabHeld(false, 0.5f, 0.5f) && !GrabHeld(true, 0.3f, 1.0f));
+    // 11.12: следената ръка (жест от VD, не контролер) не хваща; започнатото хващане се отменя
+    CHECK(NextGrabStep(false, 1.0f, 1.0f, false) == GrabStep::kStart);
+    CHECK(NextGrabStep(false, 1.0f, 1.0f, true) == GrabStep::kNone);
+    CHECK(NextGrabStep(true, 1.0f, 1.0f, false) == GrabStep::kFollow);
+    CHECK(NextGrabStep(true, 1.0f, 1.0f, true) == GrabStep::kCancel);
+    CHECK(NextGrabStep(true, 0.1f, 0.1f, false) == GrabStep::kRelease);
+    CHECK(NextGrabStep(false, 0.1f, 0.1f, false) == GrabStep::kNone);
   }
 
   if (failures == 0) std::puts("layer tests passed");

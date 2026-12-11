@@ -273,6 +273,8 @@ struct Session {
   XrSpace ctrl_space[2] = {XR_NULL_HANDLE, XR_NULL_HANDLE};
   int grab_hand = -1;  // -1 = не е хванат
   Pose grab_off{};
+  WheelPlacement grab_start{};  // позата преди хващането (за отмяна)
+  bool grab_refused_logged[2] = {false, false};
   uint64_t ctrl_syncs_seen = 0;
   bool ctrl_nosync_logged = false;
 };
@@ -1849,6 +1851,19 @@ bool LocateController(Session& s, int h, XrTime time, Pose* out) {
   return true;
 }
 
+// Следи ли се ръката от камерите (XR_EXT_hand_tracking). Тогава бутоните на „контролера“ са жестове на ръката.
+bool HandTracked(Session& s, int h, XrTime time) {
+  if (s.hand_trackers[h] == XR_NULL_HANDLE) return false;
+  XrHandJointsLocateInfoEXT li{XR_TYPE_HAND_JOINTS_LOCATE_INFO_EXT};
+  li.baseSpace = s.space;
+  li.time = time;
+  XrHandJointLocationEXT locs[kHandJoints] = {};
+  XrHandJointLocationsEXT out{XR_TYPE_HAND_JOINT_LOCATIONS_EXT};
+  out.jointCount = kHandJoints;
+  out.jointLocations = locs;
+  return XR_SUCCEEDED(g_next.LocateHandJointsEXT(s.hand_trackers[h], &li, &out)) && out.isActive;
+}
+
 void UpdateControllers(Session& s, XrTime time) {
   if (!g_ctrl.ready || g_ctrl_attached.load() != s.handle) return;
   uint64_t syncs = g_ctrl_syncs.load();
@@ -1864,16 +1879,34 @@ void UpdateControllers(Session& s, XrTime time) {
   for (int h = 0; h < 2; ++h) {
     if (s.grab_hand >= 0 && s.grab_hand != h) continue;
     bool before = s.grab_hand == h;
-    bool held = GrabHeld(before, ActionFloat(s, g_ctrl.squeeze, h), ActionFloat(s, g_ctrl.trigger, h));
-    if (!held && !before) continue;
+    float squeeze = ActionFloat(s, g_ctrl.squeeze, h), trigger = ActionFloat(s, g_ctrl.trigger, h);
+    if (!before && !GrabHeld(false, squeeze, trigger)) {
+      s.grab_refused_logged[h] = false;
+      continue;
+    }
+    GrabStep step = NextGrabStep(before, squeeze, trigger, HandTracked(s, h, time));
+    if (step == GrabStep::kNone) {
+      if (!s.grab_refused_logged[h]) {
+        s.grab_refused_logged[h] = true;
+        Log("controllers: %s grip + trigger ignored: the hand is tracked (gesture, not a controller)", kHandName[h]);
+      }
+      continue;
+    }
+    if (step == GrabStep::kCancel) {
+      s.grab_hand = -1;
+      s.wheel = s.grab_start;
+      Log("controllers: %s hand grab cancelled (the hand is tracked): wheel back where it was", kHandName[h]);
+      continue;
+    }
     Pose c;
     bool located = LocateController(s, h, time, &c);
-    if (held && !before) {
+    if (step == GrabStep::kStart) {
       if (!located || !s.placed) continue;
       s.grab_off = GrabOffset(c, s.wheel);
+      s.grab_start = s.wheel;
       s.grab_hand = h;
       Log("controllers: %s hand grabbed the wheel", kHandName[h]);
-    } else if (held) {
+    } else if (step == GrabStep::kFollow) {
       if (located) s.wheel = GrabFollow(c, s.grab_off);
     } else {
       s.grab_hand = -1;

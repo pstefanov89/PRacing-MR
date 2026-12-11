@@ -26,6 +26,19 @@ inline bool GrabHeld(bool held, float squeeze, float trigger) {
   return squeeze > t && trigger > t;
 }
 
+// 11.12: VD превръща жестовете на следените ръце в бутони на контролер (юмрук = grip, свити пръсти = trigger):
+// ръка, стиснала ринга по време на каране, изглеждаше като хващане с контролер и местеше и накланяше модела.
+// Затова хваща само истински контролер: ако ръката се следи от камерите, не започва хващане, а започнатото
+// се отменя (моделът се връща там, където е бил).
+enum class GrabStep { kNone, kStart, kFollow, kRelease, kCancel };
+
+inline GrabStep NextGrabStep(bool held, float squeeze, float trigger, bool hand_tracked) {
+  if (hand_tracked) return held ? GrabStep::kCancel : GrabStep::kNone;
+  bool now = GrabHeld(held, squeeze, trigger);
+  if (now) return held ? GrabStep::kFollow : GrabStep::kStart;
+  return held ? GrabStep::kRelease : GrabStep::kNone;
+}
+
 // В началото: позата на волана в осите на контролера.
 inline Pose GrabOffset(const Pose& controller, const WheelPlacement& w) {
   return ComposePose(InversePose(controller), ToPose(w));

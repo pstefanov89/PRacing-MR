@@ -1173,6 +1173,32 @@ def test_controller_needs_grip_and_trigger_together(setup):
     assert "grabbed" not in (data / "layer.log").read_text(encoding="utf-8")
 
 
+def test_tracked_hand_gesture_does_not_move_the_wheel(setup):
+    """11.12 (потребителят, AC): по време на каране воланът „избяга“ и застана накриво. В лога: „right hand
+    grabbed the wheel“ при следени ръце - VD превръща юмрука на ринга в grip + trigger на контролера. Следена
+    ръка не хваща; ако ръката се появи по време на хващане, моделът се връща там, където е бил."""
+    h, data = setup
+    h.cmd("appinput")
+    h.hand("right", HAND_C)
+    _ctrl(h, "right", 0.2, 1.0, -0.4, squeeze=1, trigger=1)
+    _ctrl(h, "right", 0.4, 1.3, -0.2, yaw=40, squeeze=1, trigger=1)
+    log = (data / "layer.log").read_text(encoding="utf-8")
+    assert "grabbed" not in log and "the hand is tracked (gesture, not a controller)" in log
+    # истински контролер (ръката не се следи): хваща; ръката се появява насред хващането -> отмяна
+    h.hand("right")
+    _ctrl(h, "right", 0.2, 1.0, -0.4)
+    _ctrl(h, "right", 0.2, 1.0, -0.4, squeeze=1, trigger=1)
+    _ctrl(h, "right", 0.5, 1.2, -0.4, yaw=30, squeeze=1, trigger=1)
+    h.hand("right", HAND_C)
+    _ctrl(h, "right", 0.5, 1.2, -0.4, yaw=30, squeeze=1, trigger=1)
+    _ctrl(h, "right", 0.5, 1.2, -0.4, yaw=30)
+    assert h.quit() == 0
+    log = (data / "layer.log").read_text(encoding="utf-8")
+    assert "right hand grabbed the wheel" in log and "grab cancelled" in log
+    p = placement.load(data / "wheel_pose.txt")
+    assert (p.x, p.y, p.z) == pytest.approx((0.0, 1.2, Z)) and p.yaw_deg == pytest.approx(0.0)
+
+
 def test_controller_bindings_join_the_games_touch_bindings(setup):
     # играта сама връзва touch контролера: нейните връзки остават, нашите се добавят (иначе биха се заменили)
     h, data = setup
