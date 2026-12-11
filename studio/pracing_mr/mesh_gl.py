@@ -27,16 +27,21 @@ GL_LEQUAL = 0x0203
 MIN_ZOOM, MAX_ZOOM = 0.3, 40.0
 KEY = QVector3D(1.0, 0.0, 1.0)
 GHOST = QVector3D(0.62, 0.65, 0.70)
+# 11.12: сивото се рисува толкова назад (метри): където файлът и моделът почти съвпадат (без ореол: ~0.5 мм от
+# кубчетата), сивото „пробиваше“ розовото по ръбовете и изглеждаше, че моделът е по-малък (а е 0.45 мм по-голям)
+GHOST_BACK_M = 0.0015
 
 VERT = """
 attribute vec3 pos;
 attribute vec3 nrm;
 uniform mat4 mvp;
 uniform mat4 rot;
+uniform float zbias;
 varying vec3 n;
 void main() {
     n = (rot * vec4(nrm, 0.0)).xyz;
     gl_Position = mvp * vec4(pos, 1.0);
+    gl_Position.z += zbias * gl_Position.w;
 }
 """
 FRAG = """
@@ -147,7 +152,8 @@ class MeshViewGL(QOpenGLWidget):
         b.release()
         self._dirty[key] = False
 
-    def _draw(self, key: str, mvp: QMatrix4x4, rot: QMatrix4x4, color: QVector3D, alpha: float) -> None:
+    def _draw(self, key: str, mvp: QMatrix4x4, rot: QMatrix4x4, color: QVector3D, alpha: float,
+              zbias: float = 0.0) -> None:
         if not self._count[key]:
             return
         p, b = self._prog, self._buf[key]
@@ -160,6 +166,7 @@ class MeshViewGL(QOpenGLWidget):
         p.setUniformValue("rot", rot)
         p.setUniformValue("color", color)
         p.setUniformValue1f("alpha", float(alpha))
+        p.setUniformValue1f("zbias", float(zbias))
         self.context().functions().glDrawArrays(GL_TRIANGLES, 0, self._count[key])
         p.disableAttributeArray(0)
         p.disableAttributeArray(1)
@@ -186,7 +193,8 @@ class MeshViewGL(QOpenGLWidget):
             self._prog.bind()
             ghost = self.show_ghost and self._count["ghost"]
             if ghost:
-                self._draw("ghost", mvp, rot, GHOST, 1.0)
+                # дълбочината е -z / depth (view_matrix): назад с GHOST_BACK_M метра
+                self._draw("ghost", mvp, rot, GHOST, 1.0, GHOST_BACK_M / (self.extent * 2))
                 # моделът отгоре, полупрозрачен: сивото личи вътре, розовото извън него е ореолът
                 gl.glEnable(GL_BLEND)
                 gl.glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA)
