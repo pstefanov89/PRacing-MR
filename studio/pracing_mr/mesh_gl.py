@@ -267,4 +267,6 @@ def gl_usable() -> bool:
     """Без екран (тестовете: offscreen) няма OpenGL контекст: QPainter изгледът."""
     from PySide6.QtGui import QGuiApplication
     import os
+    if QGuiApplication.instance() is None:      # без приложение няма и екран (платформата е "")
+        return False
     return QGuiApplication.platformName() not in ("offscreen", "minimal") and not os.environ.get("PRACING_NO_GL")

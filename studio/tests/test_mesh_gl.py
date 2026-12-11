@@ -65,4 +65,8 @@ def test_interleave_is_every_corner_with_a_soft_normal():
 
 
 def test_no_gl_without_a_screen():
+    from PySide6.QtWidgets import QApplication
+    # пуснат пръв (без приложение) падаше: платформата беше "" и излизаше, че има OpenGL
+    assert QApplication.instance() is None or not mesh_gl.gl_usable()
+    QApplication.instance() or QApplication([])
     assert not mesh_gl.gl_usable()    # тестовете: offscreen -> QPainter изгледът
