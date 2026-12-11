@@ -1,0 +1,30 @@
+name: CI
+on:
+  push:
+    branches-ignore: [legacy]
+  pull_request:
+    branches: [main]
+
+jobs:
+  # Studio е само за Windows (регистър, джойстик, слоят): тестовете вървят там, със слоя билднат
+  # (тестът със слоя в layer_harness го зарежда от build/Release).
+  python:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - run: cmake -S layer -B build -A x64
+      - run: cmake --build build --config Release
+      - run: pip install -e "./studio[ui,dev]"
+      - run: python -m pytest studio -q
+
+  # Слоят е само за Windows (D3D11, Win32 API).
+  layer:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+      - run: cmake -S layer -B build -A x64
+      - run: cmake --build build --config Release
+      - run: ctest --test-dir build -C Release --output-on-failure
