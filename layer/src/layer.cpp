@@ -21,8 +21,8 @@
 //   Ctrl+Alt+V              ръцете: истинските (камерата) <-> силует като Quest, пази се в hands.txt
 //   Ctrl+Alt+P              пауза на целия слой (кадърът на играта минава непипнат) вкл./изкл.
 //   Ctrl+Alt+B              черна рамка, където играта не рисува (по-тясно поле, напр. NextLevelFPS) вкл./изкл.
-// Контролери (09.12): grip + trigger на една ръка хваща модела на волана, той следва контролера; пускане = запис
-// в wheel_pose.txt (controller_grab.h). PRACING_NO_CONTROLLERS=1 изключва това.
+// Ръцете за играта (12.12, layer.txt hide_hands, game_hands.h): играта не вижда ставите на ръцете, нито жестовете,
+// които VD дава като контролер. 12.12: местенето на волана с контролер е махнато (жестът на ръката го хващаше).
 // Слоят на играта: ако е с BLEND_TEXTURE_SOURCE_ALPHA, флагът се маха (камерата да не прозира през картината);
 // PRACING_KEEP_APP_ALPHA=1 го оставя. PRACING_NO_BORDER=1 изключва рамката.
 // Ръце: слоят включва XR_EXT_hand_tracking (ако runtime-ът го има) и рисува меш на ръцете от ставите им
@@ -41,11 +41,12 @@
 #include <sstream>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <vector>
 
 #include "log.h"
 #include "pracing/actions.h"
-#include "pracing/controller_grab.h"
+#include "pracing/game_hands.h"
 #include "pracing/fov_border.h"
 #include "pracing/fov_crop.h"
 #include "pracing/gaze.h"
@@ -75,6 +76,7 @@ PFN_xrGetInstanceProcAddr g_next_gipa = nullptr;
 XrInstance g_instance = XR_NULL_HANDLE;
 bool g_active = false;  // приложението ползва D3D11 и всички нужни функции са намерени
 std::atomic<uint64_t> g_app_hand_calls{0}, g_app_hand_active{0};
+std::atomic<bool> g_hide_hands{false};  // 12.12: ръцете се крият от играта (layer.txt hide_hands, game_hands.h)
 std::atomic<uint64_t> g_space_events{0};  // събития за смяна на STAGE/LOCAL (xrPollEvent)  // заявки на играта за ръцете (диагностика)
 FovCrop g_crop;  // намалено поле на играта (fov_crop.h), от fov.txt при старта
 DisplayFov g_display;  // полето на очите от предишното пускане (display_fov.txt), за резолюцията при прозорец
@@ -107,6 +109,9 @@ struct NextFns {
   PFN_xrSuggestInteractionProfileBindings SuggestInteractionProfileBindings;
   PFN_xrCreateActionSpace CreateActionSpace;
   PFN_xrGetActionStatePose GetActionStatePose;
+  PFN_xrGetActionStateBoolean GetActionStateBoolean;  // ръцете за играта (game_hands.h); по желание
+  PFN_xrGetActionStateFloat GetActionStateFloat;
+  PFN_xrGetActionStateVector2f GetActionStateVector2f;
   PFN_xrPathToString PathToString;
   PFN_xrLocateSpaces LocateSpaces;     // OpenXR 1.1
   PFN_xrLocateSpaces LocateSpacesKHR;  // XR_KHR_locate_spaces (същият подпис)
@@ -156,6 +161,9 @@ bool LoadAllNext() {
   opt("xrSuggestInteractionProfileBindings", &g_next.SuggestInteractionProfileBindings);
   opt("xrCreateActionSpace", &g_next.CreateActionSpace);
   opt("xrGetActionStatePose", &g_next.GetActionStatePose);
+  opt("xrGetActionStateBoolean", &g_next.GetActionStateBoolean);
+  opt("xrGetActionStateFloat", &g_next.GetActionStateFloat);
+  opt("xrGetActionStateVector2f", &g_next.GetActionStateVector2f);
   opt("xrPathToString", &g_next.PathToString);
   opt("xrLocateSpaces", &g_next.LocateSpaces);
   opt("xrLocateSpacesKHR", &g_next.LocateSpacesKHR);
@@ -267,14 +275,7 @@ struct Session {
   bool hands_visible = true;
   HandStyle hand_style;
   std::vector<Vec3> hand_tris, hand_normals;
-  // Местене с контролер
-  XrSpace ctrl_space[2] = {XR_NULL_HANDLE, XR_NULL_HANDLE};
-  int grab_hand = -1;  // -1 = не е хванат
-  Pose grab_off{};
-  WheelPlacement grab_start{};  // позата преди хващането (за отмяна)
-  bool grab_refused_logged[2] = {false, false};
-  uint64_t ctrl_syncs_seen = 0;
-  bool ctrl_nosync_logged = false;
+  int gesture_changes[2] = {0, 0};  // ръцете за играта: колко пъти е сменяно (за лога)
 };
 
 std::mutex g_mutex;
@@ -430,7 +431,8 @@ void ConnectStudio(Session& s) {
 
 void LoadHelmet(Session& s);
 void ForgetGazeSession(XrSession session);
-void UpdateControllers(Session& s, XrTime time);  // по-долу
+void UpdateGestures(Session& s, XrTime time);  // по-долу
+void LogHiddenReads();                         // по-долу
 void WatchGaze();  // по-долу
 
 void UpdateStudio(Session& s, double now) {
@@ -684,7 +686,7 @@ void DestroyResources(Session& s) {
   }
   if (s.space != XR_NULL_HANDLE) g_next.DestroySpace(s.space);
   s.space = XR_NULL_HANDLE;
-  for (XrSpace* sp : {&s.local_space, &s.view_space, &s.ctrl_space[0], &s.ctrl_space[1]}) {
+  for (XrSpace* sp : {&s.local_space, &s.view_space}) {
     if (*sp != XR_NULL_HANDLE) g_next.DestroySpace(*sp);
     *sp = XR_NULL_HANDLE;
   }
@@ -1169,6 +1171,7 @@ XrResult XRAPI_CALL Hook_xrDestroySession(XrSession session) {
       DestroyResources(*g_session);
       g_session.reset();
       Log("session destroyed");
+      LogHiddenReads();
     }
   }
   ForgetGazeSession(session);
@@ -1228,7 +1231,7 @@ XrResult XRAPI_CALL Hook_xrEndFrame(XrSession session, const XrFrameEndInfo* inf
   double now = NowSeconds();
   WatchSpaces(*s, info->displayTime);
   HandleHotkeys(*s, now);
-  UpdateControllers(*s, info->displayTime);
+  UpdateGestures(*s, info->displayTime);
   if (s->paused) return g_next.EndFrame(session, info);  // пауза: кадърът на играта точно както е
   WatchFiles(*s);
   UpdateStudio(*s, now);
@@ -1408,6 +1411,10 @@ XrResult XRAPI_CALL Hook_xrLocateHandJointsEXT(XrHandTrackerEXT tracker, const X
   XrResult r = g_next.LocateHandJointsEXT(tracker, info, out);
   ++g_app_hand_calls;
   if (XR_SUCCEEDED(r) && out && out->isActive) ++g_app_hand_active;
+  if (XR_SUCCEEDED(r) && out && g_hide_hands) {  // 12.12: играта не вижда ръцете (нашите tracker-и не минават оттук)
+    out->isActive = XR_FALSE;
+    for (uint32_t i = 0; i < out->jointCount && out->jointLocations; ++i) out->jointLocations[i].locationFlags = 0;
+  }
   return r;
 }
 
@@ -1670,240 +1677,129 @@ XrResult XRAPI_CALL Hook_xrGetSystemProperties(XrInstance instance, XrSystemId s
   return r;
 }
 
-// --- Местене на волана с контролер (controller_grab.h) ---
-// Слоят има свой набор действия (поза на дръжката, grip и trigger на двете ръце). Връзките за touch контролера се
-// дават при създаването на инстанцията; ако играта даде свои за същия профил, нашите се добавят към нейните (иначе
-// нейните биха заместили нашите). Наборът се закача при нейното xrAttachSessionActionSets и се синхронизира с
-// нейното xrSyncActions. Ако runtime-ът откаже повикване с нашия набор, то се повтаря точно както е от играта.
-struct CtrlFns {
-  PFN_xrStringToPath StringToPath;
-  PFN_xrCreateActionSet CreateActionSet;
-  PFN_xrCreateAction CreateAction;
-  PFN_xrAttachSessionActionSets AttachSessionActionSets;
-  PFN_xrSyncActions SyncActions;
-  PFN_xrGetActionStateFloat GetActionStateFloat;
+// --- Ръцете за играта (game_hands.h) ---
+// Кои действия на играта са на ръка (от нейните връзки) и кои нейни пространства са на такива действия; жестовете
+// (ръката се следи от камерите) се обновяват всеки кадър от нашите tracker-и. Скритото: неактивно, без поза.
+std::atomic<bool> g_gesture[2] = {false, false};
+std::atomic<uint64_t> g_hidden_reads{0};
+std::mutex g_game_hands_mutex;
+std::unordered_map<XrAction, int> g_action_hands;  // действие -> маска на ръцете от връзките
+struct HandSpace {
+  int mask = 0;
+  int sub = -1;
 };
-CtrlFns g_cf{};
-struct Controllers {
-  bool ready = false;
-  XrActionSet set = XR_NULL_HANDLE;
-  XrAction pose = XR_NULL_HANDLE, squeeze = XR_NULL_HANDLE, trigger = XR_NULL_HANDLE;
-  XrPath hand[2] = {XR_NULL_PATH, XR_NULL_PATH};
-  XrPath profile = XR_NULL_PATH;
-  std::vector<XrActionSuggestedBinding> bindings;
-};
-Controllers g_ctrl;
-std::atomic<XrSession> g_ctrl_attached{XR_NULL_HANDLE};
-std::atomic<uint64_t> g_ctrl_syncs{0};
-constexpr const char* kTouchProfile = "/interaction_profiles/oculus/touch_controller";
-const char* kHandName[2] = {"left", "right"};
+std::unordered_map<XrSpace, HandSpace> g_hand_spaces;
 
-XrResult SuggestWithOurs(XrInstance instance, const XrInteractionProfileSuggestedBinding* s) {
-  if (!g_ctrl.ready || s->interactionProfile != g_ctrl.profile) return g_next.SuggestInteractionProfileBindings(instance, s);
-  std::vector<XrActionSuggestedBinding> all(s->suggestedBindings, s->suggestedBindings + s->countSuggestedBindings);
-  all.insert(all.end(), g_ctrl.bindings.begin(), g_ctrl.bindings.end());
-  XrInteractionProfileSuggestedBinding m = *s;
-  m.countSuggestedBindings = static_cast<uint32_t>(all.size());
-  m.suggestedBindings = all.data();
-  XrResult r = g_next.SuggestInteractionProfileBindings(instance, &m);
-  if (XR_SUCCEEDED(r)) {
-    Log("controllers: our bindings added to the game's touch controller bindings");
-    return r;
+void LoadGameHands() {
+  std::string text;
+  LayerQuality q;
+  if (ReadFile(DataPath("layer.txt"), &text) && !ParseLayerQuality(text, &q)) q = LayerQuality{};
+  g_hide_hands = q.hide_hands;
+  g_gesture[0] = g_gesture[1] = false;
+  g_hidden_reads = 0;
+  {
+    std::lock_guard<std::mutex> lock(g_game_hands_mutex);
+    g_action_hands.clear();
+    g_hand_spaces.clear();
   }
-  Log("controllers: game's touch bindings with ours refused (%d): game's only", static_cast<int>(r));
-  return g_next.SuggestInteractionProfileBindings(instance, s);
+  Log("game hands: %s", q.hide_hands ? "hidden from the game (hand joints, and gestures VD gives as a controller)"
+                                     : "the game gets them (hide_hands 0)");
 }
 
-void InitControllers() {
-  g_ctrl = Controllers{};
-  if (EnvFlag("PRACING_NO_CONTROLLERS")) {
-    Log("controllers: off (PRACING_NO_CONTROLLERS)");
-    return;
+void RememberHandBindings(XrInstance instance, const XrInteractionProfileSuggestedBinding* s) {
+  std::lock_guard<std::mutex> lock(g_game_hands_mutex);
+  for (uint32_t i = 0; i < s->countSuggestedBindings; ++i) {
+    int m = HandMaskOfBinding(PathString(instance, s->suggestedBindings[i].binding));
+    if (m) g_action_hands[s->suggestedBindings[i].action] |= m;
   }
-  // 09.12: iRacing падна (0xC0000005 в играта, 32 s след старта) при първото пускане с нашите действия на
-  // контролерите; AC с тях работи. Докато не е ясно, в iRacing не се пипа входът на играта.
-  // PRACING_CONTROLLERS=1 ги включва и там (за проба).
-  char exe[MAX_PATH] = {};
-  GetModuleFileNameA(nullptr, exe, MAX_PATH);
-  std::string lower(exe);
-  for (char& c : lower) c = static_cast<char>(tolower(static_cast<unsigned char>(c)));
-  if (lower.find("iracingsim") != std::string::npos && !EnvFlag("PRACING_CONTROLLERS")) {
-    Log("controllers: off in iRacing (its input is left alone; PRACING_CONTROLLERS=1 to try)");
-    return;
-  }
-  auto opt = [](const char* name, auto* fn) {
-    if (XR_FAILED(g_next_gipa(g_instance, name, reinterpret_cast<PFN_xrVoidFunction*>(fn)))) *fn = nullptr;
-  };
-  opt("xrStringToPath", &g_cf.StringToPath);
-  opt("xrCreateActionSet", &g_cf.CreateActionSet);
-  opt("xrCreateAction", &g_cf.CreateAction);
-  opt("xrAttachSessionActionSets", &g_cf.AttachSessionActionSets);
-  opt("xrSyncActions", &g_cf.SyncActions);
-  opt("xrGetActionStateFloat", &g_cf.GetActionStateFloat);
-  if (!g_cf.StringToPath || !g_cf.CreateActionSet || !g_cf.CreateAction || !g_cf.AttachSessionActionSets ||
-      !g_cf.SyncActions || !g_cf.GetActionStateFloat || !g_next.SuggestInteractionProfileBindings ||
-      !g_next.CreateActionSpace || !g_next.PathToString) {
-    Log("controllers: runtime lacks action functions: wheel placement with controllers off");
-    return;
-  }
-  XrActionSetCreateInfo si{XR_TYPE_ACTION_SET_CREATE_INFO};
-  strcpy_s(si.actionSetName, "pracing_wheel_place");
-  strcpy_s(si.localizedActionSetName, "PRacing wheel placement");
-  XrResult r = g_cf.CreateActionSet(g_instance, &si, &g_ctrl.set);
-  if (XR_FAILED(r)) {
-    Log("controllers: xrCreateActionSet failed (%d): off", static_cast<int>(r));
-    return;
-  }
-  g_cf.StringToPath(g_instance, "/user/hand/left", &g_ctrl.hand[0]);
-  g_cf.StringToPath(g_instance, "/user/hand/right", &g_ctrl.hand[1]);
-  auto make = [](const char* name, const char* label, XrActionType type, XrAction* out) {
-    XrActionCreateInfo ai{XR_TYPE_ACTION_CREATE_INFO};
-    strcpy_s(ai.actionName, name);
-    strcpy_s(ai.localizedActionName, label);
-    ai.actionType = type;
-    ai.countSubactionPaths = 2;
-    ai.subactionPaths = g_ctrl.hand;
-    return XR_SUCCEEDED(g_cf.CreateAction(g_ctrl.set, &ai, out));
-  };
-  if (!make("grip_pose", "Wheel placement hand", XR_ACTION_TYPE_POSE_INPUT, &g_ctrl.pose) ||
-      !make("squeeze", "Wheel placement grip", XR_ACTION_TYPE_FLOAT_INPUT, &g_ctrl.squeeze) ||
-      !make("trigger", "Wheel placement trigger", XR_ACTION_TYPE_FLOAT_INPUT, &g_ctrl.trigger)) {
-    Log("controllers: xrCreateAction failed: off");
-    return;
-  }
-  g_cf.StringToPath(g_instance, kTouchProfile, &g_ctrl.profile);
-  for (int h = 0; h < 2; ++h) {
-    struct { XrAction a; const char* input; } list[] = {
-        {g_ctrl.pose, "grip/pose"}, {g_ctrl.squeeze, "squeeze/value"}, {g_ctrl.trigger, "trigger/value"}};
-    for (auto& e : list) {
-      std::string path = std::string("/user/hand/") + kHandName[h] + "/input/" + e.input;
-      XrPath p = XR_NULL_PATH;
-      g_cf.StringToPath(g_instance, path.c_str(), &p);
-      g_ctrl.bindings.push_back({e.a, p});
-    }
-  }
-  XrInteractionProfileSuggestedBinding sb{XR_TYPE_INTERACTION_PROFILE_SUGGESTED_BINDING};
-  sb.interactionProfile = g_ctrl.profile;
-  sb.countSuggestedBindings = static_cast<uint32_t>(g_ctrl.bindings.size());
-  sb.suggestedBindings = g_ctrl.bindings.data();
-  r = g_next.SuggestInteractionProfileBindings(g_instance, &sb);
-  if (XR_FAILED(r)) {
-    Log("controllers: touch controller bindings refused (%d): off", static_cast<int>(r));
-    return;
-  }
-  g_ctrl.ready = true;
-  Log("controllers: ready (grip + trigger on one hand moves the wheel)");
 }
 
-XrResult XRAPI_CALL Hook_xrAttachSessionActionSets(XrSession session, const XrSessionActionSetsAttachInfo* info) {
-  if (!g_ctrl.ready || !info) return g_cf.AttachSessionActionSets(session, info);
-  std::vector<XrActionSet> sets(info->actionSets, info->actionSets + info->countActionSets);
-  sets.push_back(g_ctrl.set);
-  XrSessionActionSetsAttachInfo a = *info;
-  a.countActionSets = static_cast<uint32_t>(sets.size());
-  a.actionSets = sets.data();
-  XrResult r = g_cf.AttachSessionActionSets(session, &a);
-  if (XR_SUCCEEDED(r)) {
-    g_ctrl_attached = session;
-    Log("controllers: our action set attached with the game's %u", info->countActionSets);
-    return r;
-  }
-  Log("controllers: attaching with our action set refused (%d): game's sets only", static_cast<int>(r));
-  return g_cf.AttachSessionActionSets(session, info);
+int ActionHands(XrAction a) {
+  std::lock_guard<std::mutex> lock(g_game_hands_mutex);
+  auto it = g_action_hands.find(a);
+  return it == g_action_hands.end() ? 0 : it->second;
 }
 
-XrResult XRAPI_CALL Hook_xrSyncActions(XrSession session, const XrActionsSyncInfo* info) {
-  if (!info || g_ctrl_attached.load() != session) return g_cf.SyncActions(session, info);
-  std::vector<XrActiveActionSet> act(info->activeActionSets, info->activeActionSets + info->countActiveActionSets);
-  act.push_back({g_ctrl.set, XR_NULL_PATH});
-  XrActionsSyncInfo si = *info;
-  si.countActiveActionSets = static_cast<uint32_t>(act.size());
-  si.activeActionSets = act.data();
-  XrResult r = g_cf.SyncActions(session, &si);
-  if (XR_FAILED(r)) return g_cf.SyncActions(session, info);
-  ++g_ctrl_syncs;
-  return r;
+bool GestureNow(int mask, int sub) {
+  const bool g[2] = {g_gesture[0].load(), g_gesture[1].load()};
+  return HideFromGame(mask, sub, g);
 }
 
-float ActionFloat(Session& s, XrAction a, int h) {
-  XrActionStateGetInfo gi{XR_TYPE_ACTION_STATE_GET_INFO};
-  gi.action = a;
-  gi.subactionPath = g_ctrl.hand[h];
-  XrActionStateFloat st{XR_TYPE_ACTION_STATE_FLOAT};
-  if (XR_FAILED(g_cf.GetActionStateFloat(s.handle, &gi, &st)) || !st.isActive) return 0.0f;
-  return st.currentState;
-}
-
-bool LocateController(Session& s, int h, XrTime time, Pose* out) {
-  if (s.ctrl_space[h] == XR_NULL_HANDLE) {
-    XrActionSpaceCreateInfo ci{XR_TYPE_ACTION_SPACE_CREATE_INFO};
-    ci.action = g_ctrl.pose;
-    ci.subactionPath = g_ctrl.hand[h];
-    ci.poseInActionSpace.orientation.w = 1;
-    if (XR_FAILED(g_next.CreateActionSpace(s.handle, &ci, &s.ctrl_space[h]))) return false;
-  }
-  XrSpaceLocation loc{XR_TYPE_SPACE_LOCATION};
-  const XrSpaceLocationFlags need = XR_SPACE_LOCATION_POSITION_VALID_BIT | XR_SPACE_LOCATION_ORIENTATION_VALID_BIT;
-  if (XR_FAILED(g_next.LocateSpace(s.ctrl_space[h], s.space, time, &loc)) || (loc.locationFlags & need) != need)
-    return false;
-  *out = ToPose(loc.pose);
+bool HiddenAction(const XrActionStateGetInfo* info) {
+  if (!g_hide_hands || !info) return false;
+  int sub = info->subactionPath == XR_NULL_PATH ? -1 : HandOfSubaction(PathString(g_instance, info->subactionPath));
+  if (!GestureNow(ActionHands(info->action), sub)) return false;
+  ++g_hidden_reads;
   return true;
 }
 
-// Следи ли се ръката от камерите (XR_EXT_hand_tracking). Тогава бутоните на „контролера“ са жестове на ръката.
-bool HandTracked(Session& s, int h, XrTime time) { return LocatePalm(s, h, time, nullptr); }
+bool HiddenSpace(XrSpace space) {
+  if (!g_hide_hands || !(g_gesture[0] || g_gesture[1])) return false;
+  HandSpace hs;
+  {
+    std::lock_guard<std::mutex> lock(g_game_hands_mutex);
+    auto it = g_hand_spaces.find(space);
+    if (it == g_hand_spaces.end()) return false;
+    hs = it->second;
+  }
+  return GestureNow(hs.mask, hs.sub);
+}
 
-void UpdateControllers(Session& s, XrTime time) {
-  if (!g_ctrl.ready || g_ctrl_attached.load() != s.handle) return;
-  uint64_t syncs = g_ctrl_syncs.load();
-  if (syncs == 0) {
-    if (!s.ctrl_nosync_logged && s.frames > 300) {
-      s.ctrl_nosync_logged = true;
-      Log("controllers: game does not call xrSyncActions: wheel placement with controllers off");
-    }
-    return;
-  }
-  if (syncs == s.ctrl_syncs_seen) return;  // нищо ново от runtime-а
-  s.ctrl_syncs_seen = syncs;
+void LogHiddenReads() {
+  uint64_t n = g_hidden_reads.exchange(0);
+  if (n) Log("game hands: %llu controller reads hidden from the game this session", static_cast<unsigned long long>(n));
+}
+
+// Всеки кадър: коя ръка се следи от камерите (тогава „контролерът“ ѝ е жест).
+void UpdateGestures(Session& s, XrTime time) {
+  if (!g_hide_hands) return;
   for (int h = 0; h < 2; ++h) {
-    if (s.grab_hand >= 0 && s.grab_hand != h) continue;
-    bool before = s.grab_hand == h;
-    float squeeze = ActionFloat(s, g_ctrl.squeeze, h), trigger = ActionFloat(s, g_ctrl.trigger, h);
-    if (!before && !GrabHeld(false, squeeze, trigger)) {
-      s.grab_refused_logged[h] = false;
-      continue;
-    }
-    GrabStep step = NextGrabStep(before, squeeze, trigger, HandTracked(s, h, time));
-    if (step == GrabStep::kNone) {
-      if (!s.grab_refused_logged[h]) {
-        s.grab_refused_logged[h] = true;
-        Log("controllers: %s grip + trigger ignored: the hand is tracked (gesture, not a controller)", kHandName[h]);
-      }
-      continue;
-    }
-    if (step == GrabStep::kCancel) {
-      s.grab_hand = -1;
-      s.wheel = s.grab_start;
-      Log("controllers: %s hand grab cancelled (the hand is tracked): wheel back where it was", kHandName[h]);
-      continue;
-    }
-    Pose c;
-    bool located = LocateController(s, h, time, &c);
-    if (step == GrabStep::kStart) {
-      if (!located || !s.placed) continue;
-      s.grab_off = GrabOffset(c, s.wheel);
-      s.grab_start = s.wheel;
-      s.grab_hand = h;
-      Log("controllers: %s hand grabbed the wheel", kHandName[h]);
-    } else if (step == GrabStep::kFollow) {
-      if (located) s.wheel = GrabFollow(c, s.grab_off);
-    } else {
-      s.grab_hand = -1;
-      SavePlacement(s);
-      Log("wheel pose (controller): (%.3f, %.3f, %.3f), yaw %.1f, pitch %.1f", s.wheel.p.x, s.wheel.p.y, s.wheel.p.z,
-          s.wheel.yaw_deg, s.wheel.pitch_deg);
-    }
+    bool now = LocatePalm(s, h, time, nullptr);
+    if (now == g_gesture[h].load()) continue;
+    g_gesture[h] = now;
+    if (++s.gesture_changes[h] <= 10)
+      Log("game hands: %s hand %s", h ? "right" : "left",
+          now ? "tracked by the cameras: hidden from the game" : "not tracked: the game gets its controller");
   }
+}
+
+XrResult XRAPI_CALL Hook_xrGetActionStateBoolean(XrSession session, const XrActionStateGetInfo* info,
+                                                 XrActionStateBoolean* state) {
+  XrResult r = g_next.GetActionStateBoolean(session, info, state);
+  if (XR_SUCCEEDED(r) && HiddenAction(info)) {
+    state->isActive = XR_FALSE;
+    state->currentState = XR_FALSE;
+    state->changedSinceLastSync = XR_FALSE;
+  }
+  return r;
+}
+
+XrResult XRAPI_CALL Hook_xrGetActionStateFloat(XrSession session, const XrActionStateGetInfo* info,
+                                               XrActionStateFloat* state) {
+  XrResult r = g_next.GetActionStateFloat(session, info, state);
+  if (XR_SUCCEEDED(r) && HiddenAction(info)) {
+    state->isActive = XR_FALSE;
+    state->currentState = 0;
+    state->changedSinceLastSync = XR_FALSE;
+  }
+  return r;
+}
+
+XrResult XRAPI_CALL Hook_xrGetActionStateVector2f(XrSession session, const XrActionStateGetInfo* info,
+                                                  XrActionStateVector2f* state) {
+  XrResult r = g_next.GetActionStateVector2f(session, info, state);
+  if (XR_SUCCEEDED(r) && HiddenAction(info)) {
+    state->isActive = XR_FALSE;
+    state->currentState = {0, 0};
+    state->changedSinceLastSync = XR_FALSE;
+  }
+  return r;
+}
+
+void HideLocation(XrSpaceLocation* loc) {
+  loc->locationFlags = 0;
+  for (auto* p = static_cast<XrBaseOutStructure*>(loc->next); p; p = p->next)
+    if (p->type == XR_TYPE_SPACE_VELOCITY) reinterpret_cast<XrSpaceVelocity*>(p)->velocityFlags = 0;
 }
 
 XrResult XRAPI_CALL Hook_xrSuggestInteractionProfileBindings(XrInstance instance,
@@ -1916,7 +1812,8 @@ XrResult XRAPI_CALL Hook_xrSuggestInteractionProfileBindings(XrInstance instance
       if (PathString(instance, s->suggestedBindings[i].binding) == kGazePath)
         g_gaze_actions.push_back(s->suggestedBindings[i].action);
   }
-  XrResult r = SuggestWithOurs(instance, s);
+  RememberHandBindings(instance, s);
+  XrResult r = g_next.SuggestInteractionProfileBindings(instance, s);
   Log("game input profile %s (%u bindings): %d%s", profile.c_str(), s->countSuggestedBindings, static_cast<int>(r),
       gaze ? " (eye gaze)" : "");
   return r;
@@ -1924,6 +1821,14 @@ XrResult XRAPI_CALL Hook_xrSuggestInteractionProfileBindings(XrInstance instance
 
 XrResult XRAPI_CALL Hook_xrCreateActionSpace(XrSession session, const XrActionSpaceCreateInfo* info, XrSpace* space) {
   XrResult r = g_next.CreateActionSpace(session, info, space);
+  if (XR_SUCCEEDED(r)) {
+    int mask = ActionHands(info->action);
+    int sub = info->subactionPath == XR_NULL_PATH ? -1 : HandOfSubaction(PathString(g_instance, info->subactionPath));
+    if (mask || sub >= 0) {
+      std::lock_guard<std::mutex> lock(g_game_hands_mutex);
+      g_hand_spaces[*space] = {mask, sub};
+    }
+  }
   if (XR_SUCCEEDED(r) && IsGazeAction(info->action)) {
     std::lock_guard<std::mutex> lock(g_gaze_mutex);
     g_gaze_spaces[*space] = {session, ToPose(info->poseInActionSpace)};
@@ -1934,6 +1839,10 @@ XrResult XRAPI_CALL Hook_xrCreateActionSpace(XrSession session, const XrActionSp
 }
 
 XrResult XRAPI_CALL Hook_xrDestroySpace(XrSpace space) {
+  {
+    std::lock_guard<std::mutex> lock(g_game_hands_mutex);
+    g_hand_spaces.erase(space);
+  }
   if (g_have_gaze_spaces.load()) {
     std::lock_guard<std::mutex> lock(g_gaze_mutex);
     g_gaze_spaces.erase(space);
@@ -1945,12 +1854,17 @@ XrResult XRAPI_CALL Hook_xrGetActionStatePose(XrSession session, const XrActionS
                                               XrActionStatePose* state) {
   XrResult r = g_next.GetActionStatePose(session, info, state);
   if (XR_SUCCEEDED(r) && GazeOn() && IsGazeAction(info->action)) state->isActive = XR_TRUE;
+  if (XR_SUCCEEDED(r) && HiddenAction(info)) state->isActive = XR_FALSE;
   return r;
 }
 
 XrResult XRAPI_CALL Hook_xrLocateSpace(XrSpace space, XrSpace base, XrTime time, XrSpaceLocation* loc) {
   XrPosef pose;
-  if (!EmulatedGaze(space, base, time, &pose)) return g_next.LocateSpace(space, base, time, loc);
+  if (!EmulatedGaze(space, base, time, &pose)) {
+    XrResult r = g_next.LocateSpace(space, base, time, loc);
+    if (XR_SUCCEEDED(r) && HiddenSpace(space)) HideLocation(loc);
+    return r;
+  }
   loc->pose = pose;
   loc->locationFlags = kAllLocationBits;
   for (auto* p = static_cast<XrBaseOutStructure*>(loc->next); p; p = p->next) {
@@ -1968,6 +1882,9 @@ XrResult XRAPI_CALL Hook_xrLocateSpace(XrSpace space, XrSpace base, XrTime time,
 XrResult LocateSpacesWith(PFN_xrLocateSpaces next, XrSession session, const XrSpacesLocateInfo* info,
                           XrSpaceLocations* out) {
   XrResult r = next(session, info, out);
+  if (XR_SUCCEEDED(r) && g_hide_hands)
+    for (uint32_t i = 0; i < info->spaceCount && i < out->locationCount; ++i)
+      if (HiddenSpace(info->spaces[i])) out->locations[i].locationFlags = 0;
   if (XR_FAILED(r) || !GazeOn() || !g_have_gaze_spaces.load()) return r;
   for (uint32_t i = 0; i < info->spaceCount && i < out->locationCount; ++i) {
     XrPosef pose;
@@ -2036,9 +1953,12 @@ XrResult XRAPI_CALL Layer_xrGetInstanceProcAddr(XrInstance instance, const char*
       *fn = reinterpret_cast<PFN_xrVoidFunction>(&Hook_xrCreateActionSpace);
     else if (n == "xrGetActionStatePose" && g_next.GetActionStatePose)
       *fn = reinterpret_cast<PFN_xrVoidFunction>(&Hook_xrGetActionStatePose);
-    else if (n == "xrAttachSessionActionSets" && g_ctrl.ready)
-      *fn = reinterpret_cast<PFN_xrVoidFunction>(&Hook_xrAttachSessionActionSets);
-    else if (n == "xrSyncActions" && g_ctrl.ready) *fn = reinterpret_cast<PFN_xrVoidFunction>(&Hook_xrSyncActions);
+    else if (n == "xrGetActionStateBoolean" && g_next.GetActionStateBoolean && g_hide_hands)
+      *fn = reinterpret_cast<PFN_xrVoidFunction>(&Hook_xrGetActionStateBoolean);
+    else if (n == "xrGetActionStateFloat" && g_next.GetActionStateFloat && g_hide_hands)
+      *fn = reinterpret_cast<PFN_xrVoidFunction>(&Hook_xrGetActionStateFloat);
+    else if (n == "xrGetActionStateVector2f" && g_next.GetActionStateVector2f && g_hide_hands)
+      *fn = reinterpret_cast<PFN_xrVoidFunction>(&Hook_xrGetActionStateVector2f);
     else if (n == "xrDestroySpace") *fn = reinterpret_cast<PFN_xrVoidFunction>(&Hook_xrDestroySpace);
     else if (n == "xrLocateSpace") *fn = reinterpret_cast<PFN_xrVoidFunction>(&Hook_xrLocateSpace);
     else if (n == "xrLocateSpaces" && g_next.LocateSpaces)
@@ -2104,9 +2024,7 @@ XrResult XRAPI_CALL Layer_xrCreateApiLayerInstance(const XrInstanceCreateInfo* i
   Log("game extensions: %s", app_exts.c_str());
   LoadFovCrop();
   if (g_active) LoadGaze();
-  g_ctrl_attached = XR_NULL_HANDLE;
-  g_ctrl_syncs = 0;
-  if (g_active) InitControllers();
+  if (g_active) LoadGameHands();
   return r;
 }
 

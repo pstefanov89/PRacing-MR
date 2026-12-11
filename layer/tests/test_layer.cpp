@@ -8,7 +8,7 @@
 #include <vector>
 
 #include "pracing/actions.h"
-#include "pracing/controller_grab.h"
+#include "pracing/game_hands.h"
 #include "pracing/fov_border.h"
 #include "pracing/fov_crop.h"
 #include "pracing/gaze.h"
@@ -495,10 +495,11 @@ int main(int argc, char** argv) {
     std::string q_text((std::istreambuf_iterator<char>(qf)), {});
     LayerQuality q;
     // 10.12: golden с edge и recenter_auto 0 (не по подразбиране, за да личи, че се чете)
-    CHECK(ParseLayerQuality(q_text, &q) && q.msaa == 2 && q.edge == 3 && !q.recenter_auto);
+    // 12.12: и hide_hands 0
+    CHECK(ParseLayerQuality(q_text, &q) && q.msaa == 2 && q.edge == 3 && !q.recenter_auto && !q.hide_hands);
     LayerQuality q_def;
-    CHECK(q_def.recenter_auto);
-    CHECK(ParseLayerQuality("pracing-layer 1\nmsaa 2\n", &q_def) && q_def.recenter_auto);  // стар файл: вкл.
+    CHECK(q_def.recenter_auto && q_def.hide_hands);
+    CHECK(ParseLayerQuality("pracing-layer 1\nmsaa 2\n", &q_def) && q_def.recenter_auto && q_def.hide_hands);  // стар файл
     CHECK(FormatLayerQuality(q) == q_text);
     // v0.9.1: резолюцията е махната; стар файл със `scale` се чете, редът се пренебрегва
     LayerQuality q_odd;
@@ -774,49 +775,42 @@ int main(int argc, char** argv) {
     NEAR(std::fabs(q2.y), 1.0f, 1e-5);
   }
 
-  // Местене с контролер (controller_grab.h)
+  // Поза -> позиция на волана (12.12: от махнатото местене с контролер; ползва се при рецентриране)
   {
     WheelPlacement w0;
     w0.p = {0.1f, 0.9f, -0.5f};
     w0.yaw_deg = 10;
     w0.pitch_deg = -12;
-    Pose ctrl{QuatAxisAngle({0, 1, 0}, 0.3f), {0.3f, 0.8f, -0.4f}};
-    Pose off = GrabOffset(ctrl, w0);
-    WheelPlacement same = GrabFollow(ctrl, off);  // без движение: същата поза
+    WheelPlacement same = PlacementFromPose(ToPose(w0));
     NEAR(same.p.x, 0.1f, 1e-5);
-    NEAR(same.p.y, 0.9f, 1e-5);
     NEAR(same.p.z, -0.5f, 1e-5);
     NEAR(same.yaw_deg, 10.0f, 1e-3);
     NEAR(same.pitch_deg, -12.0f, 1e-3);
-    Pose moved = ctrl;
-    moved.p = Add(moved.p, {0.05f, -0.02f, 0.1f});  // контролерът само се мести: воланът също толкова
-    WheelPlacement m = GrabFollow(moved, off);
-    NEAR(m.p.x, 0.15f, 1e-5);
-    NEAR(m.p.y, 0.88f, 1e-5);
-    NEAR(m.p.z, -0.4f, 1e-5);
-    NEAR(m.yaw_deg, 10.0f, 1e-3);
-    // контролерът се завърта на 20 градуса около вертикалата (около себе си): yaw +20, воланът обикаля контролера
-    Pose turned{QuatMul(QuatAxisAngle({0, 1, 0}, 20 * kDegToRad), ctrl.q), ctrl.p};
-    WheelPlacement gt = GrabFollow(turned, off);
-    NEAR(gt.yaw_deg, 30.0f, 1e-3);
-    NEAR(gt.pitch_deg, -12.0f, 1e-3);
-    float d0 = std::hypot(w0.p.x - ctrl.p.x, w0.p.z - ctrl.p.z), d1 = std::hypot(gt.p.x - ctrl.p.x, gt.p.z - ctrl.p.z);
-    NEAR(d0, d1, 1e-5);
-    // завъртане около оста на волана (кормуване с ръката): позата не се накланя, yaw/наклон остават
-    Pose rolled{QuatMul(ctrl.q, QuatMul(off.q, QuatMul(QuatAxisAngle({0, 0, 1}, 0.5f), QuatConj(off.q)))), ctrl.p};
-    WheelPlacement r = GrabFollow(rolled, off);
+    // завъртане около оста на волана (кормуване): yaw и наклон остават
+    WheelPlacement r = PlacementFromPose(ToPose(w0, 30.0f));
     NEAR(r.yaw_deg, 10.0f, 1e-3);
     NEAR(r.pitch_deg, -12.0f, 1e-3);
-    // хващане: и двата бутона; пускане под по-нисък праг
-    CHECK(!GrabHeld(false, 1.0f, 0.0f) && !GrabHeld(false, 0.0f, 1.0f) && GrabHeld(false, 0.8f, 0.8f));
-    CHECK(GrabHeld(true, 0.5f, 0.5f) && !GrabHeld(false, 0.5f, 0.5f) && !GrabHeld(true, 0.3f, 1.0f));
-    // 11.12: следената ръка (жест от VD, не контролер) не хваща; започнатото хващане се отменя
-    CHECK(NextGrabStep(false, 1.0f, 1.0f, false) == GrabStep::kStart);
-    CHECK(NextGrabStep(false, 1.0f, 1.0f, true) == GrabStep::kNone);
-    CHECK(NextGrabStep(true, 1.0f, 1.0f, false) == GrabStep::kFollow);
-    CHECK(NextGrabStep(true, 1.0f, 1.0f, true) == GrabStep::kCancel);
-    CHECK(NextGrabStep(true, 0.1f, 0.1f, false) == GrabStep::kRelease);
-    CHECK(NextGrabStep(false, 0.1f, 0.1f, false) == GrabStep::kNone);
+    Pose inv = ComposePose(InversePose(ToPose(w0)), ToPose(w0));
+    NEAR(inv.p.x, 0.0f, 1e-5);
+    NEAR(std::fabs(inv.q.w), 1.0f, 1e-5);
+  }
+
+  // 12.12: ръцете за играта (game_hands.h)
+  {
+    CHECK(HandMaskOfBinding("/user/hand/left/input/trigger/value") == 1);
+    CHECK(HandMaskOfBinding("/user/hand/right/input/aim/pose") == 2);
+    CHECK(HandMaskOfBinding("/user/eyes_ext/input/gaze_ext/pose") == 0);
+    CHECK(HandMaskOfBinding("/user/hand/leftover/x") == 0);
+    CHECK(HandOfSubaction("/user/hand/left") == 0 && HandOfSubaction("/user/hand/right") == 1);
+    CHECK(HandOfSubaction("/user/head") == -1);
+    const bool idle[2] = {false, false}, right[2] = {false, true}, both[2] = {true, true};
+    CHECK(!HideFromGame(2, -1, idle));  // истински контролер: играта го получава
+    CHECK(HideFromGame(2, -1, right));  // дясна ръка с жест: действието на дясната се крие
+    CHECK(!HideFromGame(1, -1, right));  // лявата е контролер
+    CHECK(!HideFromGame(3, -1, right));  // действие на двете ръце без subaction: лявата още е контролер
+    CHECK(HideFromGame(3, -1, both));
+    CHECK(HideFromGame(3, 1, right) && !HideFromGame(3, 0, right));  // със subaction: само тази ръка
+    CHECK(!HideFromGame(0, -1, both));  // не е на ръка (погледът)
   }
 
   {

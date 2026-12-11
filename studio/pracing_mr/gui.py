@@ -610,6 +610,12 @@ class MainWindow(QMainWindow):
         self.hands_check.toggled.connect(self.on_hands_visible_changed)
         vis.body.addWidget(self.hands_check)
         vis.body.addWidget(theme.hint("From the headset's hand tracking. Same as the switch on the hands tile."))
+        # 12.12: ръцете като устройство за играта (layer.txt hide_hands, layer game_hands.h)
+        self.hide_hands_check = QCheckBox("Hide the hands from the game")
+        self.hide_hands_check.toggled.connect(self.on_hide_hands_changed)
+        vis.body.addWidget(self.hide_hands_check)
+        vis.body.addWidget(theme.hint("The game does not get your hands or the gestures Virtual Desktop turns into "
+                                      "controller buttons. Real controllers still work."))
         box = theme.Card("Tracking")
         self.hands_mode_combo = QComboBox()
         self.hands_mode_combo.addItem("Real hands (from the camera)", "passthrough")
@@ -644,6 +650,13 @@ class MainWindow(QMainWindow):
         look.body.addLayout(grid)
         look.body.addWidget(theme.hint("Only for the silhouette: the real hands come from the camera."))
         return [("Look", section(box, look)), ("Visibility", section(vis))]
+
+    def on_hide_hands_changed(self, on: bool) -> None:
+        if not self._loading:
+            q = layer_quality.load(settings.layer_quality_path()) or layer_quality.LayerQuality()
+            q.hide_hands = on
+            layer_quality.save(q, settings.layer_quality_path())
+            self.note_restart("hands for the game")
 
     def refresh_devices(self) -> None:
         self.devices = joystick.list_devices(self.engine.api)
@@ -1233,6 +1246,7 @@ class MainWindow(QMainWindow):
         self.hands_check.setChecked(self.cfg.hands_visible)
         lqs = layer_quality.load(settings.layer_quality_path()) or layer_quality.LayerQuality()
         self.layer_msaa_combo.setCurrentIndex(max(0, self.layer_msaa_combo.findData(lqs.msaa)))
+        self.hide_hands_check.setChecked(lqs.hide_hands)
         self._load_hands_widgets()
         self._model_into_widgets(m)
         self._loading = False

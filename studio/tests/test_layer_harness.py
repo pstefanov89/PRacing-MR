@@ -281,21 +281,15 @@ def test_last_ten_layer_logs_are_kept(tmp_path):
     assert (logs / kept[-1]).read_text(encoding="utf-8") == "crashed session\n"  # новото е с часа на файла
 
 
-def test_controllers_left_alone_in_iracing(tmp_path):
-    # 09.12: iRacing падна при първото пускане с нашите действия на контролерите (AC с тях работи)
-    import shutil
-    exe = tmp_path / "bin" / "iRacingSim64DX11.exe"
-    exe.parent.mkdir()
-    shutil.copy(HARNESS, exe)
-    h = Harness(tmp_path, exe=exe)
-    assert h.cmd("appinput touch") == "appinput attach=0 sets=1 touch_bindings=1"
+def test_game_input_is_left_alone(tmp_path):
+    # 09.12: iRacing падна с нашия набор действия (местенето с контролер). 12.12 местенето е махнато: слоят не добавя
+    # действия и връзки към входа на играта в никоя игра (преди тук: sets=2, touch_bindings=7 извън iRacing)
+    h = Harness(tmp_path)
+    assert h.cmd("appinput touch") == "appinput attach=0 sets=1 touch_bindings=2"
     h.frame()
     assert h.quit() == 0
     log = (tmp_path / "PRacing-MR" / "layer.log").read_text(encoding="utf-8")
-    assert "controllers: off in iRacing" in log
-    h = Harness(tmp_path, exe=exe, PRACING_CONTROLLERS="1")                       # за проба: пак може
-    assert h.cmd("appinput touch") == "appinput attach=0 sets=2 touch_bindings=7"
-    assert h.quit() == 0
+    assert "controllers:" not in log
 
 
 def test_studio_engine_drives_layer(setup):
@@ -1132,94 +1126,45 @@ def test_gaze_off_passes_through(tmp_path):
     assert (g["sys"], g["active"], int(g["flags"], 16)) == ("0", "0", 0)
 
 
-# ---------- местене на модела с контролер (09.12, controller_grab.h) ----------
+# ---------- ръцете за играта (12.12, game_hands.h) ----------
 
 def _ctrl(h, side, x, y, z, yaw=0.0, squeeze=0.0, trigger=0.0):
     assert h.cmd(f"controller {side} {x} {y} {z} {yaw} {squeeze} {trigger}") == "ok"
     h.frame([])
 
 
-def test_controller_grab_moves_wheel_and_saves_pose(setup):
+def test_hands_hidden_from_the_game(setup):
+    # 12.12 (потребителят): ръцете като устройство за играта правят проблеми. По подразбиране (hide_hands 1) играта не
+    # вижда ставите, а „контролерът“ на ръка, която се следи от камерите (жестът на VD), е неактивен.
     h, data = setup
-    assert h.cmd("appinput") == "appinput attach=0 sets=2 touch_bindings=6"   # наборът на играта + нашият
-    _ctrl(h, "right", 0.2, 1.0, -0.4)
-    _ctrl(h, "right", 0.2, 1.0, -0.4, squeeze=1, trigger=1)           # хваща
-    _ctrl(h, "right", 0.3, 1.05, -0.4, squeeze=1, trigger=1)          # носи: 10 см надясно, 5 см нагоре
-    _ctrl(h, "right", 0.3, 1.05, -0.4, yaw=15, squeeze=1, trigger=1)  # завърта около вертикалата
-    f = h.frame([])
-    _ctrl(h, "right", 0.3, 1.05, -0.4, yaw=15)                         # пуска: записва
-    assert h.quit() == 0
-    assert f["ours"]
-    p = placement.load(data / "wheel_pose.txt")
-    # воланът спрямо контролера: (-0.2, +0.2, -0.1); завъртян на +15 градуса около вертикалата през контролера
-    c, s_ = math.cos(math.radians(15)), math.sin(math.radians(15))
-    assert p.x == pytest.approx(0.3 - 0.2 * c - 0.1 * s_, abs=1e-4)
-    assert p.z == pytest.approx(-0.4 + 0.2 * s_ - 0.1 * c, abs=1e-4)
-    assert p.y == pytest.approx(1.25, abs=1e-4)
-    assert p.yaw_deg == pytest.approx(15.0, abs=0.01) and p.pitch_deg == pytest.approx(0.0, abs=0.01)
-    log = (data / "layer.log").read_text(encoding="utf-8")
-    assert "controllers: right hand grabbed the wheel" in log and "wheel pose (controller)" in log
-
-
-def test_controller_needs_grip_and_trigger_together(setup):
-    h, data = setup
-    h.cmd("appinput")
-    for sq, tr in ((1, 0), (0, 1)):                                    # само единият бутон: нищо не мърда
-        _ctrl(h, "left", -0.2, 1.0, -0.4, squeeze=sq, trigger=tr)
-        _ctrl(h, "left", 0.0, 1.3, -0.2, squeeze=sq, trigger=tr)
-    assert h.quit() == 0
-    p = placement.load(data / "wheel_pose.txt")
-    assert (p.x, p.y, p.z) == pytest.approx((0.0, 1.2, Z))
-    assert "grabbed" not in (data / "layer.log").read_text(encoding="utf-8")
-
-
-def test_tracked_hand_gesture_does_not_move_the_wheel(setup):
-    """11.12 (потребителят, AC): по време на каране воланът „избяга“ и застана накриво. В лога: „right hand
-    grabbed the wheel“ при следени ръце - VD превръща юмрука на ринга в grip + trigger на контролера. Следена
-    ръка не хваща; ако ръката се появи по време на хващане, моделът се връща там, където е бил."""
-    h, data = setup
-    h.cmd("appinput")
-    h.hand("right", HAND_C)
-    _ctrl(h, "right", 0.2, 1.0, -0.4, squeeze=1, trigger=1)
-    _ctrl(h, "right", 0.4, 1.3, -0.2, yaw=40, squeeze=1, trigger=1)
-    log = (data / "layer.log").read_text(encoding="utf-8")
-    assert "grabbed" not in log and "the hand is tracked (gesture, not a controller)" in log
-    # истински контролер (ръката не се следи): хваща; ръката се появява насред хващането -> отмяна
-    h.hand("right")
-    _ctrl(h, "right", 0.2, 1.0, -0.4)
-    _ctrl(h, "right", 0.2, 1.0, -0.4, squeeze=1, trigger=1)
-    _ctrl(h, "right", 0.5, 1.2, -0.4, yaw=30, squeeze=1, trigger=1)
-    h.hand("right", HAND_C)
-    _ctrl(h, "right", 0.5, 1.2, -0.4, yaw=30, squeeze=1, trigger=1)
-    _ctrl(h, "right", 0.5, 1.2, -0.4, yaw=30)
+    assert h.cmd("appinput touch") == "appinput attach=0 sets=1 touch_bindings=2"
+    _ctrl(h, "right", 0.2, 1.0, -0.4, trigger=1)
+    assert h.cmd("appread") == "appread trigger=1,1.00 aim=1 hand=0"   # истински контролер: играта го получава
+    h.hand("right", (0.2, 1.0, -0.4))                                     # ръката се следи: жест
+    h.frame([])
+    assert h.cmd("appread") == "appread trigger=0,0.00 aim=0 hand=0"
+    h.hand("right")                                                       # пак контролер
+    h.frame([])
+    assert h.cmd("appread") == "appread trigger=1,1.00 aim=1 hand=0"
     assert h.quit() == 0
     log = (data / "layer.log").read_text(encoding="utf-8")
-    assert "right hand grabbed the wheel" in log and "grab cancelled" in log
-    p = placement.load(data / "wheel_pose.txt")
-    assert (p.x, p.y, p.z) == pytest.approx((0.0, 1.2, Z)) and p.yaw_deg == pytest.approx(0.0)
+    assert "game hands: hidden from the game" in log and "right hand tracked by the cameras" in log
+    assert "controller reads hidden from the game" in log
 
 
-def test_controller_bindings_join_the_games_touch_bindings(setup):
-    # играта сама връзва touch контролера: нейните връзки остават, нашите се добавят (иначе биха се заменили)
-    h, data = setup
-    assert h.cmd("appinput touch") == "appinput attach=0 sets=2 touch_bindings=7"
-    _ctrl(h, "right", 0.0, 1.0, -0.4, squeeze=1, trigger=1)
-    _ctrl(h, "right", 0.0, 0.9, -0.4, squeeze=1, trigger=1)
-    _ctrl(h, "right", 0.0, 0.9, -0.4)
-    assert h.quit() == 0
-    assert placement.load(data / "wheel_pose.txt").y == pytest.approx(1.1, abs=1e-4)
-
-
-def test_controllers_can_be_disabled(tmp_path):
+def test_hands_can_be_given_to_the_game(tmp_path):
+    # hide_hands 0: играта получава всичко, и ставите, и жеста като контролер
     data = tmp_path / "PRacing-MR"
-    wheel_mesh.write_obj(hand_mesh("right"), data / "wheel.obj")
-    placement.save(placement.WheelPlacement(0.0, 1.2, Z, 0.0, 0.0), data / "wheel_pose.txt")
-    h = Harness(tmp_path, PRACING_NO_CONTROLLERS="1")
-    assert h.cmd("appinput") == "appinput attach=0 sets=1 touch_bindings=0"  # играта получава точно своето
-    _ctrl(h, "right", 0.0, 1.0, -0.4, squeeze=1, trigger=1)
-    _ctrl(h, "right", 0.1, 1.0, -0.4, squeeze=1, trigger=1)
+    data.mkdir()
+    (data / "layer.txt").write_text("pracing-layer 1\nhide_hands 0\n", encoding="ascii")
+    h = Harness(tmp_path)
+    assert h.cmd("appinput touch") == "appinput attach=0 sets=1 touch_bindings=2"
+    _ctrl(h, "right", 0.2, 1.0, -0.4, trigger=1)
+    h.hand("right", (0.2, 1.0, -0.4))
+    h.frame([])
+    assert h.cmd("appread") == "appread trigger=1,1.00 aim=1 hand=1"
     assert h.quit() == 0
-    assert placement.load(data / "wheel_pose.txt").x == pytest.approx(0.0)
+    assert "the game gets them (hide_hands 0)" in (data / "layer.log").read_text(encoding="utf-8")
 
 
 def test_vd_space_reset_keeps_the_wheel_in_the_cockpit(setup):

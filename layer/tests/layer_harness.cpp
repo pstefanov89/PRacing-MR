@@ -198,11 +198,12 @@ XrResult XRAPI_CALL Rt_GetActionStateFloat(XrSession, const XrActionStateGetInfo
   st->isActive = XR_FALSE;
   st->currentState = 0;
   int h = HandOf(gi->subactionPath);
+  if (g_action_names.count(a) && g_action_names[a] == "menu_select" && h < 0) h = 1;  // играта: дясното trigger
   if (!g_action_names.count(a) || h < 0 || !g_ctrl[h].on) return XR_SUCCESS;
   if (std::find(g_synced.begin(), g_synced.end(), g_action_set_of[a]) == g_synced.end()) return XR_SUCCESS;
   const std::string& n = g_action_names[a];
   st->isActive = XR_TRUE;
-  st->currentState = n == "squeeze" ? g_ctrl[h].squeeze : n == "trigger" ? g_ctrl[h].trigger : 0.0f;
+  st->currentState = n == "squeeze" ? g_ctrl[h].squeeze : n == "trigger" || n == "menu_select" ? g_ctrl[h].trigger : 0.0f;
   return XR_SUCCESS;
 }
 XrResult XRAPI_CALL Rt_CreateActionSpace(XrSession, const XrActionSpaceCreateInfo* ci, XrSpace* s) {
@@ -210,6 +211,8 @@ XrResult XRAPI_CALL Rt_CreateActionSpace(XrSession, const XrActionSpaceCreateInf
   uint64_t a = reinterpret_cast<uint64_t>(ci->action);
   if (g_action_names.count(a) && g_action_names[a] == "grip_pose" && HandOf(ci->subactionPath) >= 0)
     g_ctrl_spaces[h] = HandOf(ci->subactionPath);
+  else if (g_action_names.count(a) && g_action_names[a] == "aim")
+    g_ctrl_spaces[h] = 1;  // играта: дясната ръка
   else
     g_action_spaces.push_back(h);
   *s = reinterpret_cast<XrSpace>(h);
@@ -572,6 +575,8 @@ int main(int argc, char** argv) {
   const XrCompositionLayerBaseHeader* app_layers[] = {reinterpret_cast<XrCompositionLayerBaseHeader*>(&app)};
   XrTime time = 1'000'000'000;
   XrActionSet app_set = XR_NULL_HANDLE;  // appinput: наборът на играта, синхронизира се всеки кадър
+  XrAction app_act = XR_NULL_HANDLE;     // appinput: бутонът на играта (дясното trigger)
+  XrSpace app_aim = XR_NULL_HANDLE;      // appinput: позата на дясната ръка за играта
   auto sync_actions = reinterpret_cast<PFN_xrSyncActions>(get("xrSyncActions"));
 
   std::string line;
@@ -858,25 +863,54 @@ int main(int argc, char** argv) {
       std::strcpy(ai.actionName, "menu_select");
       std::strcpy(ai.localizedActionName, "Menu select");
       ai.actionType = XR_ACTION_TYPE_FLOAT_INPUT;
-      XrAction act;
-      make_action(app_set, &ai, &act);
+      make_action(app_set, &ai, &app_act);
+      std::strcpy(ai.actionName, "aim");
+      std::strcpy(ai.localizedActionName, "Aim");
+      ai.actionType = XR_ACTION_TYPE_POSE_INPUT;
+      XrAction aim;
+      make_action(app_set, &ai, &aim);
       if (opt == "touch") {
-        XrPath profile = 0, b = 0;
+        XrPath profile = 0, b = 0, b2 = 0;
         to_path(instance, "/interaction_profiles/oculus/touch_controller", &profile);
         to_path(instance, "/user/hand/right/input/trigger/value", &b);
-        XrActionSuggestedBinding sbind{act, b};
+        to_path(instance, "/user/hand/right/input/aim/pose", &b2);
+        XrActionSuggestedBinding sbind[2] = {{app_act, b}, {aim, b2}};
         XrInteractionProfileSuggestedBinding sb{XR_TYPE_INTERACTION_PROFILE_SUGGESTED_BINDING};
         sb.interactionProfile = profile;
-        sb.countSuggestedBindings = 1;
-        sb.suggestedBindings = &sbind;
+        sb.countSuggestedBindings = 2;
+        sb.suggestedBindings = sbind;
         suggest(instance, &sb);
       }
       XrSessionActionSetsAttachInfo at{XR_TYPE_SESSION_ACTION_SETS_ATTACH_INFO};
       at.countActionSets = 1;
       at.actionSets = &app_set;
       XrResult r = attach(session, &at);
+      XrActionSpaceCreateInfo asi{XR_TYPE_ACTION_SPACE_CREATE_INFO};
+      asi.action = aim;
+      asi.poseInActionSpace.orientation.w = 1;
+      reinterpret_cast<PFN_xrCreateActionSpace>(get("xrCreateActionSpace"))(session, &asi, &app_aim);
       std::printf("appinput attach=%d sets=%zu touch_bindings=%u\n", static_cast<int>(r), g_attached.size(),
                   g_suggested["/interaction_profiles/oculus/touch_controller"]);
+    } else if (cmd == "appread") {
+      // Като игра, през слоя: дясното trigger, позата на дясната ръка, ставите на дясната ръка
+      XrActionStateGetInfo gi{XR_TYPE_ACTION_STATE_GET_INFO};
+      gi.action = app_act;
+      XrActionStateFloat st{XR_TYPE_ACTION_STATE_FLOAT};
+      reinterpret_cast<PFN_xrGetActionStateFloat>(get("xrGetActionStateFloat"))(session, &gi, &st);
+      XrSpaceLocation loc{XR_TYPE_SPACE_LOCATION};
+      reinterpret_cast<PFN_xrLocateSpace>(get("xrLocateSpace"))(app_aim, app_aim, time, &loc);
+      XrHandJointsLocateInfoEXT li{XR_TYPE_HAND_JOINTS_LOCATE_INFO_EXT};
+      li.baseSpace = app_aim;
+      li.time = time;
+      XrHandJointLocationEXT joints[kHandJoints] = {};
+      XrHandJointLocationsEXT hj{XR_TYPE_HAND_JOINT_LOCATIONS_EXT};
+      hj.jointCount = kHandJoints;
+      hj.jointLocations = joints;
+      auto locate_joints = reinterpret_cast<PFN_xrLocateHandJointsEXT>(get("xrLocateHandJointsEXT"));
+      XrHandTrackerEXT right = reinterpret_cast<XrHandTrackerEXT>(static_cast<uint64_t>(0x5001));
+      if (locate_joints) locate_joints(right, &li, &hj);
+      std::printf("appread trigger=%d,%.2f aim=%d hand=%d\n", static_cast<int>(st.isActive), st.currentState,
+                  loc.locationFlags ? 1 : 0, static_cast<int>(hj.isActive));
     } else if (cmd == "recenter") {
       // recenter dx dy dz yaw_deg [event]: пространството се мести (старо -> ново); event 1 = и събитие веднага
       float dx = 0, dy = 0, dz = 0, yaw = 0;

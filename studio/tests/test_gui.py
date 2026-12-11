@@ -452,6 +452,17 @@ def test_recenter_card_has_no_headset_option(window):
     assert bindings.DEFAULTS["wheel_place"] == "ctrl+alt+C"
 
 
+def test_hide_hands_writes_layer_txt(window):
+    """12.12: „Hide the hands from the game“ (layer.txt hide_hands); по подразбиране вкл., отварянето не пише,
+    другото във файла се пази."""
+    from pracing_mr import layer_quality
+    assert window.hide_hands_check.isChecked() and not settings.layer_quality_path().exists()
+    layer_quality.save(layer_quality.LayerQuality(msaa=2), settings.layer_quality_path())
+    window.hide_hands_check.setChecked(False)
+    q = layer_quality.load(settings.layer_quality_path())
+    assert not q.hide_hands and q.msaa == 2
+
+
 def test_cockpit_page_tiles_and_panels(window):
     """11.12: Cockpit = карта с обектите + панелът на избрания; четири страници вместо шест таба."""
     from pracing_mr import gui

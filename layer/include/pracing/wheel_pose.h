@@ -32,6 +32,24 @@ inline Pose ToPose(const WheelPlacement& w, float steer_deg) {
   return p;
 }
 
+inline Quat QuatConj(Quat q) { return {-q.x, -q.y, -q.z, q.w}; }
+
+inline Pose InversePose(const Pose& p) {
+  Quat qi = QuatConj(p.q);
+  return {qi, Scale(Rotate(qi, p.p), -1.0f)};
+}
+
+// Поза -> позиция, yaw и наклон на волана (завъртането около оста на волана е кормуването и се пропуска).
+// 12.12: беше GrabFollow в controller_grab.h (махнато местене с контролер); ползва се при рецентриране.
+inline WheelPlacement PlacementFromPose(const Pose& p) {
+  Vec3 f = Rotate(p.q, {0, 0, 1});  // лицето на волана (ToPose: yaw * наклон -> (sin y cos p, -sin p, cos y cos p))
+  WheelPlacement w;
+  w.p = p.p;
+  w.pitch_deg = -std::asin(f.y < -1.0f ? -1.0f : f.y > 1.0f ? 1.0f : f.y) / kDegToRad;
+  w.yaw_deg = std::atan2(f.x, f.z) / kDegToRad;
+  return w;
+}
+
 // Пред главата, с лице към човека (по хоризонтала), без наклон.
 inline WheelPlacement PlaceWheelInFront(const Pose& head, float dist, float drop) {
   Pose pose = PlaceInFront(head, dist, drop);
