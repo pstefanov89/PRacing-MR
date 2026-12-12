@@ -76,6 +76,23 @@ def test_inject_copies_then_elevates(tmp_path, monkeypatch):
     assert calls[-1] == ["unregister"] and not st.installed and "not injected" in st.text()
 
 
+def test_old_copy_is_refreshed(tmp_path, monkeypatch):
+    # 12.12: играта ползваше слоя от 11.12, защото след нов Studio не беше натиснато „Re-inject“
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "appdata"))
+    src = fake_build(tmp_path / "build")
+    assert not li.outdated(src) and not li.refresh_copy(src)          # не е инжектиран: нищо
+    li.copy_layer(src)
+    assert not li.outdated(src) and not li.refresh_copy(src)          # същото: не се пипа
+    (src / f"{li.LAYER}.dll").write_bytes(b"MZ newer")                # нов Studio (друг размер)
+    assert li.outdated(src) and li.refresh_copy(src)
+    assert (li.install_dir() / f"{li.LAYER}.dll").read_bytes() == b"MZ newer"
+    (src / f"{li.LAYER}.dll").write_bytes(b"MZ other")                # същият размер, друго съдържание
+    assert li.outdated(src)
+    monkeypatch.setattr(li.shutil, "copy2", lambda a, b: (_ for _ in ()).throw(PermissionError()))
+    with pytest.raises(li.LayerInstallError, match="in use"):        # играта държи DLL-а
+        li.refresh_copy(src)
+
+
 def test_inject_errors(tmp_path, monkeypatch):
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "appdata"))
     with pytest.raises(li.LayerInstallError, match="no layer build"):

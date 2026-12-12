@@ -166,6 +166,25 @@ def test_pracingxr_buttons(window, monkeypatch):
     assert "Error" in window.layer_label.text()
 
 
+def test_old_layer_copy_updated_on_its_own(window, monkeypatch):
+    """12.12: нов Studio, старо копие на слоя -> обновява се само; ако играта го държи, един ред какво ще стане."""
+    from pracing_mr import layer_install as li
+    monkeypatch.setattr(li, "status", lambda: li.Status([(str(li.install_dir() / f"{li.LAYER}.json"), 0)],
+                                                        li.install_dir() / f"{li.LAYER}.json"))
+    monkeypatch.setattr(li, "refresh_copy", lambda: True)
+    window.refresh_layer_status()
+    assert window.layer_note.text() == "Layer updated. Takes effect the next time the game starts."
+
+    def busy():
+        raise li.LayerInstallError("the DLL is in use")
+    monkeypatch.setattr(li, "refresh_copy", busy)
+    window.refresh_layer_status()
+    assert "copied when the game is closed" in window.layer_note.text()
+    monkeypatch.setattr(li, "refresh_copy", lambda: False)                # същото: без съобщение
+    window.refresh_layer_status()
+    assert window.layer_note.isHidden()
+
+
 def test_pose_buttons_edit_shared_file(window):
     assert not window.nudge(right=1)  # няма поза още
     assert "Ctrl+Alt+C" in window.pose_label.text()

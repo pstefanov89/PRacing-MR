@@ -114,6 +114,27 @@ def copy_layer(src: Path | None = None, dst: Path | None = None) -> Path:
     return dst / js.name
 
 
+def outdated(src: Path | None = None, dst: Path | None = None) -> bool:
+    """12.12: инжектираното копие е различно от слоя до Studio (нова версия): играта би ползвала старото."""
+    s = Path(src or build_dir()) / f"{LAYER}.dll"
+    d = Path(dst or install_dir()) / f"{LAYER}.dll"
+    try:
+        if s.stat().st_size != d.stat().st_size:
+            return True
+        return s.read_bytes() != d.read_bytes()
+    except OSError:  # няма слой до Studio или няма копие (не е инжектиран): нищо за обновяване
+        return False
+
+
+def refresh_copy(src: Path | None = None, dst: Path | None = None) -> bool:
+    """Обновява старото копие (без администратор: регистърът вече сочи към него). True = обновено;
+    LayerInstallError, ако играта още държи DLL-а."""
+    if not outdated(src, dst):
+        return False
+    copy_layer(src, dst)
+    return True
+
+
 @dataclass
 class Status:
     entries: list[tuple[str, int]]

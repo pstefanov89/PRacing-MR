@@ -366,6 +366,13 @@ class MainWindow(QMainWindow):
             self.remove_button.setEnabled(bool(st.entries))
         except OSError as e:
             text = f"{layer_install.DISPLAY}: can't read the registry ({e})"
+        if installed and not note:
+            # 12.12: нов Studio носи нов слой; инжектираното копие се обновява само (без „Re-inject“)
+            try:
+                if layer_install.refresh_copy():
+                    note = "Layer updated. Takes effect the next time the game starts."
+            except layer_install.LayerInstallError:
+                note = "A newer layer is ready: it is copied when the game is closed."
         try:
             need = layer_order.needs_optimization(layer_order.chain())
         except OSError:
