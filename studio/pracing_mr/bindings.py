@@ -13,7 +13,7 @@ VERSION = 1
 # (име, описание, клавиш по подразбиране) — в реда на enum Action в actions.h
 ACTIONS = [
     ("wheel_toggle", "Show / hide the wheel", "ctrl+alt+M"),
-    ("wheel_place", "Place the wheel in front of you", "ctrl+alt+C"),
+    ("wheel_place", "Place the wheel (hands on it at 9 and 3)", "ctrl+alt+C"),
     ("move_left", "Wheel left", "ctrl+alt+Left"),
     ("move_right", "Wheel right", "ctrl+alt+Right"),
     ("move_up", "Wheel up", "ctrl+alt+Up"),

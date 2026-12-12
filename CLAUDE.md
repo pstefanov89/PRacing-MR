@@ -39,7 +39,7 @@ Windows, Miniconda (препоръчана conda среда), Git Bash и PowerS
 Studio е на английски (10.12); вид „Pit Wall“ (тъмно, меню отляво, оранжев акцент, като сайта на потребителя): `studio/pracing_mr/theme.py`.
 11.12: страници Cockpit view (карта на рига + панел на обекта, `cockpit.py`), Image & performance, Controls, Test drive (`docs/STUDIO.md`).
 PRacingXR (v0.11.2, слой `XR_APILAYER_PRACINGLAB`): Studio инжектира слоя (копие в `%LOCALAPPDATA%\PRacing-MR\PRacingXR` + HKLM, `layer_install.py`);
-след нов билд потребителят трябва пак да натисне „Инжектирай“, иначе играта ползва старото копие.
+от 12.12 Studio сам обновява старото копие (`layer_install.refresh_copy`, при затворена игра); преди трябваше „Re-inject“.
 Докато играта държи DLL-а: билд в `build_check` и `PRACING_BUILD_DIR=build_check/Release` за тестовете на стенда. Работят с очилата при включено
 Forward tracking data to PC във VD.
 Studio (`studio/pracing_mr/gui.py`, `pracing-studio`) чете оста, калибрира, внася готов 3D модел (`model_import.py`:

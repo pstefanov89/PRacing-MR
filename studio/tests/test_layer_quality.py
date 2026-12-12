@@ -14,7 +14,9 @@ def test_golden_roundtrip():
     q = lq.parse_quality(text)
     assert q.msaa == 2 and q.edge == 3 and q.key == (128, 0, 128)  # 10.12: golden с edge и key
     assert not q.recenter_auto  # 10.12: golden с recenter_auto 0 (не по подразбиране: личи, че се чете)
-    assert lq.parse_quality("pracing-layer 1\nmsaa 2\n").recenter_auto  # стар файл: включено
+    assert not q.hide_hands  # 12.12: и hide_hands 0
+    old = lq.parse_quality("pracing-layer 1\nmsaa 2\n")
+    assert old.recenter_auto and old.hide_hands  # стар файл: включено
     assert lq.format_quality(q) == text
 
 

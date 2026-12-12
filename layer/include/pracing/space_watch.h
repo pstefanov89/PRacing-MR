@@ -9,7 +9,7 @@
 #include <utility>
 #include <vector>
 
-#include "pracing/controller_grab.h"
+#include "pracing/wheel_pose.h"
 #include "pracing/xr_math.h"
 
 namespace pracing {
@@ -95,6 +95,6 @@ struct RecenterFollow {
 
 // Воланът след изместването на пространството (yaw и наклон; завъртането около оста му не се пази, както при
 // хващането с контролера).
-inline WheelPlacement ShiftPlacement(const Pose& shift, const WheelPlacement& w) { return GrabFollow(shift, ToPose(w)); }
+inline WheelPlacement ShiftPlacement(const Pose& shift, const WheelPlacement& w) { return PlacementFromPose(ComposePose(shift, ToPose(w))); }
 
 }  // namespace pracing

@@ -166,6 +166,25 @@ def test_pracingxr_buttons(window, monkeypatch):
     assert "Error" in window.layer_label.text()
 
 
+def test_old_layer_copy_updated_on_its_own(window, monkeypatch):
+    """12.12: нов Studio, старо копие на слоя -> обновява се само; ако играта го държи, един ред какво ще стане."""
+    from pracing_mr import layer_install as li
+    monkeypatch.setattr(li, "status", lambda: li.Status([(str(li.install_dir() / f"{li.LAYER}.json"), 0)],
+                                                        li.install_dir() / f"{li.LAYER}.json"))
+    monkeypatch.setattr(li, "refresh_copy", lambda: True)
+    window.refresh_layer_status()
+    assert window.layer_note.text() == "Layer updated. Takes effect the next time the game starts."
+
+    def busy():
+        raise li.LayerInstallError("the DLL is in use")
+    monkeypatch.setattr(li, "refresh_copy", busy)
+    window.refresh_layer_status()
+    assert "copied when the game is closed" in window.layer_note.text()
+    monkeypatch.setattr(li, "refresh_copy", lambda: False)                # същото: без съобщение
+    window.refresh_layer_status()
+    assert window.layer_note.isHidden()
+
+
 def test_pose_buttons_edit_shared_file(window):
     assert not window.nudge(right=1)  # няма поза още
     assert "Ctrl+Alt+C" in window.pose_label.text()
@@ -443,15 +462,24 @@ def test_logo_icon_and_layer_card_without_status_text(window):
     assert not window.layer_note.isHidden() and window.layer_note.text().startswith("Takes effect")
 
 
-def test_recenter_auto_writes_layer_txt(window):
-    """10.12: рецентриране с очилата (layer.txt recenter_auto); само отварянето не пише, другото в файла се пази."""
-    from pracing_mr import bindings, layer_quality
-    assert window.recenter_auto_check.isChecked() and not settings.layer_quality_path().exists()
-    layer_quality.save(layer_quality.LayerQuality(msaa=2), settings.layer_quality_path())
-    window.recenter_auto_check.setChecked(False)
-    q = layer_quality.load(settings.layer_quality_path())
-    assert not q.recenter_auto and q.msaa == 2
+def test_recenter_card_has_no_headset_option(window):
+    """11.12: отметката „Also when the headset recenters“ (recenter_auto, 10.12) е махната: слоят вече не мести
+    волана при рецентриране на очилата. Отварянето не пише layer.txt; действията recenter и wheel_place остават."""
+    from pracing_mr import bindings
+    assert not hasattr(window, "recenter_auto_check") and not settings.layer_quality_path().exists()
     assert "recenter" in bindings.NAMES and bindings.DEFAULTS["recenter"] == "ctrl+alt+Space"
+    assert bindings.DEFAULTS["wheel_place"] == "ctrl+alt+C"
+
+
+def test_hide_hands_writes_layer_txt(window):
+    """12.12: „Hide the hands from the game“ (layer.txt hide_hands); по подразбиране вкл., отварянето не пише,
+    другото във файла се пази."""
+    from pracing_mr import layer_quality
+    assert window.hide_hands_check.isChecked() and not settings.layer_quality_path().exists()
+    layer_quality.save(layer_quality.LayerQuality(msaa=2), settings.layer_quality_path())
+    window.hide_hands_check.setChecked(False)
+    q = layer_quality.load(settings.layer_quality_path())
+    assert not q.hide_hands and q.msaa == 2
 
 
 def test_cockpit_page_tiles_and_panels(window):
