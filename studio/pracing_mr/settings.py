@@ -12,9 +12,21 @@ from pathlib import Path
 FROZEN = "__compiled__" in globals()
 
 
+def exe_path() -> Path:
+    """Пътят на PRacingStudio.exe. 12.12: не sys.executable - в Nuitka standalone той е несъществуващ python.exe в
+    същата папка (UAC пишеше „Windows cannot find ...\\python.exe“ при Inject/Remove). Взима се от Windows."""
+    if sys.platform == "win32":
+        import ctypes
+        buf = ctypes.create_unicode_buffer(32768)
+        n = ctypes.windll.kernel32.GetModuleFileNameW(None, buf, len(buf))
+        if n:
+            return Path(buf.value)
+    return Path(sys.argv[0]).resolve()
+
+
 def app_dir() -> Path:
     """Папката на програмата: при exe - до него (там е и слоят, в папка layer); иначе коренът на репото."""
-    return Path(sys.executable).resolve().parent if FROZEN else Path(__file__).resolve().parents[2]
+    return exe_path().parent if FROZEN else Path(__file__).resolve().parents[2]
 
 
 def data_dir() -> Path:

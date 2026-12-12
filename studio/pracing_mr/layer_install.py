@@ -160,6 +160,18 @@ def status() -> Status:
     return Status(entries, (install_dir() / f"{LAYER}.json").resolve())
 
 
+def elevated_command(frozen: bool | None = None) -> tuple[str, list[str], Path]:
+    """Какво се пуска като администратор: (програма, първите аргументи, работна папка)."""
+    from . import settings
+    if settings.FROZEN if frozen is None else frozen:
+        # exe: самото то с --layer-install (gui.main го пренасочва към main() тук). 12.12: settings.exe_path, не
+        # sys.executable (в Nuitka той е несъществуващ python.exe)
+        exe = settings.exe_path()
+        return str(exe), ["--layer-install"], exe.parent
+    exe = sys.executable.replace("pythonw.exe", "python.exe")
+    return exe, ["-m", "pracing_mr.layer_install"], settings.app_dir() / "studio"
+
+
 def run_elevated(args: list[str]) -> int:
     """python -m pracing_mr.layer_install <args> като администратор (UAC); чака и връща кода.
 
@@ -183,12 +195,7 @@ def run_elevated(args: list[str]) -> int:
 
     log = Path(tempfile.gettempdir()) / f"pracingxr_install_{__import__('os').getpid()}.log"
     log.unlink(missing_ok=True)
-    from .settings import FROZEN, app_dir
-    if FROZEN:  # exe: самото то с --layer-install (gui.main го пренасочва към main() тук)
-        exe, first, folder = sys.executable, ["--layer-install"], app_dir()
-    else:
-        exe, first = sys.executable.replace("pythonw.exe", "python.exe"), ["-m", "pracing_mr.layer_install"]
-        folder = app_dir() / "studio"
+    exe, first, folder = elevated_command()
     params = subprocess.list2cmdline([*first, "--log", str(log), *args])
     sei = SEI(cbSize=ctypes.sizeof(SEI), fMask=0x40, lpVerb="runas", lpFile=exe, lpParameters=params,
               lpDirectory=str(folder), nShow=0)  # 0x40 = SEE_MASK_NOCLOSEPROCESS; скрит прозорец
