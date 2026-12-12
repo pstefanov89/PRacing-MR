@@ -3,7 +3,11 @@ name: Release
 # ако таг v<VERSION> вече съществува, нищо не се публикува.
 # 11.12: на всеки отворен PR се билдва същото (exe, инсталация, zip) без публикуване: грешка в билда се вижда преди merge.
 # 10.12: Studio се компилира с Nuitka (packaging/build_studio.ps1): инсталация (Inno Setup) + портабъл zip + слоят
-# отделно (XR_APILAYER_PRACINGLAB.dll). Подписването (SignPath) ще се добави тук преди качването.
+# отделно (XR_APILAYER_PRACINGLAB.dll).
+# 12.12: подпис през SignPath Foundation (docs/SIGNING.md). Изключен, докато в Settings -> Secrets and variables ->
+# Actions няма променлива SIGNPATH_ORGANIZATION_ID и secret SIGNPATH_API_TOKEN. Само при публикуване (merge с нова
+# версия): всяко подписване се одобрява на ръка в SignPath. Два пъти: exe + DLL (преди да влязат в инсталатора и
+# zip-а), после инсталаторът.
 on:
   pull_request:
     types: [opened, synchronize, reopened, closed]
@@ -54,6 +58,8 @@ jobs:
     # отворен PR: проверка на билда; merge/на ръка: само ако версията е нова
     if: needs.version.outputs.publish == 'true' || github.event.action != 'closed' && github.event_name == 'pull_request'
     runs-on: windows-latest
+    env:
+      SIGN: ${{ vars.SIGNPATH_ORGANIZATION_ID != '' && needs.version.outputs.publish == 'true' }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -72,10 +78,58 @@ jobs:
           python -m pytest studio -q
       - name: Inno Setup
         run: choco install innosetup --no-progress -y
-      - name: Studio exe, installer, portable zip
-        run: powershell -ExecutionPolicy Bypass -File packaging\build_studio.ps1 -SkipLayer
-      - name: Layer alone (for the update check)
-        run: Copy-Item build\Release\XR_APILAYER_PRACINGLAB.dll dist\
+      - name: Studio exe (with the layer next to it)
+        run: powershell -ExecutionPolicy Bypass -File packaging\build_studio.ps1 -SkipLayer -Stage app
+      - name: Upload for signing (exe + DLL)
+        id: unsigned_app
+        if: env.SIGN == 'true'
+        uses: actions/upload-artifact@v5
+        with:
+          name: unsigned-app
+          path: dist/PRacingStudio
+      - name: Sign exe + DLL (SignPath)
+        if: env.SIGN == 'true'
+        uses: signpath/github-action-submit-signing-request@v1
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG || 'PRacing-MR' }}
+          signing-policy-slug: ${{ vars.SIGNPATH_POLICY_SLUG || 'release-signing' }}
+          artifact-configuration-slug: app
+          github-artifact-id: ${{ steps.unsigned_app.outputs.artifact-id }}
+          wait-for-completion: true
+          output-artifact-directory: dist/signed-app
+      - name: Use the signed exe + DLL
+        if: env.SIGN == 'true'
+        run: |
+          Remove-Item -Recurse -Force dist\PRacingStudio
+          Move-Item dist\signed-app dist\PRacingStudio
+      - name: Installer, portable zip
+        run: powershell -ExecutionPolicy Bypass -File packaging\build_studio.ps1 -Stage package
+      - name: Upload for signing (installer)
+        id: unsigned_setup
+        if: env.SIGN == 'true'
+        uses: actions/upload-artifact@v5
+        with:
+          name: unsigned-setup
+          path: dist/*-setup.exe
+      - name: Sign the installer (SignPath)
+        if: env.SIGN == 'true'
+        uses: signpath/github-action-submit-signing-request@v1
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG || 'PRacing-MR' }}
+          signing-policy-slug: ${{ vars.SIGNPATH_POLICY_SLUG || 'release-signing' }}
+          artifact-configuration-slug: installer
+          github-artifact-id: ${{ steps.unsigned_setup.outputs.artifact-id }}
+          wait-for-completion: true
+          output-artifact-directory: dist/signed-setup
+      - name: Use the signed installer
+        if: env.SIGN == 'true'
+        run: Copy-Item -Force dist\signed-setup\*-setup.exe dist\
+      - name: Layer alone (for the update check; the same, signed, DLL as in the installer)
+        run: Copy-Item dist\PRacingStudio\layer\XR_APILAYER_PRACINGLAB.dll dist\
       - uses: actions/upload-artifact@v5
         with:
           name: windows

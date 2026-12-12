@@ -134,7 +134,11 @@ PRacingXR“** най-горе в Studio: копира DLL-а в `%LOCALAPPDATA%
 - `powershell -ExecutionPolicy Bypass -File packaging\build_studio.ps1` (в средата `pracing-mr`; `-SkipLayer`, ако
   слоят е билднат): Nuitka -> `dist\PRacingStudio\PRacingStudio.exe` (папка, не един exe: той се разархивира при
   всяко пускане), слоят в `dist\PRacingStudio\layer\`, портабъл `dist\PRacingStudio-<версия>-portable.zip` и, ако има
-  Inno Setup 6, `dist\PRacingStudio-<версия>-setup.exe` (инсталира за потребителя, без администратор).
+  Inno Setup 6, `dist\PRacingStudio-<версия>-setup.exe` (иска администратор, инсталира в Program Files за всички; 12.12, преди беше за потребителя в
+  `%LOCALAPPDATA%\Programs`; старата инсталация се маха сама, настройките и моделът остават).
+  Деинсталаторът маха слоя (регистрацията и копието в `PRacingXR`) и пита дали да изтрие настройките и модела
+  (по подразбиране „Не“). Пуснато Studio се затваря (mutex `PRacingMRStudio`). Картинките: `packaging/make_wizard_images.py`.
+  Подписът: `docs/SIGNING.md`.
 - В exe-то „Инжектирай“ взима слоя от папката `layer` до него; администраторската част е `PRacingStudio.exe
   --layer-install ...`. Настройките и при портабъл, и при инсталация са в `%LOCALAPPDATA%\PRacing-MR` (там ги чете слоят).
 - Релийз: `.github/workflows/release.yml`: при мърджнат PR в main с нова

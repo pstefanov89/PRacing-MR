@@ -96,8 +96,25 @@ layer DLL, while the Python tests drive Studio and check the pixels. If you chan
 Build the Windows app with `packaging\build_studio.ps1` (details in [docs/STUDIO.md](docs/STUDIO.md)). The version
 is in `VERSION` and `studio/pracing_mr/__init__.py`: raise both together.
 
+## Code signing policy
+
+Windows builds (the installer, `PRacingStudio.exe` and the layer `XR_APILAYER_PRACINGLAB.dll`) are meant to be
+signed. Free code signing provided by [SignPath.io](https://about.signpath.io/), certificate by
+[SignPath Foundation](https://signpath.org/). *(Until the signing is approved, the builds are not signed yet.)*
+
+- Every signed file is built from this repository by GitHub Actions (`.github/workflows/release.yml`); nothing built
+  on a private computer is signed.
+- Committers and reviewers: [Preslav](https://github.com/pstefanov89) (members of this repository).
+- Approvers: [Preslav](https://github.com/pstefanov89). Each release signing is approved by hand.
+- Only this project's own files are signed. Third-party files that ship with Studio (Python, Qt and the like) keep
+  their own signatures or none.
+
+**Privacy:** this program does not send any information to other networked systems unless the user asks for it,
+with one exception: at start, Studio asks GitHub for the latest release number to tell you about an update (a plain
+request to `api.github.com`, nothing about you or your PC is sent). The OpenXR layer makes no network connections.
+
 ## License
 
-Free and open source under the GNU GPL v3.
+Free and open source under the GNU GPL v3 ([LICENSE](LICENSE)).
 
 Made by Preslav at [PRacing Lab](https://www.pracinglab.com/).

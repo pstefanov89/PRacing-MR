@@ -1323,10 +1323,24 @@ class MainWindow(QMainWindow):
         super().closeEvent(event)
 
 
+# 12.12: по него инсталаторът и деинсталаторът (AppMutex в packaging/studio.iss) виждат, че Studio е пуснато,
+# и искат да се затвори. Не е за „само едно Studio“: второ пускане пак тръгва.
+APP_MUTEX = "PRacingMRStudio"
+_app_mutex = None
+
+
+def _hold_app_mutex() -> None:
+    global _app_mutex
+    if sys.platform == "win32" and _app_mutex is None:
+        import ctypes
+        _app_mutex = ctypes.windll.kernel32.CreateMutexW(None, False, APP_MUTEX)  # живее до края на процеса
+
+
 def main(argv: list[str] | None = None) -> int:
     args = sys.argv if argv is None else argv
     if len(args) > 1 and args[1] == "--layer-install":   # exe като администратор (layer_install.run_elevated)
         return layer_install.main(args[2:])
+    _hold_app_mutex()
     app = QApplication(args)
     theme.apply(app)
     win = MainWindow()
