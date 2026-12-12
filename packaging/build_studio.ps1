@@ -1,9 +1,13 @@
 # PRacing MR: build the Studio exe (Nuitka, folder), copy the OpenXR layer next to it, make the portable zip and,
 # if Inno Setup is installed, the installer. Output: dist\
-#   powershell -ExecutionPolicy Bypass -File packaging\build_studio.ps1 [-SkipLayer] [-Python python]
+#   powershell -ExecutionPolicy Bypass -File packaging\build_studio.ps1 [-SkipLayer] [-Python python] [-Stage all]
+# -Stage app: only the exe folder with the layer (dist\PRacingStudio); -Stage package: the zip and the installer
+# from that folder. CI signs the exe and the DLL in between (release.yml, SignPath), so they go into the installer
+# and the zip signed. all (default) = both.
 # ASCII only (Windows PowerShell 5.1).
 param(
     [switch]$SkipLayer,
+    [ValidateSet("all", "app", "package")][string]$Stage = "all",
     [switch]$Console,   # console window (diagnostics: shows Python errors)
     [string]$Python = "python"
 )
@@ -14,6 +18,7 @@ $dist = Join-Path $root "dist"
 $app = Join-Path $dist "PRacingStudio"
 Write-Host "PRacing MR Studio $version"
 
+if ($Stage -ne "package") {
 # 1. the layer (C++), Release
 if (-not $SkipLayer) {
     & cmake -S (Join-Path $root "layer") -B (Join-Path $root "build") -A x64
@@ -65,6 +70,9 @@ foreach ($f in @("XR_APILAYER_PRACINGLAB.dll", "XR_APILAYER_PRACINGLAB.json")) {
     Copy-Item (Join-Path $layerSrc $f) $layerDst
 }
 Copy-Item (Join-Path $root "VERSION") $app
+}
+if ($Stage -eq "app") { Write-Host "app folder: $app"; exit 0 }
+if (-not (Test-Path (Join-Path $app "PRacingStudio.exe"))) { throw "missing $app\PRacingStudio.exe (run -Stage app first)" }
 
 # 4. portable zip
 $zip = Join-Path $dist "PRacingStudio-$version-portable.zip"

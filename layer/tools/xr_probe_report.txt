@@ -1,5 +1,5 @@
-Python 3.13.18 (C:\Users\pstef\miniconda3\envs\pracing-mr\python.exe)
-Loader: C:\Users\pstef\AppData\Roaming\Python\Python313\site-packages\xr\library\windows_x86_64\openxr_loader.dll
+Python 3.13.18 (%USERPROFILE%\miniconda3\envs\pracing-mr\python.exe)
+Loader: %USERPROFILE%\AppData\Roaming\Python\Python313\site-packages\xr\library\windows_x86_64\openxr_loader.dll
 
 Extensions (34):
   XR_EXT_active_action_set_priority
@@ -56,4 +56,4 @@ Runtime: VirtualDesktopXR  v1.1.0
 Environment blend modes: OPAQUE
 >>> ALPHA_BLEND: НЕ
 
-Отчет: C:\Users\pstef\Documents\PRacing-MR\layer\tools\xr_probe_report.txt
+Отчет: %USERPROFILE%\Documents\PRacing-MR\layer\tools\xr_probe_report.txt

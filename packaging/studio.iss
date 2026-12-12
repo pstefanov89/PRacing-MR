@@ -1,7 +1,11 @@
-; PRacing MR Studio installer (Inno Setup 6). Built by build_studio.ps1:
+﻿; PRacing MR Studio installer (Inno Setup 6). Built by build_studio.ps1:
 ;   ISCC /DAppVersion=0.12.0 /DSourceDir=dist\PRacingStudio /DOutputDir=dist studio.iss
-; Per-user install (no admin). The OpenXR layer is registered from Studio ("Inject", asks for admin once);
-; uninstall unregisters it (admin prompt). Settings stay in %LOCALAPPDATA%\PRacing-MR.
+; 12.12: installs for all users in Program Files (admin; before it was per-user in %LOCALAPPDATA%\Programs).
+; Studio only reads its own folder (the layer is copied from there to %LOCALAPPDATA%\PRacing-MR\PRacingXR), so a
+; read-only Program Files is fine. The OpenXR layer is registered from Studio ("Inject"); uninstall unregisters it.
+; Settings and the wheel model are in %LOCALAPPDATA%\PRacing-MR: install never touches them, uninstall asks.
+; An older per-user install is removed on install (its uninstall entry, folder and shortcuts; the layer stays).
+; Wizard pictures: packaging\wizard\*.bmp (make_wizard_images.py).
 #ifndef AppVersion
   #define AppVersion "0.0.0"
 #endif
@@ -16,39 +20,127 @@
 AppId={{52A09D96-4E4D-4C7E-A5E6-14BA192340F8}
 AppName=PRacing MR Studio
 AppVersion={#AppVersion}
+AppVerName=PRacing MR Studio {#AppVersion}
 AppPublisher=PRacingLab
-AppPublisherURL=https://github.com/pstefanov89/PRacing-MR
-DefaultDirName={localappdata}\Programs\PRacing MR Studio
+AppPublisherURL=https://www.pracinglab.com/
+AppSupportURL=https://github.com/pstefanov89/PRacing-MR/issues
+AppUpdatesURL=https://www.pracinglab.com/
+AppCopyright=GNU GPL v3
+VersionInfoVersion={#AppVersion}
+VersionInfoProductName=PRacing MR Studio
+DefaultDirName={autopf}\PRacing MR Studio
 DefaultGroupName=PRacing MR
 DisableProgramGroupPage=yes
-PrivilegesRequired=lowest
+PrivilegesRequired=admin
+; Studio holds this mutex (gui.APP_MUTEX): setup and uninstall ask to close it first
+AppMutex=PRacingMRStudio
 OutputDir={#OutputDir}
 OutputBaseFilename=PRacingStudio-{#AppVersion}-setup
 Compression=lzma2/max
 SolidCompression=yes
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
+UninstallDisplayName=PRacing MR Studio
 UninstallDisplayIcon={app}\PRacingStudio.exe
 SetupIconFile=..\studio\pracing_mr\assets\pracing.ico
 WizardStyle=modern
+WizardImageFile=wizard\side_100.bmp,wizard\side_200.bmp
+WizardSmallImageFile=wizard\small_100.bmp,wizard\small_200.bmp
+LicenseFile=..\LICENSE
 CloseApplications=yes
 
 [Languages]
 Name: "en"; MessagesFile: "compiler:Default.isl"
 Name: "bg"; MessagesFile: "compiler:Languages\Bulgarian.isl"
 
+[CustomMessages]
+en.KeepOrDelete=Also delete your PRacing MR settings and wheel model?%n%n%1%n%nChoose No to keep them for a later install (recommended if you will install again).
+bg.KeepOrDelete=Да се изтрият ли и настройките на PRacing MR и моделът на волана?%n%n%1%n%nИзберете „Не“, за да останат за следваща инсталация (препоръчително, ако ще инсталирате пак).
+en.LayerInUse=The PRacingXR layer could not be removed completely: a game may still be running with it. Close the game; the leftover files are in%n%1
+bg.LayerInUse=Слоят PRacingXR не можа да се махне изцяло: може би игра още го ползва. Затворете играта; останалите файлове са в%n%1
+
 [Files]
 Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: recursesubdirs createallsubdirs ignoreversion
 
 [Icons]
 Name: "{group}\PRacing MR Studio"; Filename: "{app}\PRacingStudio.exe"
-Name: "{userdesktop}\PRacing MR Studio"; Filename: "{app}\PRacingStudio.exe"; Tasks: desktopicon
+Name: "{group}\{cm:UninstallProgram,PRacing MR Studio}"; Filename: "{uninstallexe}"
+Name: "{autodesktop}\PRacing MR Studio"; Filename: "{app}\PRacingStudio.exe"; Tasks: desktopicon
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"
 
 [Run]
-Filename: "{app}\PRacingStudio.exe"; Description: "{cm:LaunchProgram,PRacing MR Studio}"; Flags: nowait postinstall skipifsilent
+; as the user who started setup, not as admin: Studio writes the settings to that user's %LOCALAPPDATA%
+Filename: "{app}\PRacingStudio.exe"; Description: "{cm:LaunchProgram,PRacing MR Studio}"; Flags: nowait postinstall skipifsilent runasoriginaluser
 
 [UninstallRun]
-Filename: "{app}\PRacingStudio.exe"; Parameters: "--layer-install unregister"; Flags: shellexec waituntilterminated runhidden; Verb: "runas"; RunOnceId: "UnregisterLayer"
+; the uninstaller is already admin: no extra UAC prompt for the HKLM layer key
+Filename: "{app}\PRacingStudio.exe"; Parameters: "--layer-install unregister"; Flags: waituntilterminated runhidden; RunOnceId: "UnregisterLayer"
+
+[Code]
+// 12.12: the per-user installer (before 0.12.2) registered in HKCU; this one is admin and registers in HKLM, so it
+// would not see the old one. Its uninstaller is not run: it would unregister the layer (Studio re-registers it, but
+// the game would lose it until then). Only the entry, the old folder (if not the same as the new one) and its
+// shortcuts go.
+const
+  OldUninstKey = 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{52A09D96-4E4D-4C7E-A5E6-14BA192340F8}_is1';
+
+var
+  DeleteUserData: Boolean;
+
+function UserDataDir(): String;
+begin
+  Result := ExpandConstant('{localappdata}\PRacing-MR');
+end;
+
+procedure RemovePerUserInstall();
+var
+  OldDir, NewDir: String;
+begin
+  if not RegQueryStringValue(HKCU, OldUninstKey, 'InstallLocation', OldDir) then
+    exit;
+  OldDir := RemoveBackslash(OldDir);
+  NewDir := RemoveBackslash(ExpandConstant('{app}'));
+  Log('Per-user install found at ' + OldDir + ', removing it');
+  RegDeleteKeyIncludingSubkeys(HKCU, OldUninstKey);
+  // only our own folder, never something else the entry might point to
+  if (CompareText(OldDir, NewDir) <> 0) and (CompareText(ExtractFileName(OldDir), 'PRacing MR Studio') = 0) and
+     FileExists(OldDir + '\PRacingStudio.exe') then
+    DelTree(OldDir, True, True, True);
+  DeleteFile(ExpandConstant('{userprograms}\PRacing MR\PRacing MR Studio.lnk'));
+  RemoveDir(ExpandConstant('{userprograms}\PRacing MR'));
+  DeleteFile(ExpandConstant('{userdesktop}\PRacing MR Studio.lnk'));
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+begin
+  if CurStep = ssInstall then
+    RemovePerUserInstall();
+end;
+
+// Uninstall: settings and the wheel model are kept unless the user says otherwise (default No; silent = keep).
+function InitializeUninstall(): Boolean;
+begin
+  Result := True;
+  DeleteUserData := False;
+  if DirExists(UserDataDir()) and not UninstallSilent() then
+    DeleteUserData := MsgBox(FmtMessage(CustomMessage('KeepOrDelete'), [UserDataDir()]), mbConfirmation,
+                             MB_YESNO or MB_DEFBUTTON2) = IDYES;
+end;
+
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+var
+  LayerDir: String;
+begin
+  if CurUninstallStep <> usPostUninstall then
+    exit;
+  // the injected copy of the layer (already unregistered by [UninstallRun]); kept settings stay
+  LayerDir := UserDataDir() + '\PRacingXR';
+  if DirExists(LayerDir) then
+    DelTree(LayerDir, True, True, True);
+  if DeleteUserData then
+    DelTree(UserDataDir(), True, True, True);
+  if DirExists(LayerDir) and not UninstallSilent() then
+    MsgBox(FmtMessage(CustomMessage('LayerInUse'), [LayerDir]), mbInformation, MB_OK);
+end;

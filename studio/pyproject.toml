@@ -7,6 +7,7 @@ name = "pracing-mr"
 dynamic = ["version"]
 requires-python = ">=3.10"
 dependencies = ["numpy"]
+classifiers = ["License :: OSI Approved :: GNU General Public License v3 (GPLv3)"]
 
 [project.optional-dependencies]
 dev = ["pytest"]
