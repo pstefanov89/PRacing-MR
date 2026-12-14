@@ -1,5 +1,6 @@
 """PRacingXR: копиране и запис в регистъра. Регистърът е тестов ключ в HKCU (истинският в HKLM не се пипа)."""
 # 10.12: Studio е на английски: очакваните текстове в проверките са преведени (същите съобщения).
+from pathlib import Path
 import sys
 import uuid
 
@@ -124,3 +125,21 @@ def test_cli_writes_error_log(tmp_path, monkeypatch):
     log = tmp_path / "x.log"
     assert li.main(["--log", str(log), "unregister"]) == 1
     assert log.read_text(encoding="utf-8").splitlines()[-1] == "ERROR: PermissionError: Access is denied"
+
+
+def test_elevated_command_in_the_exe_is_the_real_exe(monkeypatch, tmp_path):
+    # 12.12: в Nuitka sys.executable е несъществуващ python.exe до exe-то -> UAC „Windows cannot find ...python.exe“
+    from pracing_mr import layer_install, settings
+    exe = tmp_path / "PRacingStudio.exe"
+    monkeypatch.setattr(settings, "exe_path", lambda: exe)
+    monkeypatch.setattr(sys, "executable", str(tmp_path / "python.exe"))
+    prog, first, folder = layer_install.elevated_command(frozen=True)
+    assert prog == str(exe) and first == ["--layer-install"] and folder == tmp_path
+
+
+def test_exe_path_is_this_process():
+    # без Nuitka процесът е python: пътят от Windows трябва да е съществуващ файл (sys.executable тук е верен)
+    from pracing_mr import settings
+    p = settings.exe_path()
+    assert p.is_file()
+    assert p.resolve() == Path(sys.executable).resolve()
