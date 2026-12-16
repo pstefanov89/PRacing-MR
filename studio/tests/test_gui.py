@@ -690,3 +690,29 @@ def test_export_writes_the_preview_in_mm(window, tmp_path, ext):
 
 def test_export_without_a_model(window, tmp_path):
     assert not window.on_export_model(str(tmp_path / "x.obj")) and "No model" in window.model_state.text()
+
+
+def test_key_hints_follow_the_controls(tmp_path, monkeypatch):
+    # 17.12 (бъг от потребителя): overlay-ът е сменен на Ctrl+F8, а в Cockpit -> Position пишеше Ctrl+F12.
+    # Текстовете се четат от bindings.txt при старта и се сменят веднага от Controls; „Reset all keys“ ги връща.
+    from pracing_mr import bindings
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    keys = dict(bindings.DEFAULTS, overlay="ctrl+F8", recenter="ctrl+N")
+    bindings.save(keys, settings.bindings_path())  # сменено по-рано, Studio пуснато след това
+    app = QApplication.instance() or QApplication([])
+    win = MainWindow(StudioSettings(), Engine(StudioSettings(), block=shm.SharedBlock(), api=FakeApi()),
+                     settings_path=tmp_path / "studio.json")
+    try:
+        text = win.overlay_hint_label.text()
+        assert "Ctrl+F8 opens the overlay, Ctrl+arrows choose" in text and "F12" not in text
+        assert "(Ctrl+F8)" in win.recenter_hint_label.text() and "Ctrl+N." in win.recenter_hint_label.text()
+        win.bindings_tab.set_key("overlay", "alt+F9")
+        assert "Alt+F9 opens the overlay" in win.overlay_hint_label.text()
+        win.bindings_tab.set_key("menu_left", "PageUp")  # стрелките вече не са еднакви: изброени
+        assert "Ctrl+Up / Ctrl+Down / PageUp / Ctrl+Right" in win.overlay_hint_label.text()
+        win.bindings_tab.reset_keys()
+        assert "Ctrl+F12 opens the overlay, Ctrl+arrows" in win.overlay_hint_label.text()
+        assert bindings.load(settings.bindings_path()) == bindings.DEFAULTS
+    finally:
+        win.close()
+        app.processEvents()

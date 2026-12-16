@@ -18,8 +18,8 @@ from PySide6.QtWidgets import (QAbstractSpinBox, QApplication, QButtonGroup, QCh
                                QMainWindow, QProgressBar, QPushButton, QScrollArea, QSlider, QSpinBox, QStackedWidget,
                                QVBoxLayout, QWidget)
 
-from . import (__version__, game_state, hands, joystick, layer_install, layer_order, layer_quality, model_history,
-               model_import, placement, settings, shm, theme, updates, wheel_mesh)
+from . import (__version__, bindings, game_state, hands, joystick, layer_install, layer_order, layer_quality,
+               model_history, model_import, placement, settings, shm, theme, updates, wheel_mesh)
 from .bindings_tab import BindingsTab
 from .cockpit import CockpitPage, ObjectPanel, OBJECTS, section, soon_panel
 from .engine import Engine
@@ -29,9 +29,37 @@ from .settings import StudioSettings
 
 KEY_COLOR = QColor(128, 0, 128)
 # 14.12: местенето е само от overlay-а в играта (бутоните и клавишите за местене са махнати)
-OVERLAY_HINT = ("Adjust the wheel in the game: Ctrl+F12 opens the overlay, Ctrl+arrows choose and change "
-                "(Shift for finer steps). The keys, and buttons on the wheel or a button box, are set on the Controls "
-                "page.")
+# 17.12: клавишите в текста са от bindings.txt (бъг: сменен на Ctrl+F8, а тук пишеше Ctrl+F12)
+def combo_text(combo: str) -> str:
+    return "(no key)" if combo == "none" else combo.replace("ctrl+", "Ctrl+").replace("alt+", "Alt+")
+
+
+def key_text(keys: dict, action: str) -> str:
+    return combo_text(keys.get(action) or bindings.DEFAULTS[action])
+
+
+def arrows_text(keys: dict) -> str:
+    """„Ctrl+arrows“, ако стрелките на overlay-а са с един и същ модификатор; иначе всяка поотделно."""
+    names = ("menu_up", "menu_down", "menu_left", "menu_right")
+    combos = [keys.get(n, bindings.DEFAULTS[n]) for n in names]
+    prefixes = {c.rsplit("+", 1)[0] if "+" in c else "" for c in combos}
+    if [c.rsplit("+", 1)[-1] for c in combos] == ["Up", "Down", "Left", "Right"] and len(prefixes) == 1:
+        p = prefixes.pop()
+        return combo_text(p + "+arrows") if p else "the arrows"
+    return " / ".join(key_text(keys, n) for n in names)
+
+
+def overlay_hint(keys: dict) -> str:
+    return (f"Adjust the wheel in the game: {key_text(keys, 'overlay')} opens the overlay, {arrows_text(keys)} "
+            "choose and change (Shift for finer steps). The keys, and buttons on the wheel or a button box, are set "
+            "on the Controls page.")
+
+
+def recenter_hint(keys: dict) -> str:
+    return (f"Put the model on your wheel with the overlay in the game ({key_text(keys, 'overlay')}). After that, "
+            "recenter the headset (hold the Meta button) from your driving position, the same as for the game: the "
+            "wheel moves with the cockpit and stays in place, also after the headset was taken off. "
+            f"Recenter (wheel back to your seat): {key_text(keys, 'recenter')}.")
 SMOOTH_MAX_MM = 4.0   # 11.12: 100 % изглаждане; над ~3-4 мм крайният модел не се променя (опростяването на 3 мм)
 NO_POSE = "No position yet: start the game and the model is put in front of you; then adjust it in the overlay."
 
@@ -1178,16 +1206,23 @@ class MainWindow(QMainWindow):
         self.pose_label.setWordWrap(True)
         self.pose_label.setStyleSheet('font-family: "JetBrains Mono", Consolas, monospace;')
         box.body.addWidget(self.pose_label)
-        box.body.addWidget(theme.hint(OVERLAY_HINT))
+        self.overlay_hint_label = theme.hint("")
+        box.body.addWidget(self.overlay_hint_label)
 
         # 10.12: рецентриране като в играта (layer seat.h); 11.12: рецентрирането на очилата (Meta) мести волана
         # заедно с кокпита, слоят не го компенсира
         rc = theme.Card("Recenter")
-        rc.body.addWidget(theme.hint(
-            "Put the model on your wheel with the overlay in the game (Ctrl+F12). After that, recenter the headset "
-            "(hold the Meta button) from your driving position, the same as for the game: the wheel moves with the cockpit and stays in place, also "
-            "after the headset was taken off."))
+        self.recenter_hint_label = theme.hint("")
+        rc.body.addWidget(self.recenter_hint_label)
+        self.refresh_key_hints()
         return section(rc, box)
+
+    def refresh_key_hints(self) -> None:
+        """Текстовете с клавиши: от bindings.txt (вика се и от Controls при смяна)."""
+        keys = bindings.load(settings.bindings_path())
+        if hasattr(self, "overlay_hint_label"):
+            self.overlay_hint_label.setText(overlay_hint(keys))
+            self.recenter_hint_label.setText(recenter_hint(keys))
 
     def reload_pose(self) -> None:
         path = settings.wheel_pose_path()

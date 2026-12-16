@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 from PySide6.QtCore import Qt, QTimer
-from PySide6.QtWidgets import (QDialog, QGridLayout, QLabel, QPushButton, QScrollArea, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QDialog, QGridLayout, QHBoxLayout, QLabel, QPushButton, QScrollArea, QVBoxLayout,
+                               QWidget)
 
 from . import bindings, settings, theme
 from .bindings import ButtonBinding
@@ -85,7 +86,13 @@ class BindingsTab(QWidget):
         hint = theme.hint("Keys work in the game without focus (Shift = finer moves). Buttons on the wheel or a "
                           "button box work while Studio is running. Click the cell in a row, then press the key or "
                           "button.")
-        outer.addWidget(hint)
+        top = QHBoxLayout()
+        top.addWidget(hint, 1)
+        # 17.12: на видно място (беше под списъка и не се забелязваше)
+        defaults = theme.button("Reset all keys to default")
+        defaults.clicked.connect(self.reset_keys)
+        top.addWidget(defaults)
+        outer.addLayout(top)
         grid_host = QWidget()
         g = QGridLayout(grid_host)
         g.addWidget(theme.caption("Action"), 0, 0)
@@ -112,9 +119,6 @@ class BindingsTab(QWidget):
         scroll.setWidgetResizable(True)
         scroll.setWidget(grid_host)
         outer.addWidget(scroll, 1)
-        defaults = theme.button("Default keys")
-        defaults.clicked.connect(self.reset_keys)
-        outer.addWidget(defaults)
         self.capture_label = QLabel()
         outer.addWidget(self.capture_label)
         self.capture_timer = QTimer(self)
@@ -129,6 +133,8 @@ class BindingsTab(QWidget):
             self.key_buttons[name].setText(combo_label(self.keys.get(name, "none")))
             b = pads.get(name)
             self.pad_buttons[name].setText(b.label() if b else "—")
+        if hasattr(self.win, "refresh_key_hints"):
+            self.win.refresh_key_hints()  # текстовете в другите страници (Cockpit) с новите клавиши
 
     # --- клавиши ---
 
