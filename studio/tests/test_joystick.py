@@ -73,13 +73,6 @@ def test_source_reads_axis_and_unplug():
         joystick.JoystickSource(dev, "Q", api)
 
 
-def test_simulated_source_range():
-    sim = joystick.SimulatedSource(lock_deg=900, amplitude_deg=90, period_s=4)
-    assert sim.raw_at(0) == pytest.approx(32767.5)
-    # четвърт период = +90 градуса = 90/900 от обхвата над центъра
-    assert sim.raw_at(1.0) == pytest.approx(32767.5 + 6553.5)
-
-
 @pytest.mark.skipif(sys.platform != "win32", reason="winmm only on Windows")
 def test_real_winmm_does_not_crash():
     # Истинският API: на машина без волан връща празен списък, но не гърми

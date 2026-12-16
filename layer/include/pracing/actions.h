@@ -22,8 +22,9 @@ enum Action {
   // при отворен overlay. Битовете в ShmBlock::actions са по този ред (Studio и слоят са от една версия).
   kActOverlay, kActMenuUp, kActMenuDown, kActMenuLeft, kActMenuRight,
   kActMenuSelect,  // 15.12: натиска бутона на реда (Save, Load, Recenter, ...)
-  kActReload, kActHandsToggle, kActHandsMarginLess, kActHandsMarginMore, kActHandsMode,
-  kActPause, kActBorder,
+  // 16.12: махнати reload, hands_margin_less/more, hands_mode (запасът и видът на ръцете са в overlay-а) и border
+  // (черната рамка е автоматична: само където играта рисува по-тясно поле)
+  kActHandsToggle, kActPause,
   kActRecenter,  // 10.12: воланът при седалката (seat.h)
   kActionCount
 };
@@ -53,10 +54,8 @@ inline const ActionInfo* ActionTable() {
       {"overlay", {true, false, vk::kF1 + 11}},     {"menu_up", {true, false, vk::kUp}},
       {"menu_down", {true, false, vk::kDown}},      {"menu_left", {true, false, vk::kLeft}},
       {"menu_right", {true, false, vk::kRight}},     {"menu_select", {true, false, vk::kReturn}},
-      {"reload", {true, true, 'R'}},                 {"hands_toggle", {true, true, 'H'}},
-      {"hands_margin_less", {true, true, vk::kOem4}}, {"hands_margin_more", {true, true, vk::kOem6}},
-      {"hands_mode", {true, true, 'V'}},             {"pause", {true, true, 'P'}},
-      {"border", {true, true, 'B'}},               {"recenter", {true, true, vk::kSpace}},
+      {"hands_toggle", {true, true, 'H'}},          {"pause", {true, true, 'P'}},
+      {"recenter", {true, true, vk::kSpace}},
   };
   return t;
 }

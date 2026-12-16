@@ -11,7 +11,7 @@ def test_roundtrip_and_defaults(tmp_path):
     path = tmp_path / "studio.json"
     assert StudioSettings.load(path) == StudioSettings()  # липсващ файл -> подразбиране
     s = StudioSettings()
-    s.steering.source = "joy"
+    s.steering.device_name = "FANATEC Wheel"
     s.steering.lock_deg = 1080
     s.model.size_mm = 312
     s.model.path = "C:/модели/волан.glb"

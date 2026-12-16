@@ -22,14 +22,20 @@
 //                        слоя и после всеки frame вика xrSyncActions през слоя; печата
 //                        "appinput attach=.. sets=.. touch_bindings=.." (какво е стигнало до runtime-а)
 //   quit              -> затваря сесията и инстанцията, печата "bye"
+// HARNESS_D3D12=1 (16.12): играта е D3D12 (като AC EVO): XR_KHR_D3D12_enable, D3D12 устройство и опашка в сесията,
+// swapchain-ите са D3D12 ресурси. Стендът сам ги чете/пише през свой D3D11On12 (същите команди и проверки).
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
 #include <d3d11.h>
+#include <d3d12.h>
+#include <d3d11on12.h>
+#include <dxgi1_4.h>
 #include <wrl/client.h>
 
 #define XR_USE_PLATFORM_WIN32
 #define XR_USE_GRAPHICS_API_D3D11
+#define XR_USE_GRAPHICS_API_D3D12
 #include <openxr/openxr.h>
 #include <openxr/openxr_loader_negotiation.h>
 #include <openxr/openxr_platform.h>
@@ -72,9 +78,28 @@ const XrSession kSession = reinterpret_cast<XrSession>(0x2000);
 
 ComPtr<ID3D11Device> g_device;
 ComPtr<ID3D11DeviceContext> g_ctx;
+bool g_d3d12 = false;                 // HARNESS_D3D12=1
+ComPtr<ID3D12Device> g_d12;
+ComPtr<ID3D12CommandQueue> g_queue;
+ComPtr<ID3D11On12Device> g_on12;      // g_device е D3D11On12 върху g_d12/g_queue
+
+// D3D12: обвитата текстура е на D3D11 само докато този обект живее (после Flush към опашката)
+struct Hold {
+  ID3D11Resource* r = nullptr;
+  explicit Hold(ID3D11Texture2D* t) : r(t) {
+    if (g_d3d12 && r) g_on12->AcquireWrappedResources(&r, 1);
+  }
+  ~Hold() {
+    if (g_d3d12 && r) {
+      g_on12->ReleaseWrappedResources(&r, 1);
+      g_ctx->Flush();
+    }
+  }
+};
 
 struct FakeSwapchain {
-  std::vector<ComPtr<ID3D11Texture2D>> images;
+  std::vector<ComPtr<ID3D11Texture2D>> images;  // D3D12: обвивките на res12
+  std::vector<ComPtr<ID3D12Resource>> res12;
   int width = 0, height = 0;  // както ги е поискал слоят (layer.txt scale)
   uint32_t acquired = 0, released = 0;
 };
@@ -304,7 +329,31 @@ XrResult XRAPI_CALL Rt_CreateSwapchain(XrSession, const XrSwapchainCreateInfo* c
     d.SampleDesc.Count = 1;
     d.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
     ComPtr<ID3D11Texture2D> t;
-    if (FAILED(g_device->CreateTexture2D(&d, nullptr, &t))) return XR_ERROR_RUNTIME_FAILURE;
+    if (g_d3d12) {
+      // като runtime с D3D12: ресурс в RENDER_TARGET (така го взима и връща приложението)
+      D3D12_HEAP_PROPERTIES hp{D3D12_HEAP_TYPE_DEFAULT};
+      D3D12_RESOURCE_DESC rd{};
+      rd.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+      rd.Width = ci->width;
+      rd.Height = ci->height;
+      rd.DepthOrArraySize = 1;
+      rd.MipLevels = 1;
+      rd.Format = DXGI_FORMAT_R8G8B8A8_TYPELESS;
+      rd.SampleDesc.Count = 1;
+      rd.Flags = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
+      ComPtr<ID3D12Resource> res;
+      if (FAILED(g_d12->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &rd, D3D12_RESOURCE_STATE_RENDER_TARGET,
+                                                nullptr, IID_PPV_ARGS(&res))))
+        return XR_ERROR_RUNTIME_FAILURE;
+      D3D11_RESOURCE_FLAGS rf{};
+      rf.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+      if (FAILED(g_on12->CreateWrappedResource(res.Get(), &rf, D3D12_RESOURCE_STATE_RENDER_TARGET,
+                                               D3D12_RESOURCE_STATE_RENDER_TARGET, IID_PPV_ARGS(&t))))
+        return XR_ERROR_RUNTIME_FAILURE;
+      f.res12.push_back(res);
+    } else if (FAILED(g_device->CreateTexture2D(&d, nullptr, &t))) {
+      return XR_ERROR_RUNTIME_FAILURE;
+    }
     f.images.push_back(t);
   }
   uint64_t h = g_next_handle++;
@@ -320,6 +369,15 @@ XrResult XRAPI_CALL Rt_EnumerateSwapchainImages(XrSwapchain sc, uint32_t cap, ui
                                                 XrSwapchainImageBaseHeader* images) {
   FakeSwapchain& f = g_swapchains.at(reinterpret_cast<uint64_t>(sc));
   *n = static_cast<uint32_t>(f.images.size());
+  if (!images || !cap) return XR_SUCCESS;
+  // типът на структурата трябва да е за графиката на сесията (иначе слой/игра грешат)
+  const XrStructureType want = g_d3d12 ? XR_TYPE_SWAPCHAIN_IMAGE_D3D12_KHR : XR_TYPE_SWAPCHAIN_IMAGE_D3D11_KHR;
+  if (images->type != want) return XR_ERROR_VALIDATION_FAILURE;
+  if (g_d3d12) {
+    auto* d3d = reinterpret_cast<XrSwapchainImageD3D12KHR*>(images);
+    for (uint32_t i = 0; i < cap && i < *n; ++i) d3d[i].texture = f.res12[i].Get();
+    return XR_SUCCESS;
+  }
   auto* d3d = reinterpret_cast<XrSwapchainImageD3D11KHR*>(images);
   for (uint32_t i = 0; i < cap && i < *n; ++i) d3d[i].texture = f.images[i].Get();
   return XR_SUCCESS;
@@ -439,7 +497,10 @@ bool ReadPixel(XrSwapchain sc, int x, int y, uint8_t rgba[4]) {
   ComPtr<ID3D11Texture2D> staging;
   if (FAILED(g_device->CreateTexture2D(&d, nullptr, &staging))) return false;
   D3D11_BOX box{static_cast<UINT>(x), static_cast<UINT>(y), 0, static_cast<UINT>(x) + 1, static_cast<UINT>(y) + 1, 1};
-  g_ctx->CopySubresourceRegion(staging.Get(), 0, 0, 0, 0, tex, 0, &box);
+  {
+    Hold hold(tex);
+    g_ctx->CopySubresourceRegion(staging.Get(), 0, 0, 0, 0, tex, 0, &box);
+  }
   D3D11_MAPPED_SUBRESOURCE m;
   if (FAILED(g_ctx->Map(staging.Get(), 0, D3D11_MAP_READ, 0, &m))) return false;
   std::memcpy(rgba, m.pData, 4);
@@ -462,7 +523,10 @@ bool DumpEye(XrSwapchain sc, const std::string& path) {
   d.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
   ComPtr<ID3D11Texture2D> staging;
   if (FAILED(g_device->CreateTexture2D(&d, nullptr, &staging))) return false;
-  g_ctx->CopyResource(staging.Get(), it->second.images[it->second.released].Get());
+  {
+    Hold hold(it->second.images[it->second.released].Get());
+    g_ctx->CopyResource(staging.Get(), hold.r);
+  }
   D3D11_MAPPED_SUBRESOURCE m;
   if (FAILED(g_ctx->Map(staging.Get(), 0, D3D11_MAP_READ, 0, &m))) return false;
   FILE* f = nullptr;
@@ -480,6 +544,27 @@ bool DumpEye(XrSwapchain sc, const std::string& path) {
   return true;
 }
 
+// Като игра: изображенията на swapchain-а през слоя (D3D11 или D3D12 структури според сесията); стендът рисува в
+// тях през своите D3D11 текстури (при D3D12: обвивките на същите ресурси).
+std::vector<ID3D11Texture2D*> AppImages(PFN_xrEnumerateSwapchainImages enum_images, XrSwapchain sc) {
+  std::vector<ID3D11Texture2D*> out;
+  uint32_t n = 0;
+  if (XR_FAILED(enum_images(sc, 0, &n, nullptr)) || n == 0) return out;
+  const FakeSwapchain& f = g_swapchains.at(reinterpret_cast<uint64_t>(sc));
+  if (g_d3d12) {
+    std::vector<XrSwapchainImageD3D12KHR> imgs(n, {XR_TYPE_SWAPCHAIN_IMAGE_D3D12_KHR});
+    if (XR_FAILED(enum_images(sc, n, &n, reinterpret_cast<XrSwapchainImageBaseHeader*>(imgs.data())))) return out;
+    for (uint32_t i = 0; i < n; ++i)
+      for (size_t k = 0; k < f.res12.size(); ++k)
+        if (f.res12[k].Get() == imgs[i].texture) out.push_back(f.images[k].Get());
+    return out;
+  }
+  std::vector<XrSwapchainImageD3D11KHR> imgs(n, {XR_TYPE_SWAPCHAIN_IMAGE_D3D11_KHR});
+  if (XR_FAILED(enum_images(sc, n, &n, reinterpret_cast<XrSwapchainImageBaseHeader*>(imgs.data())))) return out;
+  for (auto& i : imgs) out.push_back(i.texture);
+  return out;
+}
+
 int Fail(const char* what) {
   std::printf("error %s\n", what);
   std::fflush(stdout);
@@ -493,11 +578,34 @@ int main(int argc, char** argv) {
   LoadEyeFov();
 
   D3D_FEATURE_LEVEL fl = D3D_FEATURE_LEVEL_11_0;
-  HRESULT hr = D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, 0, &fl, 1, D3D11_SDK_VERSION, &g_device,
-                                 nullptr, &g_ctx);
-  if (FAILED(hr))
-    hr = D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, &fl, 1, D3D11_SDK_VERSION, &g_device, nullptr,
-                           &g_ctx);
+  {
+    char* env = nullptr;
+    size_t len = 0;
+    g_d3d12 = _dupenv_s(&env, &len, "HARNESS_D3D12") == 0 && env && env[0] == '1';
+    std::free(env);
+  }
+  HRESULT hr = E_FAIL;
+  if (g_d3d12) {
+    hr = D3D12CreateDevice(nullptr, D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(&g_d12));
+    if (FAILED(hr)) {  // без GPU: WARP
+      ComPtr<IDXGIFactory4> factory;
+      ComPtr<IDXGIAdapter> warp;
+      if (SUCCEEDED(CreateDXGIFactory1(IID_PPV_ARGS(&factory))) && SUCCEEDED(factory->EnumWarpAdapter(IID_PPV_ARGS(&warp))))
+        hr = D3D12CreateDevice(warp.Get(), D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(&g_d12));
+    }
+    if (FAILED(hr)) return Fail("d3d12");
+    D3D12_COMMAND_QUEUE_DESC qd{D3D12_COMMAND_LIST_TYPE_DIRECT};
+    if (FAILED(g_d12->CreateCommandQueue(&qd, IID_PPV_ARGS(&g_queue)))) return Fail("d3d12-queue");
+    IUnknown* queues[] = {g_queue.Get()};
+    hr = D3D11On12CreateDevice(g_d12.Get(), 0, &fl, 1, queues, 1, 0, &g_device, &g_ctx, nullptr);
+    if (FAILED(hr) || FAILED(g_device.As(&g_on12))) return Fail("d3d11on12");
+  } else {
+    hr = D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, 0, &fl, 1, D3D11_SDK_VERSION, &g_device,
+                           nullptr, &g_ctx);
+    if (FAILED(hr))
+      hr = D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, &fl, 1, D3D11_SDK_VERSION, &g_device, nullptr,
+                             &g_ctx);
+  }
   if (FAILED(hr)) return Fail("d3d11");
 
   HMODULE dll = LoadLibraryA(argv[1]);
@@ -521,7 +629,8 @@ int main(int argc, char** argv) {
   XrApiLayerCreateInfo lci{XR_LOADER_INTERFACE_STRUCT_API_LAYER_CREATE_INFO, XR_API_LAYER_CREATE_INFO_STRUCT_VERSION,
                            sizeof(XrApiLayerCreateInfo)};
   lci.nextInfo = &next;
-  const char* exts[] = {XR_KHR_D3D11_ENABLE_EXTENSION_NAME, XR_EXT_EYE_GAZE_INTERACTION_EXTENSION_NAME};
+  const char* exts[] = {g_d3d12 ? XR_KHR_D3D12_ENABLE_EXTENSION_NAME : XR_KHR_D3D11_ENABLE_EXTENSION_NAME,
+                        XR_EXT_EYE_GAZE_INTERACTION_EXTENSION_NAME};
   XrInstanceCreateInfo ici{XR_TYPE_INSTANCE_CREATE_INFO};
   std::strcpy(ici.applicationInfo.applicationName, "PRacing harness");
   std::strcpy(ici.applicationInfo.engineName, "harness");
@@ -553,15 +662,18 @@ int main(int argc, char** argv) {
   auto release_image = reinterpret_cast<PFN_xrReleaseSwapchainImage>(get("xrReleaseSwapchainImage"));
   uint32_t app_w = 0, app_h = 0;  // от appviews
   XrSwapchain app_sc = XR_NULL_HANDLE;
-  std::vector<XrSwapchainImageD3D11KHR> app_images;
+  std::vector<ID3D11Texture2D*> app_images;
   // Куките трябва да са на слоя, не на runtime-а
   if (reinterpret_cast<PFN_xrVoidFunction>(end_frame) == reinterpret_cast<PFN_xrVoidFunction>(&Rt_EndFrame))
     return Fail("end-frame-not-hooked");
 
   XrGraphicsBindingD3D11KHR binding{XR_TYPE_GRAPHICS_BINDING_D3D11_KHR};
   binding.device = g_device.Get();
+  XrGraphicsBindingD3D12KHR binding12{XR_TYPE_GRAPHICS_BINDING_D3D12_KHR};
+  binding12.device = g_d12.Get();
+  binding12.queue = g_queue.Get();
   XrSessionCreateInfo sci{XR_TYPE_SESSION_CREATE_INFO};
-  sci.next = &binding;
+  sci.next = g_d3d12 ? static_cast<const void*>(&binding12) : static_cast<const void*>(&binding);
   sci.systemId = 1;
   XrSession session;
   if (XR_FAILED(create_session(instance, &sci, &session))) return Fail("create-session");
@@ -677,7 +789,7 @@ int main(int argc, char** argv) {
       // лявото око взима ДЯСНАТА половина (imageRect x = w), дясното — лявата: проверка, че се спазва imageRect
       bool ok = app_w > 0;
       XrSwapchain sbs = XR_NULL_HANDLE;
-      std::vector<XrSwapchainImageD3D11KHR> imgs;
+      std::vector<ID3D11Texture2D*> imgs;
       if (ok) {
         XrSwapchainCreateInfo ci{XR_TYPE_SWAPCHAIN_CREATE_INFO};
         ci.usageFlags = XR_SWAPCHAIN_USAGE_COLOR_ATTACHMENT_BIT;
@@ -686,12 +798,9 @@ int main(int argc, char** argv) {
         ci.width = app_w * 2;
         ci.height = app_h;
         ci.faceCount = ci.arraySize = ci.mipCount = 1;
-        uint32_t n = 0;
-        ok = XR_SUCCEEDED(create_swapchain(session, &ci, &sbs)) && XR_SUCCEEDED(enum_images(sbs, 0, &n, nullptr));
-        if (ok) {
-          imgs.assign(n, {XR_TYPE_SWAPCHAIN_IMAGE_D3D11_KHR});
-          ok = XR_SUCCEEDED(enum_images(sbs, n, &n, reinterpret_cast<XrSwapchainImageBaseHeader*>(imgs.data())));
-        }
+        ok = XR_SUCCEEDED(create_swapchain(session, &ci, &sbs));
+        if (ok) imgs = AppImages(enum_images, sbs);
+        ok = ok && !imgs.empty();
       }
       uint32_t idx = 0;
       if (ok) ok = XR_SUCCEEDED(acquire_image(sbs, nullptr, &idx));
@@ -705,7 +814,10 @@ int main(int argc, char** argv) {
             p[2] = 0;
             p[3] = 255;
           }
-        g_ctx->UpdateSubresource(imgs[idx].texture, 0, nullptr, px.data(), app_w * 2 * 4, 0);
+        {
+          Hold hold(imgs[idx]);
+          g_ctx->UpdateSubresource(imgs[idx], 0, nullptr, px.data(), app_w * 2 * 4, 0);
+        }
         XrSwapchainImageReleaseInfo ri{XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
         release_image(sbs, &ri);
         for (int e = 0; e < 2; ++e) {
@@ -752,22 +864,19 @@ int main(int argc, char** argv) {
         ci.width = app_w;
         ci.height = app_h;
         ci.faceCount = ci.arraySize = ci.mipCount = 1;
-        uint32_t n = 0;
-        ok = XR_SUCCEEDED(create_swapchain(session, &ci, &app_sc)) &&
-             XR_SUCCEEDED(enum_images(app_sc, 0, &n, nullptr)) && n > 0;
-        if (ok) {
-          app_images.assign(n, {XR_TYPE_SWAPCHAIN_IMAGE_D3D11_KHR});
-          ok = XR_SUCCEEDED(enum_images(app_sc, n, &n, reinterpret_cast<XrSwapchainImageBaseHeader*>(app_images.data())));
-        }
+        ok = XR_SUCCEEDED(create_swapchain(session, &ci, &app_sc));
+        if (ok) app_images = AppImages(enum_images, app_sc);
+        ok = ok && !app_images.empty();
       }
       uint32_t idx = 0;
       if (ok) ok = XR_SUCCEEDED(acquire_image(app_sc, nullptr, &idx));
+      Hold hold(ok && idx < app_images.size() ? app_images[idx] : nullptr);
       if (ok) {
         D3D11_RENDER_TARGET_VIEW_DESC rd{};
         rd.Format = DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
         rd.ViewDimension = D3D11_RTV_DIMENSION_TEXTURE2D;
         ComPtr<ID3D11RenderTargetView> rtv;
-        ok = SUCCEEDED(g_device->CreateRenderTargetView(app_images[idx].texture, &rd, &rtv));
+        ok = SUCCEEDED(g_device->CreateRenderTargetView(app_images[idx], &rd, &rtv));
         if (ok) g_ctx->ClearRenderTargetView(rtv.Get(), rgb);
         float low[3];
         if (ok && rgb[0] < 0) {
@@ -780,7 +889,7 @@ int main(int argc, char** argv) {
               p[0] = p[1] = p[2] = v;
               p[3] = 255;
             }
-          g_ctx->UpdateSubresource(app_images[idx].texture, 0, nullptr, px.data(), app_w * 4, 0);
+          g_ctx->UpdateSubresource(app_images[idx], 0, nullptr, px.data(), app_w * 4, 0);
         } else if (ok && (in >> low[0] >> low[1] >> low[2])) {
           // долната половина в друг цвят (байтове 0/255: еднакви в sRGB и линейно): проверка, че не е обърната;
           // с "cols" след цвета: дясната половина (средата по x)
@@ -794,7 +903,7 @@ int main(int argc, char** argv) {
             px[i + 3] = 255;
           }
           D3D11_BOX box{x0, y0, 0, app_w, app_h, 1};
-          g_ctx->UpdateSubresource(app_images[idx].texture, 0, &box, px.data(), (app_w - x0) * 4, 0);
+          g_ctx->UpdateSubresource(app_images[idx], 0, &box, px.data(), (app_w - x0) * 4, 0);
         }
         XrSwapchainImageReleaseInfo ri{XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
         if (cmd == "appimage") release_image(app_sc, &ri);  // през слоя, както истинска игра
@@ -972,5 +1081,18 @@ int main(int argc, char** argv) {
   destroy_instance(instance);
   std::printf("bye live_trackers=%d\n", g_live_trackers);
   std::fflush(stdout);
+  // 16.12: D3D12 ресурсите (и обвивките им) изрично, преди устройствата; иначе статичните деструктори при изхода
+  // ги рушат в произволен ред и процесът виси (видяно с HARNESS_D3D12=1 след swapchain на играта).
+  app_images.clear();
+  g_swapchains.clear();
+  if (g_ctx) {
+    g_ctx->ClearState();
+    g_ctx->Flush();
+  }
+  g_on12.Reset();
+  g_ctx.Reset();
+  g_device.Reset();
+  g_queue.Reset();
+  g_d12.Reset();
   return 0;
 }

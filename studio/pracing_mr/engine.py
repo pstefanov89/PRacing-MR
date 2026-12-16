@@ -17,7 +17,7 @@ from .steering import SteeringCalibration
 
 @dataclass
 class EngineState:
-    source: str = "none"  # "sim", име на устройството или "none"
+    source: str = "none"  # име на устройството или "none"
     connected: bool = False
     raw: float | None = None
     angle_deg: float = 0.0
@@ -39,7 +39,6 @@ class Engine:
         self._lock = threading.Lock()
         self._source = None
         self._devices = []
-        self._t0 = clock()
         self._thread: threading.Thread | None = None
         self._stop = threading.Event()
         self._rate_t = clock()
@@ -56,13 +55,9 @@ class Engine:
         st = self.settings.steering
         with self._lock:
             self._devices = joystick.list_devices(self.api) if self.api is not None else []
-            if st.source == "joy":
-                dev = joystick.find_device(self._devices, st.device_name, st.device_id)
-                self._source = joystick.JoystickSource(dev, st.axis, self.api) if dev else None
-                self.state.source = dev.name if dev else "none"
-            else:
-                self._source = joystick.SimulatedSource(st.lock_deg, st.sim_amplitude_deg, st.sim_period_s)
-                self.state.source = "sim"
+            dev = joystick.find_device(self._devices, st.device_name, st.device_id)
+            self._source = joystick.JoystickSource(dev, st.axis, self.api) if dev else None
+            self.state.source = dev.name if dev else "none"
 
     def calibration(self) -> SteeringCalibration:
         st = self.settings.steering
@@ -75,9 +70,6 @@ class Engine:
         src = self._source
         if src is None:
             return None
-        if isinstance(src, joystick.SimulatedSource):
-            # на пауза: t = 0 е центърът на синусоидата (воланът е прав)
-            return src.raw_at(0.0 if self.settings.steering.sim_paused else now - self._t0)
         return src.read_raw()
 
     GAME_POLL_S = 0.25  # колко често се пита играта дали си в колата
@@ -85,8 +77,7 @@ class Engine:
 
     def step(self, now: float | None = None) -> EngineState:
         now = self.clock() if now is None else now
-        st = self.settings.steering
-        if st.source == "joy" and not self.state.connected and now - self._retry_t >= self.RETRY_S:
+        if not self.state.connected and now - self._retry_t >= self.RETRY_S:
             self._retry_t = now
             self.reconfigure()  # извън _lock: reconfigure го взема сам
         with self._lock:

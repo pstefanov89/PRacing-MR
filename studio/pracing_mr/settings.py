@@ -130,14 +130,12 @@ class ModelSettings:
 
 @dataclass
 class SteeringSettings:
-    source: str = "sim"  # "sim" или "joy"
+    # 16.12: симулацията (синусоида без волан) е махната: източникът е винаги устройство; старите "source" и
+    # "sim_*" в studio.json се пропускат при четенето
     device_name: str = ""  # име на устройството (OEM); при смяна на номера се търси по име
     device_id: int = -1
     axis: str = "X"
     lock_deg: float = 900.0  # lock-to-lock, както е настроен в софтуера на базата
-    sim_amplitude_deg: float = 90.0
-    sim_period_s: float = 4.0
-    sim_paused: bool = False  # симулацията стои: воланът е прав (0 градуса)
 
 
 @dataclass

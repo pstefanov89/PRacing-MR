@@ -15,7 +15,9 @@ constexpr int kPanelWidth = 1000;
 constexpr float kPanelSpanX = 0.40f;  // само пропорцията е от значение: размерът и мястото са в PanelPlace (15.12)
 
 // Рисува панела: табовете, редовете и подсказката най-долу. out->span_x/span_y: половин размер в тангенти.
+// notice (17.12): надпис под редовете (напр. „PREVIEW · ... restart“); bright = оранжев фон (мига: слоят сменя
+// bright два пъти в секунда и рисува наново).
 bool DrawOverlayPanel(const OverlayMenu& menu, const std::vector<OverlayLine>& lines, const std::string& hint,
-                      HelmetImage* out);
+                      HelmetImage* out, const std::string& notice = "", bool bright = true);
 
 }  // namespace pracing

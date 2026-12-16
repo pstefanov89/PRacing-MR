@@ -6,11 +6,6 @@ menu_down alt+Down
 menu_left ctrl+Left
 menu_right ctrl+Right
 menu_select ctrl+Enter
-reload ctrl+alt+R
-hands_toggle ctrl+alt+H
-hands_margin_less ctrl+alt+[
-hands_margin_more ctrl+alt+]
-hands_mode ctrl+V
+hands_toggle ctrl+V
 pause none
-border alt+B
-recenter ctrl+alt+Space
+recenter alt+Space

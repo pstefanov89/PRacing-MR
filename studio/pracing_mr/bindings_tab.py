@@ -91,7 +91,8 @@ class BindingsTab(QWidget):
         g.addWidget(theme.caption("Action"), 0, 0)
         g.addWidget(theme.caption("Key"), 0, 1)
         g.addWidget(theme.caption("Button (wheel / box)"), 0, 2)
-        for row, (name, label, _default) in enumerate(bindings.ACTIONS, start=1):
+        shown = [a for a in bindings.ACTIONS if a[0] not in bindings.HIDDEN]
+        for row, (name, label, _default) in enumerate(shown, start=1):
             g.addWidget(QLabel(label), row, 0)
             kb = QPushButton()
             kb.clicked.connect(lambda _=False, n=name: self.capture_key(n))
@@ -124,7 +125,7 @@ class BindingsTab(QWidget):
 
     def refresh(self) -> None:
         pads = self.win.cfg.button_bindings()
-        for name in bindings.NAMES:
+        for name in self.key_buttons:
             self.key_buttons[name].setText(combo_label(self.keys.get(name, "none")))
             b = pads.get(name)
             self.pad_buttons[name].setText(b.label() if b else "—")

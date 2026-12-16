@@ -8,6 +8,9 @@
 // наляво/надясно сменя стойността (Shift: по-фино) или натиска бутона на реда. Най-горният ред са табовете
 // (Wheel, Hands; по-късно и другите обекти от Studio -> Cockpit). Само логиката и текстът на редовете: рисува се
 // в слоя (overlay_draw), тук е без OpenXR/D3D/Windows зависимост и се тества в test_layer.cpp.
+// 17.12 (потребителят): таб View: намаленото поле (fov.txt, като в Studio: 50 % = цялата половина) с преглед
+// (слоят рисува черно на новите граници, докато табът е отворен), резолюцията, която играта ще рисува, Save
+// (пише fov.txt; важи след рестарт на играта, резолюцията се избира при старта) и Undo (обратно към текущото).
 #pragma once
 #include <algorithm>
 #include <cmath>
@@ -16,6 +19,7 @@
 #include <string>
 #include <vector>
 
+#include "pracing/fov_crop.h"
 #include "pracing/wheel_pose.h"
 
 namespace pracing {
@@ -94,9 +98,23 @@ struct OverlayTarget {
   int* hand_mode = nullptr;  // 0 истинските ръце (ключ), 1 силует (HandMode в hand_mesh.h)
   float* hand_margin_m = nullptr;
   float min_margin_m = -0.01f, max_margin_m = 0.02f;
+  float* hand_finger_m = nullptr;  // 16.12: дължина на пръстите (HandStyle::finger_m)
+  float min_finger_m = -0.02f, max_finger_m = 0.01f;
   PanelPlace* panel = nullptr;
   bool has_saved = false;  // има записана поза (Save): Load я връща
+  // 17.12: таб View. fov_edit = прегледът (мени се тук), fov_running = с което играта е тръгнала, fov_file = какво
+  // пише в fov.txt. Резолюцията на око (ширина, височина; 0 = още не се знае) я смята слоят.
+  FovCrop* fov_edit = nullptr;
+  const FovCrop* fov_running = nullptr;
+  const FovCrop* fov_file = nullptr;
+  uint32_t res_full[2] = {0, 0}, res_now[2] = {0, 0}, res_edit[2] = {0, 0};
 };
+
+// Еднакви ли са страните на две намалявания (цветът и прозорецът не се гледат: overlay-ът не ги мени).
+inline bool SameCropSides(const FovCrop& a, const FovCrop& b) {
+  return std::fabs(a.outer - b.outer) < 1e-4f && std::fabs(a.inner - b.inner) < 1e-4f &&
+         std::fabs(a.up - b.up) < 1e-4f && std::fabs(a.down - b.down) < 1e-4f;
+}
 
 // Натиснатото в този кадър (с повторение при задържане, вж. RepeatKey в слоя)
 struct OverlayKeys {
@@ -117,13 +135,16 @@ enum OverlayChange : unsigned {
   kOvPanel = 32,      // мястото/видът на панела: да се запише
   kOvSave = 64,       // „Save“: текущата поза -> записаната
   kOvLoad = 128,      // „Load last saved“: записаната поза -> текущата
+  kOvFov = 256,       // прегледът на полето е сменен (още не е записан)
+  kOvFovSave = 512,   // „Save“ в таб View: прегледът -> fov.txt (важи след рестарт)
 };
 
 enum class OvRow {
   kTabs,
   kShowWheel, kSide, kHeight, kDistance, kTilt, kTurn, kWheelScale, kSave, kLoad, kRecenter, kPlaceFront,
-  kShowHands, kHandLook, kHandMargin,
+  kShowHands, kHandLook, kHandMargin, kHandFinger,
   kPanelSide, kPanelHeight, kPanelDistance, kPanelSize, kPanelOpacity, kPanelTimeout,
+  kFovOuter, kFovInner, kFovTop, kFovBottom, kFovResolution, kFovSave, kFovUndo,
 };
 
 struct OverlayLine {
@@ -134,13 +155,15 @@ struct OverlayLine {
 
 class OverlayMenu {
  public:
-  enum Tab { kTabWheel, kTabHands, kTabPanel, kTabCount };
+  enum Tab { kTabWheel, kTabHands, kTabView, kTabPanel, kTabCount };
 
   bool open = false;
   int tab = kTabWheel;
   int row = 1;  // индекс в Rows(); 0 = табовете
 
-  static const char* TabName(int t) { return t == kTabHands ? "Hands" : t == kTabPanel ? "Panel" : "Wheel"; }
+  static const char* TabName(int t) {
+    return t == kTabHands ? "Hands" : t == kTabView ? "View" : t == kTabPanel ? "Panel" : "Wheel";
+  }
 
   void Open() {
     open = true;
@@ -151,7 +174,11 @@ class OverlayMenu {
   void Toggle() { open ? Close() : Open(); }
 
   std::vector<OvRow> Rows() const {
-    if (tab == kTabHands) return {OvRow::kTabs, OvRow::kShowHands, OvRow::kHandLook, OvRow::kHandMargin};
+    if (tab == kTabHands)
+      return {OvRow::kTabs, OvRow::kShowHands, OvRow::kHandLook, OvRow::kHandMargin, OvRow::kHandFinger};
+    if (tab == kTabView)
+      return {OvRow::kTabs,      OvRow::kFovOuter,      OvRow::kFovInner, OvRow::kFovTop,
+              OvRow::kFovBottom, OvRow::kFovResolution, OvRow::kFovSave,  OvRow::kFovUndo};
     if (tab == kTabPanel)
       return {OvRow::kTabs,      OvRow::kPanelSide, OvRow::kPanelHeight, OvRow::kPanelDistance,
               OvRow::kPanelSize, OvRow::kPanelOpacity, OvRow::kPanelTimeout};
@@ -166,6 +193,22 @@ class OverlayMenu {
   static float StepDeg(bool fine) { return fine ? 0.2f : 1.0f; }
   static float StepScale(bool fine) { return fine ? 0.002f : 0.01f; }
   static float StepMargin(bool fine) { return fine ? 0.0005f : 0.001f; }
+  static float StepCrop(bool fine) { return fine ? 0.01f : 0.02f; }  // 1 % (Shift 0.5 %) в процентите на Studio
+
+  // Прегледът на полето се рисува само докато е отворен таб View
+  bool FovPreview() const { return open && tab == kTabView; }
+
+  // Мигащият надпис в таб View (празно = нищо за казване)
+  std::string Notice(const OverlayTarget& t) const {
+    if (tab != kTabView || !t.fov_edit || !t.fov_running) return "";
+    const bool now = SameCropSides(*t.fov_edit, *t.fov_running);
+    const bool saved = t.fov_file && SameCropSides(*t.fov_edit, *t.fov_file);
+    if (now && saved) return "";
+    if (now) return "Another cut is saved: it applies after a restart \u00B7 Save keeps this one";
+    std::string run = t.res_now[0] ? " (now " + Res(t.res_now) + ")" : "";
+    return saved ? "Saved \u00B7 restart the game to apply" + run
+                 : "PREVIEW \u00B7 Save, then restart the game to apply" + run;
+  }
 
   unsigned Apply(const OverlayKeys& k, OverlayTarget& t) {
     if (!open) return kOvNone;
@@ -176,7 +219,8 @@ class OverlayMenu {
     if (!dir && k.select) {  // Enter: бутоните и превключвателите (вкл./изкл., вид), не числата
       const OvRow r = Current();
       if (r == OvRow::kShowWheel || r == OvRow::kShowHands || r == OvRow::kHandLook || r == OvRow::kSave ||
-          r == OvRow::kLoad || r == OvRow::kRecenter || r == OvRow::kPlaceFront)
+          r == OvRow::kLoad || r == OvRow::kRecenter || r == OvRow::kPlaceFront || r == OvRow::kFovSave ||
+          r == OvRow::kFovUndo)
         dir = 1;
     }
     if (!dir) return kOvNone;
@@ -227,6 +271,35 @@ class OverlayMenu {
         *t.hand_margin_m =
             std::clamp(*t.hand_margin_m + StepMargin(k.fine) * dir, t.min_margin_m, t.max_margin_m);
         return kOvHands;
+      case OvRow::kHandFinger:
+        *t.hand_finger_m =
+            std::clamp(*t.hand_finger_m + StepMargin(k.fine) * dir, t.min_finger_m, t.max_finger_m);
+        return kOvHands;
+      case OvRow::kFovOuter:
+      case OvRow::kFovInner:
+      case OvRow::kFovTop:
+      case OvRow::kFovBottom: {
+        if (!t.fov_edit) return kOvNone;
+        FovCrop& c = *t.fov_edit;
+        float& v = Current() == OvRow::kFovOuter ? c.outer
+                   : Current() == OvRow::kFovInner ? c.inner
+                   : Current() == OvRow::kFovTop   ? c.up
+                                                   : c.down;
+        const float before = v;
+        v = std::clamp(std::round((v + StepCrop(k.fine) * dir) * 200.0f) / 200.0f, kMinFovCrop, 1.0f);
+        return v != before ? kOvFov : kOvNone;
+      }
+      case OvRow::kFovResolution:
+        return kOvNone;
+      case OvRow::kFovSave:
+        return t.fov_edit ? kOvFovSave : kOvNone;
+      case OvRow::kFovUndo: {
+        if (!t.fov_edit || !t.fov_running || SameCropSides(*t.fov_edit, *t.fov_running)) return kOvNone;
+        FovCrop& c = *t.fov_edit;
+        c.outer = t.fov_running->outer, c.inner = t.fov_running->inner;
+        c.up = t.fov_running->up, c.down = t.fov_running->down;
+        return kOvFov;
+      }
       case OvRow::kPanelSide:
       case OvRow::kPanelHeight:
       case OvRow::kPanelDistance:
@@ -278,6 +351,7 @@ class OverlayMenu {
         case OvRow::kShowHands: l = Line("Show the hands", *t.hands_visible ? "On" : "Off"); break;
         case OvRow::kHandLook: l = Line("Look", *t.hand_mode == 1 ? "Silhouette" : "Real (camera)"); break;
         case OvRow::kHandMargin: l = Line("Margin around the hands", Mm(*t.hand_margin_m, false)); break;
+        case OvRow::kHandFinger: l = Line("Finger length", Mm(*t.hand_finger_m, false)); break;
         case OvRow::kPanelSide: l = Line("Left / right", Deg(std::atan(t.panel->x) * 57.2957795f)); break;
         case OvRow::kPanelHeight: l = Line("Down / up", Deg(std::atan(t.panel->y) * 57.2957795f)); break;
         case OvRow::kPanelDistance: l = Line("Distance", M(t.panel->distance_m)); break;
@@ -286,6 +360,27 @@ class OverlayMenu {
         case OvRow::kPanelTimeout:
           l = Line("Close after", t.panel->timeout_s > 0 ? Secs(t.panel->timeout_s) : std::string("Off (never)"));
           break;
+        case OvRow::kFovOuter: l = Line("Outer (to the ear)", CropPct(t, &FovCrop::outer)); break;
+        case OvRow::kFovInner: l = Line("Inner (to the nose)", CropPct(t, &FovCrop::inner)); break;
+        case OvRow::kFovTop: l = Line("Top", CropPct(t, &FovCrop::up)); break;
+        case OvRow::kFovBottom: l = Line("Bottom", CropPct(t, &FovCrop::down)); break;
+        case OvRow::kFovResolution: {
+          std::string v = "start a race first";
+          if (t.res_edit[0] && t.res_full[0]) {
+            char b[24];
+            std::snprintf(b, sizeof(b), " \u00B7 %.0f %%",
+                          100.0 * t.res_edit[0] * t.res_edit[1] / (double(t.res_full[0]) * t.res_full[1]));
+            v = Res(t.res_edit) + b;
+          }
+          l = Line("Game renders per eye", v);
+          break;
+        }
+        case OvRow::kFovSave: l = Line("Save (applies after a restart)", "Save"), l.button = true; break;
+        case OvRow::kFovUndo: {
+          const bool diff = t.fov_edit && t.fov_running && !SameCropSides(*t.fov_edit, *t.fov_running);
+          l = Line("Back to what the game uses now", diff ? "Undo" : "Same"), l.button = diff;
+          break;
+        }
       }
       l.selected = static_cast<int>(i) == row;
       out.push_back(l);
@@ -301,6 +396,17 @@ class OverlayMenu {
     l.label = label;
     l.value = std::move(value);
     return l;
+  }
+  static std::string Res(const uint32_t r[2]) {
+    char b[40];
+    std::snprintf(b, sizeof(b), "%u \u00D7 %u", r[0], r[1]);
+    return b;
+  }
+  static std::string CropPct(const OverlayTarget& t, float FovCrop::*side) {
+    if (!t.fov_edit) return "-";
+    char b[24];
+    std::snprintf(b, sizeof(b), "%.1f %%", (*t.fov_edit).*side * 50.0f);
+    return b;
   }
   static std::string Secs(float s) {
     char b[24];

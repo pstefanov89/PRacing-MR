@@ -300,7 +300,7 @@ def test_studio_engine_drives_layer(setup):
 
     h, _ = setup
     cfg = StudioSettings()
-    cfg.steering.source, cfg.steering.device_name, cfg.steering.lock_deg = "joy", "Simagic Alpha", 180
+    cfg.steering.device_name, cfg.steering.lock_deg = "Simagic Alpha", 180
     api = FakeApi()
     api.positions[0]["X"] = 65535
     block = h.studio
@@ -365,6 +365,24 @@ def test_hands_drawn_finely_with_gaps(setup):
                      "right hand not tracked (xrLocateHandJointsEXT 0, isActive 0",
                      "left hand not tracked", "hands: margin 15.0 mm"]:
         assert expected in log, expected
+
+
+def test_shorter_fingers_from_hands_txt(setup):
+    # 16.12: „Finger length“ (hands.txt finger_mm): изрезката стърчеше пред пръстите. Точка 7 мм отвъд върха на
+    # показалеца по последната кост: с подразбиращото се (радиус 6 мм + запас 4 мм) е ключ, с -10 мм е празно;
+    # ставата преди върха си остава ключ.
+    h, data = setup
+    h.hand("right", HAND_C)
+    tip, dist = h.joint("right", 10), h.joint("right", 9)
+    d = [a - b for a, b in zip(tip, dist)]
+    n = sum(v * v for v in d) ** 0.5
+    beyond = tuple(t + v / n * 0.007 for t, v in zip(tip, d))
+    assert h.frame([beyond, dist])["colors"] == [KEY, KEY]
+    hands.save(hands.HandStyle(finger_mm=-10.0), data / "hands.txt")
+    h.sleep(700)
+    assert h.frame([beyond, dist])["colors"] == [CLEAR, KEY]
+    assert h.quit() == 0
+    assert "fingers -10.0 mm" in (data / "layer.log").read_text(encoding="utf-8")
 
 
 @pytest.mark.parametrize("edge", [None, 0, 6])
@@ -545,6 +563,70 @@ def test_fov_crop_composites_game_into_our_layer(tmp_path):
     log = (data / "layer.log").read_text(encoding="utf-8")
     assert "game image composited into our layer (384x358" in log
     assert "512x512 per eye" in log  # нашият слой: пълната резолюция на очите
+
+
+def test_d3d12_game_gets_the_wheel_and_the_composite(tmp_path):
+    # 16.12: AC EVO е D3D12 (само XR_KHR_D3D12_enable) и слоят оставаше пасивен. Сега рисува през D3D11On12 върху
+    # устройството и опашката на играта. Стендът като D3D12 игра: воланът в ключа, картината на играта (D3D12
+    # ресурс) композирана на мястото си, и процесът излиза (обвивките на картините ѝ се пускат със сесията; преди
+    # това стендът засядаше при изхода). Всички тестове тук минават и с HARNESS_D3D12=1 (пуснато на 16.12).
+    data, h = crop_setup(tmp_path, HARNESS_D3D12="1")
+    assert app_views(h)[0] == (384, 358)
+    assert h.cmd("appimage 0 1 0") == "ok"
+    f = h.frame([at_tangent(0.6, 0.5), at_tangent(0.85, 0.2), RIGHT])
+    assert f["ours"] and f["layers"] == 1
+    assert f["colors"] == [GREEN, BLACK, KEY]
+    assert h.cmd("appimage 1 0 0") == "ok"
+    assert h.frame([at_tangent(0.6, 0.5)])["colors"] == [RED]
+    assert h.quit() == 0
+    log = (data / "layer.log").read_text(encoding="utf-8")
+    assert "graphics: D3D12" in log and "D3D12 session: drawing through D3D11On12" in log
+
+
+def test_fov_crop_set_in_the_overlay_previews_saves_and_applies_after_restart(tmp_path):
+    # 17.12 (потребителят): полето се нагласява от overlay-а (таб View) с преглед: докато табът е отворен, слоят
+    # рисува черно на новите граници; Save пише fov.txt; играта получава новото поле чак при следващия старт.
+    # Тук: горе 0.70 -> 0.40 (15 натискания по 0.02). Точките са встрани от панела (той е около центъра).
+    from pracing_mr import bindings
+    data, h = crop_setup(tmp_path)
+    assert app_views(h)[0] == (384, 358)
+    bit = {n: 1 << bindings.NAMES.index(n)
+           for n in ("overlay", "menu_up", "menu_down", "menu_left", "menu_right", "menu_select")}
+    block = h.studio
+    top, mid, bottom = at_tangent(0.6, 0.5), at_tangent(0.6, 0.35), at_tangent(0.6, -0.5)
+    try:
+        write_angle(block, 0.0, mask=1)
+        h.sleep(1100)
+        assert h.cmd("appimage 0 1 0") == "ok"
+        assert h.frame([top, mid, bottom])["colors"] == [GREEN, GREEN, GREEN]
+        _press(h, block, bit["overlay"])
+        _press(h, block, bit["menu_up"])     # табовете
+        _press(h, block, bit["menu_right"])  # Hands
+        _press(h, block, bit["menu_right"])  # View
+        for _ in range(3):
+            _press(h, block, bit["menu_down"])  # Outer, Inner, Top
+        for _ in range(15):
+            _press(h, block, bit["menu_left"])
+        assert h.frame([top, mid, bottom])["colors"] == [BLACK, GREEN, GREEN]  # прегледът
+        assert fov_mod.load(data / "fov.txt").up == pytest.approx(0.70)  # без Save файлът е същият
+        for _ in range(3):
+            _press(h, block, bit["menu_down"])  # Bottom, резолюцията, Save
+        _press(h, block, bit["menu_select"])
+        saved = fov_mod.load(data / "fov.txt")
+        assert saved.up == pytest.approx(0.40) and saved.down == pytest.approx(0.70)
+        assert saved.outer == pytest.approx(0.75) and saved.inner == pytest.approx(0.75)
+        _press(h, block, bit["overlay"])  # затворен: без преглед, играта още е със старото поле
+        assert h.frame([top, mid, bottom])["colors"] == [GREEN, GREEN, GREEN]
+    finally:
+        block.close()
+    assert h.quit() == 0
+    log = (data / "layer.log").read_text(encoding="utf-8")
+    # резолюцията в прегледа: височината (0.40 + 0.70) / 2 от 512 = 282
+    assert "fov preview: outer 0.750 inner 0.750 up 0.400 down 0.700 -> 384x282 per eye" in log
+    assert "fov saved: outer 0.750 inner 0.750 up 0.400 down 0.700 (applies after the game restarts)" in log
+    h2 = Harness(tmp_path)  # „рестарт на играта“
+    assert app_views(h2)[0] == (384, 282)
+    assert h2.quit() == 0
 
 
 def test_fov_crop_without_composite_sends_game_layer(tmp_path):
@@ -1362,7 +1444,8 @@ def test_overlay_moves_the_wheel_and_is_drawn_on_top(setup):
         _press(h, block, bit["menu_down"])   # Recenter
         _press(h, block, bit["menu_down"])   # Start position: Reset
         _press(h, block, bit["menu_select"])
-        _press(h, block, bit["menu_down"])   # табовете: надясно -> Hands -> Panel
+        _press(h, block, bit["menu_down"])   # табовете: надясно -> Hands -> View (17.12) -> Panel
+        _press(h, block, bit["menu_right"])
         _press(h, block, bit["menu_right"])
         _press(h, block, bit["menu_right"])
         for _ in range(3):                   # -> Distance

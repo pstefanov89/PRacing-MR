@@ -275,6 +275,38 @@ int main(int argc, char** argv) {
   thin_t.clear();
   CHECK(AppendHand(thin_t, hand, thin) > 0);
   CHECK(covered(thin_t, idx.x - kMinHandRadiusM + 0.0005f, idx.y));
+  // 16.12: дължина на пръстите: върхът се мести по последната кост. Показалецът при MakeTestHand: върхът (10) е
+  // 22 мм от ставата (9) под ъгъл -20°; краят на изрезката е върхът + радиус 6 мм + запас 4 мм.
+  {
+    Vec3 tip = hand[10].p, dist = hand[9].p;
+    Vec3 dir = Scale(Sub(tip, dist), 1.0f / 0.022f);
+    auto along = [&](float m) { return Add(tip, Scale(dir, m)); };
+    const float reach = hand[10].radius + style.margin_m;  // 10 мм отвъд върха
+    CHECK(covered(ht, along(reach - 0.001f).x, along(reach - 0.001f).y));
+    CHECK(!covered(ht, along(reach + 0.001f).x, along(reach + 0.001f).y));
+    HandStyle shorter = style;
+    shorter.finger_m = -0.006f;
+    std::vector<Vec3> st;
+    AppendHand(st, hand, shorter);
+    CHECK(covered(st, along(reach - 0.007f).x, along(reach - 0.007f).y));
+    CHECK(!covered(st, along(reach - 0.005f).x, along(reach - 0.005f).y));  // 6 мм по-къс
+    CHECK(covered(st, hand[0].p.x, hand[0].p.y));                         // дланта си е там
+    // ставите отвъд дланта не мърдат: страната на показалеца при ставата 9 е същата
+    CHECK(covered(st, idx.x - edge + 0.001f, idx.y) && !covered(st, idx.x - edge - 0.002f, idx.y));
+    HandStyle longer = style;
+    longer.finger_m = 0.005f;
+    std::vector<Vec3> lt;
+    AppendHand(lt, hand, longer);
+    CHECK(covered(lt, along(reach + 0.004f).x, along(reach + 0.004f).y));
+    // много по-къс от костта: последната кост остава kMinFingerBoneM, без NaN
+    HandStyle stub = style;
+    stub.finger_m = -0.5f;
+    std::vector<Vec3> ut;
+    CHECK(AppendHand(ut, hand, stub) > 0);
+    bool fin = true;
+    for (const Vec3& v : ut) fin &= std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z);
+    CHECK(fin && !covered(ut, along(-0.010f + reach + 0.001f).x, along(-0.010f + reach + 0.001f).y));
+  }
   // Лява ръка: огледална
   JointSample left[kHandJoints];
   MakeTestHand({0, 0, 0}, false, left);
@@ -351,6 +383,13 @@ int main(int argc, char** argv) {
   NEAR(hs.opacity, 0.55f, 1e-6);
   // v0.9.8: + hold_ms (задържане при изгубена ръка: с ръкавици мигаше); golden 450, по подразбиране 300
   CHECK(hs.hold_ms == 450 && HandStyle{}.hold_ms == 300);
+  // 16.12: + finger_mm (дължина на пръстите); golden -4.5, по подразбиране 0, граници -20..+10 мм
+  NEAR(hs.finger_m, -0.0045f, 1e-6);
+  CHECK(HandStyle{}.finger_m == 0.0f);
+  HandStyle finger_style;
+  CHECK(ParseHandStyle("pracing-hands 1\nfinger_mm -99\n", &finger_style) && finger_style.finger_m == kMinFingerM);
+  CHECK(ParseHandStyle("pracing-hands 1\nfinger_mm 99\n", &finger_style) && finger_style.finger_m == kMaxFingerM);
+  CHECK(FormatHandStyle(HandStyle{}).find("finger_mm 0.0\n") != std::string::npos);
   HandStyle hold_style;
   CHECK(ParseHandStyle("pracing-hands 1\nhold_ms 99999\n", &hold_style) && hold_style.hold_ms == kMaxHandHoldMs);
   CHECK(ParseHandStyle("pracing-hands 1\nhold_ms -5\n", &hold_style) && hold_style.hold_ms == 0);
@@ -554,10 +593,10 @@ int main(int argc, char** argv) {
     Bindings bb;
     CHECK(ParseBindings(b_text, &bb));
     CHECK(bb.keys[kActWheelToggle].key == vk::kF1 + 4 && !bb.keys[kActWheelToggle].ctrl);
-    CHECK(bb.keys[kActHandsMode].ctrl && !bb.keys[kActHandsMode].alt && bb.keys[kActHandsMode].key == 'V');
+    // 16.12: hands_mode/border/запасът са махнати; пренаредените клавиши в golden са на hands_toggle и recenter
+    CHECK(bb.keys[kActHandsToggle].ctrl && !bb.keys[kActHandsToggle].alt && bb.keys[kActHandsToggle].key == 'V');
     CHECK(bb.keys[kActPause].key == 0);  // none
-    CHECK(bb.keys[kActBorder].alt && !bb.keys[kActBorder].ctrl && bb.keys[kActBorder].key == 'B');
-    CHECK(bb.keys[kActHandsMarginLess].key == vk::kOem4);
+    CHECK(bb.keys[kActRecenter].alt && !bb.keys[kActRecenter].ctrl && bb.keys[kActRecenter].key == vk::kSpace);
     CHECK(FormatBindings(bb) == b_text);
     // по подразбиране: точно сегашните Ctrl+Alt клавиши (без махнатите A и O)
     Bindings def;
@@ -583,10 +622,11 @@ int main(int argc, char** argv) {
     Bindings keep_b;
     CHECK(!ParseBindings("pracing-bindings 1\nwheel_toggle ctrl+alt+Nope\n", &keep_b));
     CHECK(!ParseBindings("pracing-bindings 2\n", &keep_b));
-    CHECK(ParseBindings("pracing-bindings 1\nfuture_action ctrl+Q\nreload none\n", &keep_b));
-    CHECK(keep_b.keys[kActReload].key == 0 && keep_b.keys[kActWheelToggle].key == 'M');  // липсващите: подразб.
-    // 10.12: Recenter е последното действие (битовете на старите не се местят), Ctrl+Alt+Space
-    CHECK(kActRecenter == kActBorder + 1 && std::string(ActionTable()[kActRecenter].name) == "recenter");
+    // 16.12: махнатите действия (reload, border) в стар файл се пропускат като непознати
+    CHECK(ParseBindings("pracing-bindings 1\nfuture_action ctrl+Q\nreload none\nborder alt+B\npause none\n", &keep_b));
+    CHECK(keep_b.keys[kActPause].key == 0 && keep_b.keys[kActWheelToggle].key == 'M');  // липсващите: подразб.
+    // Recenter е последното действие, Ctrl+Alt+Space
+    CHECK(kActRecenter == kActionCount - 1 && std::string(ActionTable()[kActRecenter].name) == "recenter");
     CHECK(def.keys[kActRecenter].key == vk::kSpace && def.keys[kActRecenter].ctrl && def.keys[kActRecenter].alt);
   }
 
@@ -849,7 +889,7 @@ int main(int argc, char** argv) {
     w.p = {0, 1, -0.5f};
     bool wheel_vis = true, hands_vis = true;
     int mode = 0;
-    float margin = 0.004f;
+    float margin = 0.004f, finger = 0.0f;
     OverlayTarget t;
     t.wheel = &w;
     t.placed = true;
@@ -857,6 +897,7 @@ int main(int argc, char** argv) {
     t.hands_visible = &hands_vis;
     t.hand_mode = &mode;
     t.hand_margin_m = &margin;
+    t.hand_finger_m = &finger;
     PanelPlace panel;
     t.panel = &panel;
     OverlayMenu m;
@@ -914,7 +955,8 @@ int main(int argc, char** argv) {
     CHECK(m.Current() == OvRow::kPlaceFront);
     m.Apply(k_down, t);
     m.Apply(k_right, t);  // таб Hands
-    CHECK(m.tab == OverlayMenu::kTabHands && m.Rows().size() == 4 && m.Lines(t)[0].label == "Hands");
+    // 16.12: 5 реда (+ Finger length)
+    CHECK(m.tab == OverlayMenu::kTabHands && m.Rows().size() == 5 && m.Lines(t)[0].label == "Hands");
     m.Apply(k_down, t);
     m.Apply(k_down, t);  // Look
     CHECK(m.Apply(k_right, t) == kOvHands && mode == 1 && m.Lines(t)[2].value == "Silhouette");
@@ -923,8 +965,69 @@ int main(int argc, char** argv) {
     NEAR(margin, 0.003f, 1e-6);
     for (int i = 0; i < 100; ++i) m.Apply(k_left, t);
     NEAR(margin, t.min_margin_m, 1e-6);
-    m.Apply(k_down, t);  // табовете; надясно: Panel
+    m.Apply(k_down, t);  // Finger length: от 0, по 1 мм (Shift 0.5), до границите
+    CHECK(m.Lines(t)[4].label == "Finger length" && m.Lines(t)[4].value == "0.0 mm");
+    CHECK(m.Apply(k_left, t) == kOvHands);
+    NEAR(finger, -0.001f, 1e-6);
+    CHECK(m.Lines(t)[4].value == "-1.0 mm");
+    for (int i = 0; i < 100; ++i) m.Apply(k_left, t);
+    NEAR(finger, t.min_finger_m, 1e-6);
+    for (int i = 0; i < 100; ++i) m.Apply(k_right, t);
+    NEAR(finger, t.max_finger_m, 1e-6);
+    m.Apply(k_down, t);  // табовете; надясно: View (17.12)
     m.Apply(k_right, t);
+    {
+      // Без цел за полето (стар слой/тест): нищо не се мени, без надпис
+      CHECK(m.tab == OverlayMenu::kTabView && m.Rows().size() == 8 && m.Lines(t)[0].label == "View");
+      CHECK(m.FovPreview() && m.Notice(t).empty());
+      FovCrop running;  // играта е тръгнала с 40 % горе (0.8)
+      running.up = 0.8f;
+      FovCrop file = running, edit = running;
+      t.fov_edit = &edit;
+      t.fov_running = &running;
+      t.fov_file = &file;
+      t.res_full[0] = 2000, t.res_full[1] = 2000;
+      t.res_now[0] = 2000, t.res_now[1] = 1800;
+      t.res_edit[0] = 2000, t.res_edit[1] = 1700;
+      CHECK(m.Notice(t).empty());
+      m.Apply(k_down, t);
+      m.Apply(k_down, t);
+      m.Apply(k_down, t);  // Top
+      CHECK(m.Lines(t)[3].label == "Top" && m.Lines(t)[3].value == "40.0 %");
+      CHECK(m.Apply(k_left, t) == kOvFov);  // 1 % по-малко = 0.02 от тангента
+      NEAR(edit.up, 0.78f, 1e-5);
+      CHECK(m.Lines(t)[3].value == "39.0 %");
+      OverlayKeys fine_left = k_left;
+      fine_left.fine = true;
+      m.Apply(fine_left, t);
+      NEAR(edit.up, 0.77f, 1e-5);
+      // мига само в този таб: преглед, без запис; с текущата резолюция
+      CHECK(m.Notice(t) == "PREVIEW \u00B7 Save, then restart the game to apply (now 2000 \u00D7 1800)");
+      for (int i = 0; i < 200; ++i) m.Apply(k_left, t);
+      NEAR(edit.up, kMinFovCrop, 1e-6);
+      CHECK(m.Apply(k_left, t) == kOvNone);  // на границата: без промяна
+      for (int i = 0; i < 200; ++i) m.Apply(k_right, t);
+      NEAR(edit.up, 1.0f, 1e-6);
+      CHECK(m.Lines(t)[3].value == "50.0 %");
+      m.Apply(k_down, t);
+      m.Apply(k_down, t);  // резолюцията: информация, стрелките не правят нищо
+      CHECK(m.Lines(t)[5].value == "2000 \u00D7 1700 \u00B7 85 %" && m.Apply(k_right, t) == kOvNone);
+      m.Apply(k_down, t);  // Save: Enter го натиска; слоят пише fov.txt (тук: file = edit)
+      CHECK(m.Lines(t)[6].button && m.Apply(k_enter, t) == kOvFovSave);
+      file = edit;
+      CHECK(m.Notice(t) == "Saved \u00B7 restart the game to apply (now 2000 \u00D7 1800)");
+      m.Apply(k_down, t);  // Undo: обратно към това, с което играта е тръгнала
+      CHECK(m.Lines(t)[7].value == "Undo" && m.Apply(k_enter, t) == kOvFov);
+      NEAR(edit.up, 0.8f, 1e-6);
+      CHECK(m.Lines(t)[7].value == "Same" && !m.Lines(t)[7].button && m.Apply(k_enter, t) == kOvNone);
+      CHECK(m.Notice(t).find("Another cut is saved") == 0);
+      file = edit;
+      CHECK(m.Notice(t).empty());
+      t.fov_edit = nullptr;
+      m.Apply(k_down, t);  // табовете; надясно: Panel; извън View: без преглед и надпис
+      m.Apply(k_right, t);
+      CHECK(!m.FovPreview() && m.Notice(t).empty());
+    }
     // 15.12: 7 реда (+ Close after, самозатварянето)
     CHECK(m.tab == OverlayMenu::kTabPanel && m.Rows().size() == 7 && m.Lines(t)[0].label == "Panel");
     m.Apply(k_down, t);

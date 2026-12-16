@@ -582,9 +582,6 @@ class MainWindow(QMainWindow):
         row.addWidget(self.source_combo, 1)
         row.addWidget(refresh)
         src.body.addWidget(field("Device", row))
-        self.sim_pause_check = QCheckBox("Pause the simulation (wheel stays straight)")
-        self.sim_pause_check.toggled.connect(self.on_sim_pause_changed)
-        src.body.addWidget(self.sim_pause_check)
         self.axis_combo = QComboBox()
         self.axis_combo.addItems(joystick.AXES)
         self.axis_combo.currentTextChanged.connect(self.on_axis_changed)
@@ -636,14 +633,20 @@ class MainWindow(QMainWindow):
         self.hands_margin_spin.valueChanged.connect(self.on_hands_margin_changed)
         self.hands_hold_spin = QSpinBox(minimum=0, maximum=hands.MAX_HOLD_MS, singleStep=50, suffix=" ms")
         self.hands_hold_spin.valueChanged.connect(self.on_hands_style_changed)
+        # 16.12: дължина на пръстите (изрезката стърчеше пред истинските пръсти); и в overlay-а
+        self.hands_finger_spin = QDoubleSpinBox(minimum=hands.MIN_FINGER_MM, maximum=hands.MAX_FINGER_MM,
+                                                singleStep=1.0, decimals=1, suffix=" mm")
+        self.hands_finger_spin.valueChanged.connect(self.on_hands_style_changed)
         grid = QGridLayout()
         grid.setHorizontalSpacing(14)
         grid.addWidget(field("Margin around the hands", self.hands_margin_spin), 0, 0)
         grid.addWidget(field("Hold when a hand is lost", self.hands_hold_spin), 0, 1)
+        grid.addWidget(field("Finger length", self.hands_finger_spin), 1, 0)
         box.body.addLayout(grid)
         box.body.addWidget(theme.hint("A bigger margin covers the lag in fast moves but joins the fingers. With gloves "
                                       "the headset loses the hand for a moment: the hand stays in place this long "
-                                      "instead of blinking. With gloves also use a bigger margin (6–10 mm)."))
+                                      "instead of blinking. With gloves also use a bigger margin (6–10 mm). "
+                                      "Finger length below 0 shortens the fingertips if they reach past your fingers."))
 
         look = theme.Card("Silhouette look")
         self.hands_color = hands.HandStyle().color
@@ -671,40 +674,34 @@ class MainWindow(QMainWindow):
         self.devices = joystick.list_devices(self.engine.api)
         self._loading = True
         self.source_combo.clear()
-        self.source_combo.addItem("Simulation (no wheel)", ("sim", -1, ""))
         for d in self.devices:
-            self.source_combo.addItem(f"{d.name}  [#{d.id + 1}]", ("joy", d.id, d.name))
+            self.source_combo.addItem(f"{d.name}  [#{d.id + 1}]", (d.id, d.name))
         st = self.cfg.steering
-        idx = 0
-        if st.source == "joy":
-            dev = joystick.find_device(self.devices, st.device_name, st.device_id)
-            if dev:
-                idx = 1 + self.devices.index(dev)
-            elif st.device_name:
-                self.source_combo.addItem(f"{st.device_name} (not connected)", ("joy", st.device_id, st.device_name))
-                idx = self.source_combo.count() - 1
+        idx = -1
+        dev = joystick.find_device(self.devices, st.device_name, st.device_id)
+        if dev:
+            idx = self.devices.index(dev)
+        elif st.device_name:
+            self.source_combo.addItem(f"{st.device_name} (not connected)", (st.device_id, st.device_name))
+            idx = self.source_combo.count() - 1
+        elif self.devices:
+            # 16.12: без симулацията: без избрано устройство се взема първото (обикновено е базата)
+            idx = 0
+            st.device_id, st.device_name = self.devices[0].id, self.devices[0].name
+        else:
+            self.source_combo.addItem("No wheel found (connect it and press Refresh)", None)
+            idx = 0
         self.source_combo.setCurrentIndex(idx)
-        self.sim_pause_check.setChecked(st.sim_paused)
-        self.sim_pause_check.setEnabled(st.source == "sim")
         self._loading = False
         self.engine.reconfigure()
 
     def on_source_changed(self, _i) -> None:
         if self._loading or self.source_combo.currentData() is None:
             return
-        kind, dev_id, name = self.source_combo.currentData()
         st = self.cfg.steering
-        st.source = kind
-        if kind == "joy":
-            st.device_id, st.device_name = dev_id, name
-        self.sim_pause_check.setEnabled(kind == "sim")
+        st.device_id, st.device_name = self.source_combo.currentData()
         self.engine.reconfigure()
         self.changed()
-
-    def on_sim_pause_changed(self, on: bool) -> None:
-        if not self._loading:
-            self.cfg.steering.sim_paused = on
-            self.changed()
 
     def on_axis_changed(self, axis: str) -> None:
         if self._loading:
@@ -717,7 +714,7 @@ class MainWindow(QMainWindow):
         if self._loading:
             return
         self.cfg.steering.lock_deg = float(self.lock_spin.value())
-        self.engine.reconfigure()  # симулацията зависи от lock_deg
+        self.engine.reconfigure()
         self.changed()
 
     def on_visible_changed(self, on: bool) -> None:
@@ -754,7 +751,8 @@ class MainWindow(QMainWindow):
         return hands.HandStyle(margin_mm=float(self.hands_margin_spin.value()),
                                mode=self.hands_mode_combo.currentData(), color=tuple(self.hands_color),
                                opacity=self.hands_opacity_spin.value() / 100.0,
-                               hold_ms=self.hands_hold_spin.value())
+                               hold_ms=self.hands_hold_spin.value(),
+                               finger_mm=float(self.hands_finger_spin.value()))
 
     def _hands_file_mtime(self):
         try:
@@ -772,6 +770,7 @@ class MainWindow(QMainWindow):
         self.hands_mode_combo.setCurrentIndex(max(0, self.hands_mode_combo.findData(hs.mode)))
         self.hands_opacity_spin.setValue(round(hs.opacity * 100))
         self.hands_hold_spin.setValue(hs.hold_ms)
+        self.hands_finger_spin.setValue(hs.finger_mm)
         self.set_hands_color(hs.color)
         virtual = hs.mode != "passthrough"
         self.hands_color_button.setEnabled(virtual)
@@ -1266,6 +1265,8 @@ class MainWindow(QMainWindow):
             mtime = None
         if mtime != self._pose_mtime:
             self.reload_pose()  # слоят е преместил модела (клавиши в играта)
+        if self.fov_tab.file_stamp() != getattr(self.fov_tab, "_fov_stamp", None):
+            self.fov_tab.sync_from_file()  # 17.12: полето е записано от overlay-а в играта
         if self._hands_file_mtime() != self._hands_mtime:
             self._load_hands_widgets()  # слоят е сменил ръцете (клавиши в играта)
 

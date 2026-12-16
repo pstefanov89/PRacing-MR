@@ -16,6 +16,7 @@ def test_golden_roundtrip():
     # ("virtual") са махнати -> silhouette; плътността е до 0.7 (при 1.0 силуетът беше бял) -> 0.55.
     assert (s.mode, s.color, s.opacity) == ("silhouette", (40, 42, 48), pytest.approx(0.55))
     assert s.hold_ms == 450  # v0.9.8: задържане при изгубена ръка (ръкавици)
+    assert s.finger_mm == pytest.approx(-4.5)  # 16.12: дължина на пръстите
     assert hands.format_style(s) == text
 
 
@@ -50,7 +51,7 @@ def test_save_load(tmp_path):
     # v0.4: файлът винаги пише и режима, цвета и прозрачността (подразбиращите се тук; v0.4.1: плътност 0.50,
     # защото плътните виртуални ръце не харесаха в очилата; v0.5: 0.30 за силуета като на Quest)
     assert p.read_text(encoding="ascii") == ("pracing-hands 1\nmargin_mm 7.5\nmode passthrough\n"
-                                             "color 210 214 222\nopacity 0.30\nhold_ms 300\n")  # v0.9.8: + hold_ms
+                                             "color 210 214 222\nopacity 0.30\nhold_ms 300\nfinger_mm 0.0\n")  # v0.9.8: + hold_ms; 16.12: + finger_mm
     assert hands.load(p).margin_mm == 7.5
     assert not (tmp_path / "sub" / "hands.tmp").exists()
 
@@ -59,3 +60,11 @@ def test_legacy_virtual_mode_and_opacity_cap():
     # осветените ръце (v0.4) са махнати: старият файл става силует; 1.0 (у потребителя) се свива до 0.7
     s = hands.parse_style("pracing-hands 1\nmode virtual\nopacity 1.00\n")
     assert s.mode == "silhouette" and s.opacity == hands.MAX_OPACITY
+
+
+def test_finger_length_clamped_and_old_file_is_zero():
+    # 16.12: файл отпреди finger_mm -> 0 (както в C++); извън -20..+10 мм се свива
+    assert hands.parse_style("pracing-hands 1\nmargin_mm 4.0\n").finger_mm == 0.0
+    assert hands.parse_style("pracing-hands 1\nfinger_mm -99\n").finger_mm == hands.MIN_FINGER_MM
+    assert hands.parse_style("pracing-hands 1\nfinger_mm 99\n").finger_mm == hands.MAX_FINGER_MM
+    assert "finger_mm 0.0\n" in hands.format_style(hands.HandStyle(finger_mm=-0.0))

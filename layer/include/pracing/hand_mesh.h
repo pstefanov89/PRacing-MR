@@ -49,7 +49,12 @@ struct HandStyle {
   // Колко време ръката остава на последното си място, след като очилата я изгубят (с ръкавици се губи често за
   // 40-300 ms и иначе мига). 0 = изчезва веднага.
   int hold_ms = 300;
+  // 16.12: дължина на пръстите (м): върхът на всеки пръст се мести по последната кост (<0 = по-къси). Изрезката
+  // стърчеше пред истинските пръсти (сферата на върха + запасът; потребителят: „прекалено дълги“).
+  float finger_m = 0.0f;
 };
+constexpr float kMinFingerM = -0.020f, kMaxFingerM = 0.010f;
+constexpr float kMinFingerBoneM = 0.002f;  // последната кост не става по-къса от това
 constexpr int kMaxHandHoldMs = 2000;
 enum HandMode { kHandPassthrough = 0, kHandSilhouette = 1 };
 // Вътрешността на силуета: над 0.7 ръката става просто бяла (така излезе в очилата при 1.0), ръбът не личи.
@@ -64,12 +69,14 @@ inline const char* HandModeName(int m) { return m == kHandSilhouette ? "silhouet
 //   mode passthrough        (или silhouette; старото virtual (v0.4, осветен меш, махнат) се чете като silhouette)
 //   color 210 214 222
 //   opacity 0.30
+//   hold_ms 300
+//   finger_mm -4.0          (16.12; без него 0)
 inline std::string FormatHandStyle(const HandStyle& s) {
-  char buf[180];
+  char buf[220];
   std::snprintf(buf, sizeof(buf),
-                "pracing-hands 1\nmargin_mm %.1f\nmode %s\ncolor %d %d %d\nopacity %.2f\nhold_ms %d\n",
+                "pracing-hands 1\nmargin_mm %.1f\nmode %s\ncolor %d %d %d\nopacity %.2f\nhold_ms %d\nfinger_mm %.1f\n",
                 s.margin_m * 1000.0f, HandModeName(s.mode), s.color[0], s.color[1], s.color[2], s.opacity,
-                s.hold_ms);
+                s.hold_ms, s.finger_m * 1000.0f + 0.0f);
   return buf;
 }
 
@@ -101,6 +108,7 @@ inline bool ParseHandStyle(const std::string& text, HandStyle* out) {
       if (!(l >> v)) return false;
       if (key == "margin_mm") s.margin_m = std::clamp(v / 1000.0f, kMinHandMarginM, kMaxHandMarginM);
       if (key == "opacity") s.opacity = std::clamp(v, kMinHandOpacity, kMaxHandOpacity);
+      if (key == "finger_mm") s.finger_m = std::clamp(v / 1000.0f, kMinFingerM, kMaxFingerM);
       if (key == "hold_ms") s.hold_ms = std::clamp(static_cast<int>(std::lround(v)), 0, kMaxHandHoldMs);
     }
   }
@@ -177,10 +185,23 @@ inline void Frustum(Out& o, Vec3 a, float ra, Vec3 b, float rb, int segments) {
 
 // Добавя триъгълниците на една ръка (в пространството на ставите, обикновено STAGE). Без валидна китка: нищо.
 // normals (по избор) получава нормала за всеки връх, успоредно на tris. Връща броя добавени триъгълника.
-inline size_t AppendHand(std::vector<Vec3>& tris, const JointSample (&j)[kHandJoints], const HandStyle& style,
+inline size_t AppendHand(std::vector<Vec3>& tris, const JointSample (&in)[kHandJoints], const HandStyle& style,
                          std::vector<Vec3>* normals = nullptr) {
   using namespace hand_detail;
-  if (!j[kWrist].valid) return 0;
+  if (!in[kWrist].valid) return 0;
+  JointSample j[kHandJoints];
+  std::copy(in, in + kHandJoints, j);
+  if (style.finger_m != 0.0f) {  // дължина на пръстите: върхът по посоката на последната кост
+    const int tips[] = {kThumbTip, kThumbTip + 5, kThumbTip + 10, kThumbTip + 15, kThumbTip + 20};
+    for (int tip : tips) {
+      if (!j[tip].valid || !j[tip - 1].valid) continue;
+      Vec3 d = Sub(j[tip].p, j[tip - 1].p);
+      float len = Length(d);
+      if (len < 1e-6f) continue;
+      float want = std::max(len + style.finger_m, kMinFingerBoneM);
+      j[tip].p = Add(j[tip - 1].p, Scale(d, want / len));
+    }
+  }
   const size_t start = tris.size();
   Out out{tris, normals};
   const int seg = std::max(6, style.segments);

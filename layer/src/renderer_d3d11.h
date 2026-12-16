@@ -15,7 +15,16 @@ namespace pracing {
 
 class D3D11Renderer {
  public:
-  bool Init(ID3D11Device* device);
+  // own_device: устройството е само наше (16.12: D3D11On12 върху D3D12 устройството на играта); тогава няма
+  // състояние на играта за пазене и context state-ът е по желание.
+  bool Init(ID3D11Device* device, bool own_device = false);
+  // Пуска изображенията на целите (преди runtime-ът да унищожи swapchain-ите им).
+  void ReleaseTargets() {
+    for (int t = 0; t < kTargets; ++t) {
+      rtvs_[t].clear();
+      textures_[t].clear();
+    }
+  }
   bool SetGeometry(const std::vector<Vec3>& triangles);
   // Ръцете се сменят всеки кадър (в STAGE); празен списък = без ръце. normals: по една на връх (същия размер).
   bool SetHandGeometry(const std::vector<Vec3>& triangles, const std::vector<Vec3>& normals);

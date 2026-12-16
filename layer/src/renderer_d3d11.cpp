@@ -133,7 +133,7 @@ Microsoft::WRL::ComPtr<ID3DBlob> Compile(const char* entry, const char* target) 
 }
 }  // namespace
 
-bool D3D11Renderer::Init(ID3D11Device* device) {
+bool D3D11Renderer::Init(ID3D11Device* device, bool own_device) {
   device_ = device;
   device_->GetImmediateContext(&ctx_);
   ComPtr<ID3D11Device1> dev1;
@@ -149,8 +149,10 @@ bool D3D11Renderer::Init(ID3D11Device* device) {
   HRESULT hr = dev1->CreateDeviceContextState(flags, &level, 1, D3D11_SDK_VERSION, __uuidof(ID3D11Device),
                                               nullptr, &state_);
   if (FAILED(hr)) {
-    Log("CreateDeviceContextState failed 0x%08lx", static_cast<unsigned long>(hr));
-    return false;
+    Log("CreateDeviceContextState failed 0x%08lx%s", static_cast<unsigned long>(hr),
+        own_device ? " (own device: drawing without a separate state)" : "");
+    if (!own_device) return false;
+    state_.Reset();
   }
 
   auto vs = Compile("VSMain", "vs_4_0");
@@ -642,7 +644,7 @@ void D3D11Renderer::DrawGameUnder(ID3D11RenderTargetView* rtv, const GameImage& 
   D3D11_TEXTURE2D_DESC td;
   game.texture->GetDesc(&td);
   ComPtr<ID3DDeviceContextState> previous;
-  ctx1_->SwapDeviceContextState(state_.Get(), &previous);
+  if (state_) ctx1_->SwapDeviceContextState(state_.Get(), &previous);
 
   // Частта на играта в нашия изглед: NDC -> пиксели (y надолу)
   float x0 = (game.ndc[0] + 1) * 0.5f * width, x1 = (game.ndc[1] + 1) * 0.5f * width;
@@ -681,13 +683,13 @@ void D3D11Renderer::DrawGameUnder(ID3D11RenderTargetView* rtv, const GameImage& 
   ID3D11ShaderResourceView* none = nullptr;
   ctx_->PSSetShaderResources(1, 1, &none);
   ctx_->OMSetRenderTargets(0, nullptr, nullptr);
-  ctx1_->SwapDeviceContextState(previous.Get(), nullptr);
+  if (state_) ctx1_->SwapDeviceContextState(previous.Get(), nullptr);
 }
 
 void D3D11Renderer::DrawTo(ID3D11RenderTargetView* rtv, ID3D11DepthStencilView* dsv, DXGI_FORMAT format,
                            const std::vector<Draw>& draws, int width, int height, const float clear[4]) {
   ComPtr<ID3DDeviceContextState> previous;
-  ctx1_->SwapDeviceContextState(state_.Get(), &previous);
+  if (state_) ctx1_->SwapDeviceContextState(state_.Get(), &previous);
 
   ctx_->ClearRenderTargetView(rtv, clear);
   if (dsv) ctx_->ClearDepthStencilView(dsv, D3D11_CLEAR_DEPTH, 1.0f, 0);
@@ -780,7 +782,7 @@ void D3D11Renderer::DrawTo(ID3D11RenderTargetView* rtv, ID3D11DepthStencilView* 
   }
   ctx_->OMSetRenderTargets(0, nullptr, nullptr);
 
-  ctx1_->SwapDeviceContextState(previous.Get(), nullptr);
+  if (state_) ctx1_->SwapDeviceContextState(previous.Get(), nullptr);
 }
 
 void D3D11Renderer::BeginGpuTimer() {

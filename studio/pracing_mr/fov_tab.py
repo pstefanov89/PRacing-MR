@@ -184,6 +184,7 @@ class FovTab(QWidget):
             s.crop_top, s.crop_bottom = round(crop.up * 50, 1), round(crop.down * 50, 1)
         s.color = tuple(crop.border)       # цветът на рамката е този, който слоят ползва
         self._last_crop = self._restart_key(crop)
+        self._fov_stamp = self.file_stamp()
         g = gaze.load(settings.gaze_path()) or gaze.Gaze()
         self._loading = True
         self.gaze_check.setChecked(g.on)
@@ -191,6 +192,34 @@ class FovTab(QWidget):
         self.gaze_pitch.setEnabled(g.on)
         self._loading = False
         self.set_settings(s, apply=False)
+
+    @staticmethod
+    def file_stamp():
+        """Съдържанието на fov.txt (малък файл; времето на файла не стига: два записа в един момент го пазят)."""
+        try:
+            return settings.fov_path().read_bytes()
+        except OSError:
+            return None
+
+    def sync_from_file(self) -> bool:
+        """17.12: fov.txt е сменен отвън (Save в overlay-а на играта): процентите оттам, без нов запис.
+        Иначе следващата промяна в Studio връщаше старото поле."""
+        self._fov_stamp = self.file_stamp()
+        crop = fov.load(settings.fov_path())
+        if crop is None:
+            return False
+        s = self.current()
+        s.crop_out, s.crop_in = round(crop.outer * 50, 1), round(crop.inner * 50, 1)
+        s.crop_top, s.crop_bottom = round(crop.up * 50, 1), round(crop.down * 50, 1)
+        s.color = tuple(crop.border)
+        self.win.cfg.fov = asdict(s)
+        self.win.changed()
+        key = self._restart_key(crop)
+        if key != self._last_crop:
+            self._last_crop = key
+            self.win.note_restart("field of view")
+        self.set_settings(s, apply=False)
+        return True
 
     def set_settings(self, s: FovSettings, apply: bool = True) -> None:
         self._loading = True
@@ -327,6 +356,7 @@ class FovTab(QWidget):
         crop = self.current_crop()
         try:
             fov.save(crop, settings.fov_path())
+            self._fov_stamp = self.file_stamp()
         except OSError as e:
             self.info.setText(f"Error: {e}")
             return False

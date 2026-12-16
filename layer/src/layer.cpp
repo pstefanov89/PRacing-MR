@@ -10,21 +10,15 @@
 // Клавиши по подразбиране (работят и без фокус; Ctrl+Shift+F9/F10 са заети от nextlevelfps). Със Shift стъпката е
 // по-фина. Сменят се от Studio (bindings.txt, actions.h); там се връзват и бутони от волана/бутон бокса.
 //   Ctrl+Alt+M              показва/скрива волана
-//   Ctrl+Alt+C              слага волана пред главата (60 см напред, 25 см надолу)
-//   Ctrl+Alt+стрелки        ляво/дясно/горе/долу (5 мм, Shift: 1 мм)
-//   Ctrl+Alt+PgUp/PgDn      към пилота / от пилота (5 мм, Shift: 1 мм)
-//   Ctrl+Alt+Home/End       наклон (1 градус, Shift: 0.2)
-//   Ctrl+Alt+Insert/Delete  завъртане около вертикалата (1 градус, Shift: 0.2)
-//   Ctrl+Alt+R              презарежда wheel.obj (след нов `pracing-mesh`)
+//   Ctrl+F12                overlay в играта (overlay_menu.h): Ctrl+стрелки избират/сменят, Ctrl+Enter натиска
 //   Ctrl+Alt+H              показва/скрива ръцете
-//   Ctrl+Alt+[ / ]          запас около ръцете -/+ 1 мм (Shift: 0.5 мм), пази се в hands.txt
-//   Ctrl+Alt+V              ръцете: истинските (камерата) <-> силует като Quest, пази се в hands.txt
 //   Ctrl+Alt+P              пауза на целия слой (кадърът на играта минава непипнат) вкл./изкл.
-//   Ctrl+Alt+B              черна рамка, където играта не рисува (по-тясно поле, напр. NextLevelFPS) вкл./изкл.
+//   Ctrl+Alt+Space          Recenter: воланът при седалката (seat.h)
+// 16.12: запасът и видът на ръцете, презареждането на модела и рамката са махнати от клавишите (overlay / сами).
 // Ръцете за играта (12.12, layer.txt hide_hands, game_hands.h): играта не вижда ставите на ръцете, нито жестовете,
 // които VD дава като контролер. 12.12: местенето на волана с контролер е махнато (жестът на ръката го хващаше).
 // Слоят на играта: ако е с BLEND_TEXTURE_SOURCE_ALPHA, флагът се маха (камерата да не прозира през картината);
-// PRACING_KEEP_APP_ALPHA=1 го оставя. PRACING_NO_BORDER=1 изключва рамката.
+// PRACING_KEEP_APP_ALPHA=1 го оставя. PRACING_NO_BORDER=1 изключва рамката (без рязане на полето).
 // Ръце: слоят включва XR_EXT_hand_tracking (ако runtime-ът го има) и рисува меш на ръцете от ставите им
 // (hand_mesh.h), така че на тяхното място VD показва истинските ръце. PRACING_NO_HANDS=1 изключва това.
 // Бележка: swapchain-ът е sRGB. VDXR чете и UNORM като линеен, тогава ключът излиза розов (проверено).
@@ -76,7 +70,11 @@ constexpr Vec3 kProbePoint{0.0f, 0.0f, 0.0f};  // център на волана
 
 PFN_xrGetInstanceProcAddr g_next_gipa = nullptr;
 XrInstance g_instance = XR_NULL_HANDLE;
-bool g_active = false;  // приложението ползва D3D11 и всички нужни функции са намерени
+bool g_active = false;  // приложението ползва D3D11 или D3D12 и всички нужни функции са намерени
+// 16.12: D3D12 игра (AC EVO): рисуваме със същия D3D11 рендерер през D3D11On12 върху устройството и опашката на
+// играта. Изображенията на swapchain-ите (нашите и на играта) са D3D12 ресурси, обвити като D3D11 текстури;
+// около всяко рисуване се взимат (AcquireWrappedResources) и се връщат, после Flush към опашката на играта.
+Microsoft::WRL::ComPtr<ID3D11On12Device> g_on12;  // само при D3D12 сесия (за обвиването на картините на играта)
 std::atomic<uint64_t> g_app_hand_calls{0}, g_app_hand_active{0};
 std::atomic<bool> g_hide_hands{false};  // 12.12: ръцете се крият от играта (layer.txt hide_hands, game_hands.h)
 std::atomic<uint64_t> g_space_events{0};  // събития за смяна на STAGE/LOCAL (xrPollEvent)  // заявки на играта за ръцете (диагностика)
@@ -175,6 +173,7 @@ bool LoadAllNext() {
 struct Eye {
   XrSwapchain swapchain = XR_NULL_HANDLE;
   int32_t width = 0, height = 0;
+  std::vector<Microsoft::WRL::ComPtr<ID3D11Texture2D>> wrapped;  // D3D12: изображенията, обвити за D3D11
 };
 
 // Клавиш с автоповторение: първо натискане веднага, после след 400 мс на всеки 50 мс.
@@ -206,6 +205,12 @@ struct Session {
   XrSpace space = XR_NULL_HANDLE;
   Eye eyes[2];
   uint32_t max_layers = 16;
+  Microsoft::WRL::ComPtr<ID3D11On12Device> on12;  // 16.12: D3D12 сесия (иначе празно)
+  Microsoft::WRL::ComPtr<ID3D11DeviceContext> on12_ctx;
+  // D3D12: взетите за D3D11 изображения (наши и на играта) и нашите swapchain-и за пускане: пускат се заедно след
+  // двете очи, с едно Flush към опашката на играта на кадър (FinishOn12Frame; преди беше по едно на око)
+  std::vector<ID3D11Resource*> on12_held;
+  std::vector<XrSwapchain> on12_release;
   D3D11Renderer renderer;
   WheelPlacement wheel;
   bool placed = false;
@@ -214,6 +219,12 @@ struct Session {
   OverlayMenu overlay;
   std::vector<OverlayLine> overlay_lines;
   int overlay_tab = -1;
+  std::string overlay_notice;   // мигащият надпис, както е нарисуван (и фазата му)
+  bool overlay_bright = false;
+  // 17.12: таб View: прегледът на полето, какво пише в fov.txt и полето на очите (за резолюцията)
+  FovCrop fov_edit, fov_file;
+  Fov display_fov[2] = {};
+  bool display_fov_valid = false;
   PanelPlace panel;  // 15.12: мястото и видът на панела (overlay.txt)
   double overlay_key_at = 0;  // последното отваряне или клавиш в overlay-а (NowSeconds), за самозатварянето
   bool has_saved_pose = false;  // 15.12: има wheel_pose_saved.txt (Save в overlay-а)
@@ -501,7 +512,8 @@ void LoadHandStyle(Session& s) {
   std::string text, path = DataPath("hands.txt");
   s.hands_stamp = FileStamp(path);
   if (ReadFile(path, &text) && ParseHandStyle(text, &s.hand_style))
-    Log("hands: margin %.1f mm, hold %d ms", s.hand_style.margin_m * 1000.0f, s.hand_style.hold_ms);
+    Log("hands: margin %.1f mm, hold %d ms, fingers %+.1f mm", s.hand_style.margin_m * 1000.0f, s.hand_style.hold_ms,
+        s.hand_style.finger_m * 1000.0f);
   ApplyHandLook(s);
 }
 
@@ -550,6 +562,7 @@ void LoadBindings(Session& s) {
 }
 
 // Цветът на рамката от fov.txt: сменя се на живо (полето и резолюцията остават от старта на играта).
+// 17.12: и прегледът в таб View става каквото е записано (Studio или Save от overlay-а).
 void LoadBorderColor(Session& s) {
   std::string text, path = DataPath("fov.txt");
   s.fov_stamp = FileStamp(path);
@@ -557,7 +570,22 @@ void LoadBorderColor(Session& s) {
   if (ReadFile(path, &text) && ParseFovCrop(text, &c)) {
     s.renderer.SetBorderColor(c.border);
     Log("border color %d %d %d", c.border[0], c.border[1], c.border[2]);
+  } else {
+    c = FovCrop{};
   }
+  s.fov_file = c;
+  s.fov_edit = c;
+}
+
+// Резолюцията на око, която играта получава при това намаление (като в Hook_xrEnumerateViewConfigurationViews,
+// но от сегашното поле на очите). false = още не се знае.
+bool CropResolution(const Session& s, const FovCrop& c, uint32_t out[2]) {
+  if (!s.display_fov_valid || !s.display_w || !s.display_h) return false;
+  float rx = 1, ry = 1;
+  CropRatio(s.display_fov[0], CropFov(s.display_fov[0], c, 0), &rx, &ry);
+  out[0] = CropSize(s.display_w, rx, 16384);
+  out[1] = CropSize(s.display_h, ry, 16384);
+  return true;
 }
 
 // Каската (helmet.h) от helmet.rgba; без файл: без каска. Сменя се на живо.
@@ -712,7 +740,10 @@ void DestroyResources(Session& s) {
   if (s.shm_map) CloseHandle(s.shm_map);
   s.shm_view = nullptr;
   s.shm_map = nullptr;
+  s.renderer.ReleaseTargets();
+  if (s.on12_ctx) s.on12_ctx->Flush();
   for (Eye& e : s.eyes) {
+    e.wrapped.clear();  // D3D12: обвивките преди runtime-ът да унищожи ресурсите
     if (e.swapchain != XR_NULL_HANDLE) g_next.DestroySwapchain(e.swapchain);
     e.swapchain = XR_NULL_HANDLE;
   }
@@ -754,6 +785,31 @@ bool CreateTarget(Session& s, int target, int32_t width, int32_t height, int64_t
   }
   uint32_t count = 0;
   g_next.EnumerateSwapchainImages(e.swapchain, 0, &count, nullptr);
+  if (s.on12) {
+    std::vector<XrSwapchainImageD3D12KHR> images12(count, {XR_TYPE_SWAPCHAIN_IMAGE_D3D12_KHR});
+    if (XR_FAILED(g_next.EnumerateSwapchainImages(e.swapchain, count, &count,
+                                                  reinterpret_cast<XrSwapchainImageBaseHeader*>(images12.data())))) {
+      Log("xrEnumerateSwapchainImages (D3D12) target %d failed", target);
+      return false;
+    }
+    e.wrapped.clear();
+    std::vector<ID3D11Texture2D*> textures;
+    for (auto& img : images12) {
+      Microsoft::WRL::ComPtr<ID3D11Texture2D> tex;
+      D3D11_RESOURCE_FLAGS rf{};
+      rf.BindFlags = D3D11_BIND_RENDER_TARGET;
+      // OpenXR: изображение на D3D12 swapchain е в RENDER_TARGET, когато го взимаме и когато го връщаме
+      HRESULT hr = s.on12->CreateWrappedResource(img.texture, &rf, D3D12_RESOURCE_STATE_RENDER_TARGET,
+                                                 D3D12_RESOURCE_STATE_RENDER_TARGET, IID_PPV_ARGS(&tex));
+      if (FAILED(hr)) {
+        Log("CreateWrappedResource target %d failed 0x%08lx", target, static_cast<unsigned long>(hr));
+        return false;
+      }
+      textures.push_back(tex.Get());
+      e.wrapped.push_back(tex);
+    }
+    return s.renderer.SetTargets(target, textures, static_cast<DXGI_FORMAT>(format), width, height);
+  }
   std::vector<XrSwapchainImageD3D11KHR> images(count, {XR_TYPE_SWAPCHAIN_IMAGE_D3D11_KHR});
   if (XR_FAILED(g_next.EnumerateSwapchainImages(e.swapchain, count, &count,
                                                 reinterpret_cast<XrSwapchainImageBaseHeader*>(images.data())))) {
@@ -796,7 +852,7 @@ void LogLayerCost(Session& s, const char* when) {
   s.cpu_frames = 0;
 }
 
-bool InitSession(Session& s, XrSystemId system, ID3D11Device* device) {
+bool InitSession(Session& s, XrSystemId system, ID3D11Device* device, bool own_device) {
   s.border_enabled = !EnvFlag("PRACING_NO_BORDER");
   s.keep_app_alpha = EnvFlag("PRACING_KEEP_APP_ALPHA");
   s.composite = !EnvFlag("PRACING_NO_COMPOSITE");
@@ -842,7 +898,7 @@ bool InitSession(Session& s, XrSystemId system, ID3D11Device* device) {
     Log("no sRGB 8-bit RGBA swapchain format");
     return false;
   }
-  if (!s.renderer.Init(device) || !LoadGeometry(s)) return false;
+  if (!s.renderer.Init(device, own_device) || !LoadGeometry(s)) return false;
   LoadLayerQuality(s);
   s.renderer.SetKeyColor(s.quality.key[0], s.quality.key[1], s.quality.key[2]);
   s.renderer.SelfTest(static_cast<DXGI_FORMAT>(format));
@@ -887,8 +943,20 @@ OverlayTarget OverlayTargetOf(Session& s) {
   t.hand_margin_m = &s.hand_style.margin_m;
   t.min_margin_m = kMinHandMarginM;
   t.max_margin_m = kMaxHandMarginM;
+  t.hand_finger_m = &s.hand_style.finger_m;
+  t.min_finger_m = kMinFingerM;
+  t.max_finger_m = kMaxFingerM;
   t.panel = &s.panel;
   t.has_saved = s.has_saved_pose;
+  t.fov_edit = &s.fov_edit;
+  t.fov_running = &g_crop;
+  t.fov_file = &s.fov_file;
+  if (s.display_w && s.display_h) {
+    t.res_full[0] = s.display_w;
+    t.res_full[1] = s.display_h;
+  }
+  CropResolution(s, g_crop, t.res_now);
+  CropResolution(s, s.fov_edit, t.res_edit);
   return t;
 }
 
@@ -914,13 +982,16 @@ void UpdateOverlayPanel(Session& s) {
   }
   OverlayTarget t = OverlayTargetOf(s);
   std::vector<OverlayLine> lines = s.overlay.Lines(t);
-  bool same = s.renderer.HasPanel() && s.overlay_tab == s.overlay.tab && lines.size() == s.overlay_lines.size();
+  const std::string notice = s.overlay.Notice(t);
+  const bool bright = std::fmod(NowSeconds(), 1.0) < 0.6;  // мига: 0.6 s оранжево, 0.4 s тъмно
+  bool same = s.renderer.HasPanel() && s.overlay_tab == s.overlay.tab && lines.size() == s.overlay_lines.size() &&
+              notice == s.overlay_notice && (notice.empty() || bright == s.overlay_bright);
   for (size_t i = 0; same && i < lines.size(); ++i)
     same = lines[i].label == s.overlay_lines[i].label && lines[i].value == s.overlay_lines[i].value &&
            lines[i].selected == s.overlay_lines[i].selected;
   if (same) return;
   HelmetImage img;
-  if (!DrawOverlayPanel(s.overlay, lines, OverlayHint(s.bindings), &img) ||
+  if (!DrawOverlayPanel(s.overlay, lines, OverlayHint(s.bindings), &img, notice, bright) ||
       !s.renderer.SetPanel(&img)) {
     Log("overlay: cannot draw the panel");
     s.overlay.Close();
@@ -928,6 +999,8 @@ void UpdateOverlayPanel(Session& s) {
   }
   s.overlay_lines = std::move(lines);
   s.overlay_tab = s.overlay.tab;
+  s.overlay_notice = notice;
+  s.overlay_bright = bright;
 }
 
 void HandleHotkeys(Session& s, double now) {
@@ -948,33 +1021,13 @@ void HandleHotkeys(Session& s, double now) {
     Log("overlay %s", s.overlay.open ? "open" : "closed");
   }
   if (pressed(kActRecenter)) s.recenter_requested = true;
-  if (pressed(kActReload) && !LoadGeometry(s)) s.failed = true;
   if (pressed(kActHandsToggle)) {
     s.hands_visible = !s.hands_visible;
     Log("hands %s", s.hands_visible ? "shown" : "hidden");
   }
-  if (pressed(kActHandsMode)) {
-    // истински <-> силует
-    s.hand_style.mode = s.hand_style.mode == kHandSilhouette ? kHandPassthrough : kHandSilhouette;
-    SaveHandStyle(s);
-    ApplyHandLook(s);
-  }
-  if (pressed(kActBorder)) {
-    s.border_enabled = !s.border_enabled;
-    Log("black border %s", s.border_enabled ? "on" : "off");
-  }
   if (pressed(kActPause)) {
     s.paused = !s.paused;
     Log("layer %s", s.paused ? "PAUSED (game frame passed through untouched)" : "resumed");
-  }
-  const float margin_step = fine ? 0.0005f : 0.001f;
-  bool less = s.act_repeat[kActHandsMarginLess].Fire(down[kActHandsMarginLess]);
-  bool more = s.act_repeat[kActHandsMarginMore].Fire(down[kActHandsMarginMore]);
-  if (less || more) {
-    float m = s.hand_style.margin_m + (more ? margin_step : -margin_step);
-    s.hand_style.margin_m = std::clamp(m, kMinHandMarginM, kMaxHandMarginM);
-    SaveHandStyle(s);
-    Log("hands: margin %.1f mm", s.hand_style.margin_m * 1000.0f);
   }
 
   if (s.overlay.open && OverlayIdleExpired(NowSeconds(), s.overlay_key_at, s.panel.timeout_s)) {
@@ -1001,7 +1054,8 @@ void HandleHotkeys(Session& s, double now) {
       if (ch & kOvHands) {
         SaveHandStyle(s);
         ApplyHandLook(s);
-        Log("hands: %s, margin %.1f mm", HandModeName(s.hand_style.mode), s.hand_style.margin_m * 1000.0f);
+        Log("hands: %s, margin %.1f mm, fingers %+.1f mm", HandModeName(s.hand_style.mode),
+            s.hand_style.margin_m * 1000.0f, s.hand_style.finger_m * 1000.0f);
       }
       if (ch & kOvShown) {
         s.probe = true;
@@ -1029,6 +1083,31 @@ void HandleHotkeys(Session& s, double now) {
           s.has_saved_pose = false;
           Log("wheel pose: no saved one to load");
         }
+      }
+      if (ch & kOvFov) {
+        uint32_t r[2] = {};
+        CropResolution(s, s.fov_edit, r);
+        Log("fov preview: outer %.3f inner %.3f up %.3f down %.3f -> %ux%u per eye", s.fov_edit.outer,
+            s.fov_edit.inner, s.fov_edit.up, s.fov_edit.down, r[0], r[1]);
+      }
+      if (ch & kOvFovSave) {
+        // fov.txt наведнъж (Studio го чете като своите настройки); цветът и прозорецът са от файла
+        FovCrop c = s.fov_file;
+        c.outer = s.fov_edit.outer, c.inner = s.fov_edit.inner, c.up = s.fov_edit.up, c.down = s.fov_edit.down;
+        const std::string path = DataPath("fov.txt"), tmp = path + ".tmp";
+        bool ok = false;
+        {
+          std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
+          f << FormatFovCrop(c);
+          ok = static_cast<bool>(f);
+        }
+        ok = ok && MoveFileExA(tmp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING);
+        if (ok) {
+          s.fov_file = c;
+          s.fov_stamp = FileStamp(path);
+        }
+        Log("fov saved%s: outer %.3f inner %.3f up %.3f down %.3f (applies after the game restarts)",
+            ok ? "" : " FAILED", c.outer, c.inner, c.up, c.down);
       }
       if (ch & kOvPanel) {
         SavePanelPlace(s);
@@ -1058,6 +1137,17 @@ bool DrawTarget(Session& s, int target, Eye& e, const Mat4* wheel_mvp, const Mat
     s.failed = true;
     return false;
   }
+  // D3D12: нашето изображение и картината на играта се взимат за D3D11 до края на кадъра (FinishOn12Frame);
+  // една и съща текстура на играта за двете очи се взима веднъж
+  if (s.on12) {
+    ID3D11Resource* want[2] = {index < e.wrapped.size() ? e.wrapped[index].Get() : nullptr,
+                               game ? game->texture : nullptr};
+    for (ID3D11Resource* res : want) {
+      if (!res || std::find(s.on12_held.begin(), s.on12_held.end(), res) != s.on12_held.end()) continue;
+      s.on12->AcquireWrappedResources(&res, 1);
+      s.on12_held.push_back(res);
+    }
+  }
   const float transparent[4] = {0, 0, 0, 0};
   s.renderer.Render(target, index, wheel_mvp, hands ? &hands_vp : nullptr, eye_pos, border, e.width, e.height,
                     transparent, game, eye_tan);
@@ -1070,9 +1160,26 @@ bool DrawTarget(Session& s, int target, Eye& e, const Mat4* wheel_mvp, const Mat
     Log("probe: wheel center pixel (%d, %d) %s(%u, %u, %u, %u)", px, py, ok ? "" : "UNREADABLE ", rgba[0], rgba[1],
         rgba[2], rgba[3]);
   }
+  if (s.on12) {
+    s.on12_release.push_back(e.swapchain);  // след Flush-а (FinishOn12Frame), runtime-ът чете след пускането
+    return true;
+  }
   XrSwapchainImageReleaseInfo ri{XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
   g_next.ReleaseSwapchainImage(e.swapchain, &ri);
   return true;
+}
+
+// D3D12: пуска взетото за D3D11, праща нарисуваното към опашката на играта (едно Flush за двете очи) и чак
+// тогава пуска нашите swapchain изображения (runtime-ът ги чете след пускането).
+void FinishOn12Frame(Session& s) {
+  if (!s.on12 || (s.on12_held.empty() && s.on12_release.empty())) return;
+  if (!s.on12_held.empty())
+    s.on12->ReleaseWrappedResources(s.on12_held.data(), static_cast<UINT>(s.on12_held.size()));
+  s.on12_ctx->Flush();
+  XrSwapchainImageReleaseInfo ri{XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
+  for (XrSwapchain sc : s.on12_release) g_next.ReleaseSwapchainImage(sc, &ri);
+  s.on12_held.clear();
+  s.on12_release.clear();
 }
 
 // Рисува двете очи (волан и/или ръце) и попълва нашия projection слой. false = този кадър без нашия слой.
@@ -1128,6 +1235,9 @@ bool RenderLayer(Session& s, XrTime time, bool wheel_on, bool hands_on, const Xr
   const XrViewStateFlags needed = XR_VIEW_STATE_POSITION_VALID_BIT | XR_VIEW_STATE_ORIENTATION_VALID_BIT;
   if ((vs.viewStateFlags & needed) != needed) return false;
   if (!s.display_checked) SaveDisplayFov(s, views);
+  for (int i = 0; i < 2; ++i)
+    s.display_fov[i] = {views[i].fov.angleLeft, views[i].fov.angleRight, views[i].fov.angleUp, views[i].fov.angleDown};
+  s.display_fov_valid = true;
   if (app_fov) SaveFovState(s, views[0].fov, app_fov[0]);
   // При композиране: очите там, откъдето играта е рисувала (иначе VD досмята картината ѝ спрямо нашата, по-късна
   // поза -> при движение на главата „сече“). Полето остава нашето (пълното).
@@ -1211,6 +1321,20 @@ bool RenderLayer(Session& s, XrTime time, bool wheel_on, bool hands_on, const Xr
       border_on |= !border[i].empty();
     }
   }
+  if (s.overlay.FovPreview() && s.display_fov_valid) {
+    // 17.12: прегледът в таб View: черно извън новото поле (и извън това, което играта рисува сега)
+    for (int i = 0; i < 2; ++i) {
+      const Fov& d = s.display_fov[i];
+      Fov p = CropFov(d, s.fov_edit, i);
+      if (app_fov) {
+        const XrFovf& a = app_fov[i];
+        p = {(std::max)(p.left, a.angleLeft), (std::min)(p.right, a.angleRight), (std::min)(p.up, a.angleUp),
+             (std::max)(p.down, a.angleDown)};
+      }
+      border[i] = FovBorder(d, p);
+      border_on |= !border[i].empty();
+    }
+  }
   if (border_on != s.border_drawn) {
     s.border_drawn = border_on;
     const float kDeg = 57.2957795f;
@@ -1226,6 +1350,10 @@ bool RenderLayer(Session& s, XrTime time, bool wheel_on, bool hands_on, const Xr
   if (!wheel_on && !hands_on && !border_on && !games && !s.renderer.HasHelmet() && !s.renderer.HasPanel())
     return false;
 
+  struct On12Frame {  // и при провал на второто око: първото е взето и трябва да се пусне
+    Session& s;
+    ~On12Frame() { FinishOn12Frame(s); }
+  } on12_frame{s};
   s.renderer.BeginGpuTimer();
   struct EndTimer {
     D3D11Renderer& r;
@@ -1281,17 +1409,35 @@ XrResult XRAPI_CALL Hook_xrCreateSession(XrInstance instance, const XrSessionCre
   if (XR_FAILED(r)) return r;
 
   const XrGraphicsBindingD3D11KHR* binding = nullptr;
-  for (auto* p = static_cast<const XrBaseInStructure*>(info->next); p; p = p->next)
+  const XrGraphicsBindingD3D12KHR* binding12 = nullptr;
+  for (auto* p = static_cast<const XrBaseInStructure*>(info->next); p; p = p->next) {
     if (p->type == XR_TYPE_GRAPHICS_BINDING_D3D11_KHR) binding = reinterpret_cast<const XrGraphicsBindingD3D11KHR*>(p);
-  if (!binding) {
-    Log("session without D3D11 binding: layer stays passive");
+    if (p->type == XR_TYPE_GRAPHICS_BINDING_D3D12_KHR) binding12 = reinterpret_cast<const XrGraphicsBindingD3D12KHR*>(p);
+  }
+  if (!binding && !binding12) {
+    Log("session without D3D11 or D3D12 binding: layer stays passive");
     return r;
   }
 
   std::lock_guard<std::mutex> lock(g_mutex);
   auto s = std::make_unique<Session>();
   s->handle = *session;
-  if (InitSession(*s, info->systemId, binding->device)) {
+  ID3D11Device* device = binding ? binding->device : nullptr;
+  Microsoft::WRL::ComPtr<ID3D11Device> dev11;
+  if (!binding && binding12) {
+    // 16.12: D3D12 игра: D3D11 устройство върху нейното D3D12 устройство и опашка (рисуваме в нейната опашка)
+    IUnknown* queues[] = {binding12->queue};
+    D3D_FEATURE_LEVEL fl = D3D_FEATURE_LEVEL_11_0;
+    HRESULT hr = D3D11On12CreateDevice(binding12->device, 0, &fl, 1, queues, 1, 0, &dev11, &s->on12_ctx, nullptr);
+    if (FAILED(hr) || FAILED(dev11.As(&s->on12))) {
+      Log("D3D11On12CreateDevice failed 0x%08lx: layer stays passive", static_cast<unsigned long>(hr));
+      return r;
+    }
+    device = dev11.Get();
+    Log("D3D12 session: drawing through D3D11On12 on the game's queue");
+  }
+  if (InitSession(*s, info->systemId, device, s->on12 != nullptr)) {
+    g_on12 = s->on12;
     g_session = std::move(s);
   } else {
     DestroyResources(*s);
@@ -1300,12 +1446,21 @@ XrResult XRAPI_CALL Hook_xrCreateSession(XrInstance instance, const XrSessionCre
   return r;
 }
 
+void ReleaseWrappedGameImages();  // по-долу, при swapchain-ите на играта
+
 XrResult XRAPI_CALL Hook_xrDestroySession(XrSession session) {
   {
     std::lock_guard<std::mutex> lock(g_mutex);
     if (g_session && g_session->handle == session) {
+      if (g_session->on12) {
+        // D3D12: обвивките на картините на играта са от устройството на тази сесия. Пускат се сега: ако останат до
+        // изхода на процеса (играта не е унищожила swapchain-ите си), D3D11On12 засяда в статичните деструктори
+        // (видяно на стенда: процесът не излиза и не може да се спре).
+        ReleaseWrappedGameImages();
+      }
       DestroyResources(*g_session);
       g_session.reset();
+      g_on12.Reset();
       Log("session destroyed");
       LogHiddenReads();
     }
@@ -1588,6 +1743,9 @@ XrResult XRAPI_CALL Hook_xrLocateHandJointsEXT(XrHandTrackerEXT tracker, const X
 struct AppSwapchain {
   int64_t format = 0;
   std::vector<ID3D11Texture2D*> images;
+  // 16.12: D3D12 игра: ресурсите ѝ и обвивките им за D3D11 (правят се при първото композиране)
+  std::vector<ID3D12Resource*> images12;
+  std::vector<Microsoft::WRL::ComPtr<ID3D11Texture2D>> wrapped;
   uint32_t acquired = 0;
   // Взетите, но още неосвободени изображения (по ред). Играта може да вземе следващото, преди да е подала
   // текущото (рисува напред) -> тогава последното ВЗЕТО още се рисува; правилното е последното ОСВОБОДЕНО.
@@ -1597,6 +1755,14 @@ struct AppSwapchain {
 };
 std::mutex g_sc_mutex;
 std::map<XrSwapchain, AppSwapchain> g_app_swapchains;
+
+void ReleaseWrappedGameImages() {
+  std::lock_guard<std::mutex> lock(g_sc_mutex);
+  for (auto& kv : g_app_swapchains) {
+    kv.second.wrapped.clear();
+    if (!kv.second.images12.empty()) kv.second.images.clear();
+  }
+}
 
 XrResult XRAPI_CALL Hook_xrCreateSwapchain(XrSession session, const XrSwapchainCreateInfo* info, XrSwapchain* sc) {
   XrResult r = g_next.CreateSwapchain(session, info, sc);
@@ -1624,6 +1790,13 @@ XrResult XRAPI_CALL Hook_xrEnumerateSwapchainImages(XrSwapchain sc, uint32_t cap
     auto& entry = g_app_swapchains[sc];
     entry.images.clear();
     for (uint32_t i = 0; i < *count && i < capacity; ++i) entry.images.push_back(d3d[i].texture);
+  } else if (XR_SUCCEEDED(r) && images && capacity && images->type == XR_TYPE_SWAPCHAIN_IMAGE_D3D12_KHR) {
+    auto* d3d = reinterpret_cast<XrSwapchainImageD3D12KHR*>(images);
+    std::lock_guard<std::mutex> lock(g_sc_mutex);
+    auto& entry = g_app_swapchains[sc];
+    entry.images12.clear();
+    entry.wrapped.clear();
+    for (uint32_t i = 0; i < *count && i < capacity; ++i) entry.images12.push_back(d3d[i].texture);
   }
   return r;
 }
@@ -1663,6 +1836,29 @@ bool FindGameImage(const XrCompositionLayerProjectionView& v, D3D11Renderer::Gam
   if (it == g_app_swapchains.end()) return false;
   AppSwapchain& a = it->second;
   uint32_t idx = a.released != UINT32_MAX ? a.released : a.acquired;
+  if (!a.images12.empty()) {
+    // D3D12: обвива всички изображения веднъж (за четене от шейдъра; в RENDER_TARGET, както ги оставя играта)
+    if (!g_on12 || idx >= a.images12.size()) return false;
+    if (a.wrapped.size() != a.images12.size()) {
+      a.wrapped.clear();
+      for (ID3D12Resource* res : a.images12) {
+        Microsoft::WRL::ComPtr<ID3D11Texture2D> tex;
+        D3D11_RESOURCE_FLAGS rf{};
+        rf.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+        HRESULT hr = g_on12->CreateWrappedResource(res, &rf, D3D12_RESOURCE_STATE_RENDER_TARGET,
+                                                   D3D12_RESOURCE_STATE_RENDER_TARGET, IID_PPV_ARGS(&tex));
+        if (FAILED(hr)) {
+          Log("CreateWrappedResource (game image) failed 0x%08lx", static_cast<unsigned long>(hr));
+          a.wrapped.clear();
+          a.images12.clear();  // без композиране за този swapchain
+          return false;
+        }
+        a.wrapped.push_back(tex);
+      }
+    }
+    a.images.assign(a.wrapped.size(), nullptr);
+    for (size_t i = 0; i < a.wrapped.size(); ++i) a.images[i] = a.wrapped[i].Get();
+  }
   if (idx >= a.images.size()) return false;
   if (!a.ahead_logged && !a.in_flight.empty()) {
     a.ahead_logged = true;
@@ -2142,9 +2338,10 @@ XrResult XRAPI_CALL Layer_xrCreateApiLayerInstance(const XrInstanceCreateInfo* i
   next_info.nextInfo = layer_info->nextInfo->next;
   auto create = layer_info->nextInfo->nextCreateApiLayerInstance;
 
-  bool d3d11 = false, app_hands = false;
+  bool d3d11 = false, d3d12 = false, app_hands = false;
   for (uint32_t i = 0; i < info->enabledExtensionCount; ++i) {
     if (std::strcmp(info->enabledExtensionNames[i], XR_KHR_D3D11_ENABLE_EXTENSION_NAME) == 0) d3d11 = true;
+    if (std::strcmp(info->enabledExtensionNames[i], XR_KHR_D3D12_ENABLE_EXTENSION_NAME) == 0) d3d12 = true;
     if (std::strcmp(info->enabledExtensionNames[i], XR_EXT_HAND_TRACKING_EXTENSION_NAME) == 0) app_hands = true;
   }
   g_app_gaze_ext = false;
@@ -2164,7 +2361,7 @@ XrResult XRAPI_CALL Layer_xrCreateApiLayerInstance(const XrInstanceCreateInfo* i
   XrResult r = XR_ERROR_INITIALIZATION_FAILED;
   bool created = false;
   g_hand_ext = app_hands;
-  if (d3d11 && !app_hands && !hands_off) {
+  if ((d3d11 || d3d12) && !app_hands && !hands_off) {
     std::vector<const char*> exts(info->enabledExtensionNames, info->enabledExtensionNames + info->enabledExtensionCount);
     exts.push_back(XR_EXT_HAND_TRACKING_EXTENSION_NAME);
     XrInstanceCreateInfo with_hands = *info;
@@ -2179,10 +2376,10 @@ XrResult XRAPI_CALL Layer_xrCreateApiLayerInstance(const XrInstanceCreateInfo* i
   if (XR_FAILED(r)) return r;
 
   g_instance = *instance;
-  Log("instance for '%s' (engine '%s'), D3D11: %s, hand tracking: %s", info->applicationInfo.applicationName,
-      info->applicationInfo.engineName, d3d11 ? "yes" : "no",
+  Log("instance for '%s' (engine '%s'), graphics: %s, hand tracking: %s", info->applicationInfo.applicationName,
+      info->applicationInfo.engineName, d3d11 ? "D3D11" : d3d12 ? "D3D12" : "none of ours",
       g_hand_ext ? (app_hands ? "enabled by app" : "enabled by layer") : "off");
-  g_active = d3d11 && LoadAllNext();
+  g_active = (d3d11 || d3d12) && LoadAllNext();
   if (!g_active) Log("layer passive for this instance");
   Log("game extensions: %s", app_exts.c_str());
   LoadFovCrop();

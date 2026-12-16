@@ -17,8 +17,9 @@ GOLDEN = ROOT / "tests_golden" / "bindings_v1.txt"
 def test_golden_roundtrip():
     text = GOLDEN.read_bytes().decode("ascii")
     keys = bindings.parse_bindings(text)
-    assert keys["wheel_toggle"] == "F5" and keys["hands_mode"] == "ctrl+V"
-    assert keys["pause"] == "none" and keys["border"] == "alt+B"
+    # 16.12: hands_mode/border/reload/запасът са махнати: hands_toggle и recenter поеха пренаредените клавиши
+    assert keys["wheel_toggle"] == "F5" and keys["hands_toggle"] == "ctrl+V"
+    assert keys["pause"] == "none" and keys["recenter"] == "alt+Space"
     assert bindings.format_bindings(keys) == text
 
 
@@ -26,8 +27,10 @@ def test_old_file_with_removed_actions_still_loads():
     # 14.12: махнати са move_*/tilt_*/yaw_* и wheel_place (overlay-ът ги замества); стар bindings.txt с тях се чете,
     # махнатите се пропускат, новите са по подразбиране
     keys = bindings.parse_bindings("pracing-bindings 1\nwheel_place ctrl+alt+C\nmove_left ctrl+alt+Left\n"
-                                   "reload ctrl+R\n")
-    assert keys["reload"] == "ctrl+R" and "wheel_place" not in keys and "move_left" not in keys
+                                   "reload ctrl+R\nhands_mode ctrl+alt+V\nborder ctrl+alt+B\npause ctrl+P\n")
+    # 16.12: и reload, hands_mode, border се пропускат; запазените (pause) си остават
+    assert keys["pause"] == "ctrl+P" and "wheel_place" not in keys and "move_left" not in keys
+    assert not {"reload", "hands_mode", "border", "hands_margin_less"} & set(keys)
     assert keys["overlay"] == "ctrl+F12" and keys["menu_up"] == "ctrl+Up"
 
 
@@ -59,8 +62,8 @@ def test_normalize_rejects(bad):
 
 def test_missing_file_gives_defaults_and_unknown_action_ignored(tmp_path):
     assert bindings.load(tmp_path / "none.txt") == bindings.DEFAULTS
-    keys = bindings.parse_bindings("pracing-bindings 1\nfuture_action ctrl+Q\nreload none\n")
-    assert keys["reload"] == "none" and "future_action" not in keys and keys["wheel_toggle"] == "ctrl+alt+M"
+    keys = bindings.parse_bindings("pracing-bindings 1\nfuture_action ctrl+Q\npause none\n")
+    assert keys["pause"] == "none" and "future_action" not in keys and keys["wheel_toggle"] == "ctrl+alt+M"
 
 
 def test_actions_mask_by_device_name():
@@ -76,9 +79,9 @@ def test_actions_mask_by_device_name():
 
 def test_engine_writes_pressed_actions_to_shared_memory():
     s = StudioSettings()
-    s.buttons = {"hands_mode": {"device": "Generic", "device_id": 3, "button": 2},
+    s.buttons = {"hands_toggle": {"device": "Generic", "device_id": 3, "button": 2},
                  "bogus_action": {"device": "Generic", "device_id": 3, "button": 1},
-                 "border": {"device": "Generic"}}  # повреден запис: пропуска се
+                 "recenter": {"device": "Generic"}}  # повреден запис: пропуска се
     api = FakeApi()
     block = shm.SharedBlock()
     eng = Engine(s, block=block, api=api, clock=lambda: 0.0)
@@ -86,7 +89,7 @@ def test_engine_writes_pressed_actions_to_shared_memory():
     assert block.read()["actions"] == 0
     api.buttons[3] = 0b10  # бутон 2 на бутон бокса
     eng.step(now=1.01)
-    assert block.read()["actions"] == 1 << bindings.NAMES.index("hands_mode")
+    assert block.read()["actions"] == 1 << bindings.NAMES.index("hands_toggle")
     assert eng.read_buttons() == {0: 0, 3: 0b10}
 
 

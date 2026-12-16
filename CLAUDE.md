@@ -5,7 +5,7 @@
 ## Накратко
 3D mixed reality за симрейсинг на Quest 3 (Virtual Desktop, runtime VDXR): истинският волан се вижда в играта чрез 3D меш в цвят на
 chroma key (магента), който Virtual Desktop пробива до пасстру. VDXR няма XR_FB_passthrough (проверено).
-Две части: `layer/` (C++ OpenXR API layer, D3D11), `studio/` (Python пакет `pracing_mr`). Приложението за очилата
+Две части: `layer/` (C++ OpenXR API layer, D3D11; D3D12 игри през D3D11On12 от 16.12), `studio/` (Python пакет `pracing_mr`). Приложението за очилата
 (`scanner/`, Unity) е спряно на 03.12 и на 09.12 е преместено в `..\PRacing-MR-archive-2026-12-09\` (заедно със
 `studio/tools/scan_proto` и старите сканове от кеша). Снимките за скана: `photos/` (в .gitignore).
 
