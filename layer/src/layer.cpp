@@ -45,6 +45,7 @@
 #include <vector>
 
 #include "log.h"
+#include "overlay_draw.h"
 #include "pracing/actions.h"
 #include "pracing/game_hands.h"
 #include "pracing/fov_border.h"
@@ -54,6 +55,7 @@
 #include "pracing/helmet.h"
 #include "pracing/layer_quality.h"
 #include "pracing/obj_mesh.h"
+#include "pracing/overlay_menu.h"
 #include "pracing/shm_layout.h"
 #include "pracing/seat.h"
 #include "pracing/space_watch.h"
@@ -207,7 +209,14 @@ struct Session {
   D3D11Renderer renderer;
   WheelPlacement wheel;
   bool placed = false;
-  bool place_requested = false;
+  bool place_requested = false;  // наново пред главата (overlay -> „Put it in front of me“)
+  // 14.12: overlay-ът в играта и последно нарисуваното в панела (рисува се наново само при промяна)
+  OverlayMenu overlay;
+  std::vector<OverlayLine> overlay_lines;
+  int overlay_tab = -1;
+  PanelPlace panel;  // 15.12: мястото и видът на панела (overlay.txt)
+  double overlay_key_at = 0;  // последното отваряне или клавиш в overlay-а (NowSeconds), за самозатварянето
+  bool has_saved_pose = false;  // 15.12: има wheel_pose_saved.txt (Save в overlay-а)
   SeatFrame seat;                 // 10.12: главата при последното рецентриране (seat.h)
   bool seat_valid = false;
   bool recenter_requested = false;
@@ -221,6 +230,7 @@ struct Session {
   // 03.12: тест за нулирането (дали VDXR мести STAGE или LOCAL): главата в STAGE и STAGE в LOCAL всеки кадър
   XrSpace local_space = XR_NULL_HANDLE, view_space = XR_NULL_HANDLE;
   SpaceWatch head_watch, stage_watch;
+  RecenterFollow recenter;        // воланът остава на мястото си в стаята при нулиране (FollowSpaceShift)
   uint64_t space_events_seen = 0;
   bool display_checked = false;  // полето на очите е сравнено с display_fov.txt в тази сесия
   FovState fov_state{};           // последното записано във fov_state.txt
@@ -495,6 +505,23 @@ void LoadHandStyle(Session& s) {
   ApplyHandLook(s);
 }
 
+// 15.12: мястото на панела на overlay-а (пише се само от overlay-а)
+void LoadPanelPlace(Session& s) {
+  std::string text;
+  if (ReadFile(DataPath("overlay.txt"), &text) && !ParsePanelPlace(text, &s.panel)) Log("overlay.txt unreadable: defaults");
+}
+
+// 15.12: „Save“ / „Load last saved“ в overlay-а: отделен файл, Studio и рецентрирането не го пипат
+bool ReadSavedPose(WheelPlacement* out) {
+  std::string text;
+  return ReadFile(DataPath("wheel_pose_saved.txt"), &text) && ParsePlacement(text, out);
+}
+
+void SavePanelPlace(Session& s) {
+  std::ofstream f(DataPath("overlay.txt"), std::ios::binary | std::ios::trunc);
+  f << FormatPanelPlace(s.panel);
+}
+
 void SaveHandStyle(Session& s) {
   std::string path = DataPath("hands.txt");
   {
@@ -588,6 +615,11 @@ void InitHands(Session& s, XrSystemId system) {
     }
   }
   LoadHandStyle(s);
+  LoadPanelPlace(s);
+  {
+    WheelPlacement saved;
+    s.has_saved_pose = ReadSavedPose(&saved);
+  }
   Log("hand tracking: ready (margin %.1f mm)", s.hand_style.margin_m * 1000.0f);
 }
 
@@ -845,6 +877,59 @@ bool ActionDown(const Session& s, int a, uint32_t studio_actions) {
   return key || ((studio_actions >> a) & 1u);
 }
 
+OverlayTarget OverlayTargetOf(Session& s) {
+  OverlayTarget t;
+  t.wheel = &s.wheel;
+  t.placed = s.placed;
+  t.wheel_visible = &s.visible;
+  t.hands_visible = &s.hands_visible;
+  t.hand_mode = &s.hand_style.mode;
+  t.hand_margin_m = &s.hand_style.margin_m;
+  t.min_margin_m = kMinHandMarginM;
+  t.max_margin_m = kMaxHandMarginM;
+  t.panel = &s.panel;
+  t.has_saved = s.has_saved_pose;
+  return t;
+}
+
+// Подсказката в панела: клавишите от bindings.txt („Ctrl+F12“, не „ctrl+F12“)
+std::string OverlayHint(const Bindings& b) {
+  auto pretty = [](const KeyCombo& c) {
+    if (!c.key) return std::string("(no key)");
+    return std::string(c.ctrl ? "Ctrl+" : "") + (c.alt ? "Alt+" : "") + KeyName(c.key);
+  };
+  return pretty(b.keys[kActMenuUp]) + " / " + KeyName(b.keys[kActMenuDown].key) + " choose   \u00B7   " +
+         pretty(b.keys[kActMenuLeft]) + " / " + KeyName(b.keys[kActMenuRight].key) +
+         " change (Shift: finer)   \u00B7   " + pretty(b.keys[kActMenuSelect]) + " press   \u00B7   " +
+         pretty(b.keys[kActOverlay]) + " close";
+}
+
+// Панелът на overlay-а: рисува се наново само ако текстът или табът са се сменили.
+void UpdateOverlayPanel(Session& s) {
+  if (!s.overlay.open) {
+    if (s.renderer.HasPanel()) s.renderer.SetPanel(nullptr);
+    s.overlay_lines.clear();
+    s.overlay_tab = -1;
+    return;
+  }
+  OverlayTarget t = OverlayTargetOf(s);
+  std::vector<OverlayLine> lines = s.overlay.Lines(t);
+  bool same = s.renderer.HasPanel() && s.overlay_tab == s.overlay.tab && lines.size() == s.overlay_lines.size();
+  for (size_t i = 0; same && i < lines.size(); ++i)
+    same = lines[i].label == s.overlay_lines[i].label && lines[i].value == s.overlay_lines[i].value &&
+           lines[i].selected == s.overlay_lines[i].selected;
+  if (same) return;
+  HelmetImage img;
+  if (!DrawOverlayPanel(s.overlay, lines, OverlayHint(s.bindings), &img) ||
+      !s.renderer.SetPanel(&img)) {
+    Log("overlay: cannot draw the panel");
+    s.overlay.Close();
+    return;
+  }
+  s.overlay_lines = std::move(lines);
+  s.overlay_tab = s.overlay.tab;
+}
+
 void HandleHotkeys(Session& s, double now) {
   const uint32_t studio = s.angle.Actions(now);
   const bool fine = KeyDown(VK_SHIFT);  // само от клавиатурата: по-фини стъпки
@@ -857,7 +942,11 @@ void HandleHotkeys(Session& s, double now) {
     s.probe = true;
     Log("wheel %s", s.visible ? "shown" : "hidden");
   }
-  if (pressed(kActWheelPlace)) s.place_requested = true;
+  if (pressed(kActOverlay)) {
+    s.overlay.Toggle();
+    s.overlay_key_at = NowSeconds();
+    Log("overlay %s", s.overlay.open ? "open" : "closed");
+  }
   if (pressed(kActRecenter)) s.recenter_requested = true;
   if (pressed(kActReload) && !LoadGeometry(s)) s.failed = true;
   if (pressed(kActHandsToggle)) {
@@ -888,30 +977,67 @@ void HandleHotkeys(Session& s, double now) {
     Log("hands: margin %.1f mm", s.hand_style.margin_m * 1000.0f);
   }
 
-  const float step = fine ? 0.001f : 0.005f;
-  const float deg = fine ? 0.2f : 1.0f;
-  bool changed = false;
-  for (int a = kActMoveLeft; a <= kActYawRight; ++a) {
-    if (!s.act_repeat[a].Fire(down[a]) || !s.placed) continue;
-    changed = true;
-    switch (a) {
-      case kActMoveLeft: MoveWheel(s.wheel, -step, 0, 0); break;
-      case kActMoveRight: MoveWheel(s.wheel, step, 0, 0); break;
-      case kActMoveUp: MoveWheel(s.wheel, 0, step, 0); break;
-      case kActMoveDown: MoveWheel(s.wheel, 0, -step, 0); break;
-      case kActMoveToward: MoveWheel(s.wheel, 0, 0, step); break;
-      case kActMoveAway: MoveWheel(s.wheel, 0, 0, -step); break;
-      case kActTiltUp: s.wheel.pitch_deg += deg; break;
-      case kActTiltDown: s.wheel.pitch_deg -= deg; break;
-      case kActYawLeft: s.wheel.yaw_deg += deg; break;
-      case kActYawRight: s.wheel.yaw_deg -= deg; break;
-      default: break;
-    }
+  if (s.overlay.open && OverlayIdleExpired(NowSeconds(), s.overlay_key_at, s.panel.timeout_s)) {
+    s.overlay.Close();
+    Log("overlay closed (no keys for %.0f s)", s.panel.timeout_s);
   }
-  if (changed) {
-    SavePlacement(s);
-    Log("wheel pose: (%.3f, %.3f, %.3f), yaw %.1f, pitch %.1f", s.wheel.p.x, s.wheel.p.y, s.wheel.p.z,
-        s.wheel.yaw_deg, s.wheel.pitch_deg);
+  if (s.overlay.open) {
+    OverlayKeys k;
+    k.up = s.act_repeat[kActMenuUp].Fire(down[kActMenuUp]);
+    k.down = s.act_repeat[kActMenuDown].Fire(down[kActMenuDown]);
+    k.left = s.act_repeat[kActMenuLeft].Fire(down[kActMenuLeft]);
+    k.right = s.act_repeat[kActMenuRight].Fire(down[kActMenuRight]);
+    k.select = pressed(kActMenuSelect);  // без повторение: един бутон на натискане
+    k.fine = fine;
+    if (k.Any()) {
+      s.overlay_key_at = NowSeconds();
+      OverlayTarget t = OverlayTargetOf(s);
+      const unsigned ch = s.overlay.Apply(k, t);
+      if (ch & kOvPose) {
+        SavePlacement(s);
+        Log("wheel pose: (%.3f, %.3f, %.3f), yaw %.1f, pitch %.1f, size %.3f", s.wheel.p.x, s.wheel.p.y,
+            s.wheel.p.z, s.wheel.yaw_deg, s.wheel.pitch_deg, s.wheel.scale);
+      }
+      if (ch & kOvHands) {
+        SaveHandStyle(s);
+        ApplyHandLook(s);
+        Log("hands: %s, margin %.1f mm", HandModeName(s.hand_style.mode), s.hand_style.margin_m * 1000.0f);
+      }
+      if (ch & kOvShown) {
+        s.probe = true;
+        Log("overlay: wheel %s, hands %s", s.visible ? "shown" : "hidden", s.hands_visible ? "shown" : "hidden");
+      }
+      if (ch & kOvRecenter) s.recenter_requested = true;
+      if (ch & kOvPlaceFront) s.place_requested = true;
+      if (ch & kOvSave) {
+        std::ofstream f(DataPath("wheel_pose_saved.txt"), std::ios::binary | std::ios::trunc);
+        f << FormatPlacement(s.wheel);
+        s.has_saved_pose = static_cast<bool>(f);
+        Log("wheel pose saved: (%.3f, %.3f, %.3f), yaw %.1f, pitch %.1f, size %.3f", s.wheel.p.x, s.wheel.p.y,
+            s.wheel.p.z, s.wheel.yaw_deg, s.wheel.pitch_deg, s.wheel.scale);
+      }
+      if (ch & kOvLoad) {
+        WheelPlacement saved;
+        if (ReadSavedPose(&saved)) {
+          s.wheel = saved;
+          s.placed = true;
+          s.probe = true;
+          SavePlacement(s);
+          Log("wheel pose loaded from the saved one: (%.3f, %.3f, %.3f), yaw %.1f, pitch %.1f, size %.3f",
+              s.wheel.p.x, s.wheel.p.y, s.wheel.p.z, s.wheel.yaw_deg, s.wheel.pitch_deg, s.wheel.scale);
+        } else {
+          s.has_saved_pose = false;
+          Log("wheel pose: no saved one to load");
+        }
+      }
+      if (ch & kOvPanel) {
+        SavePanelPlace(s);
+        Log("overlay panel: (%.2f, %.2f) at %.1f m, half width %.2f, opacity %.2f, timeout %.0f s", s.panel.x, s.panel.y,
+            s.panel.distance_m, s.panel.size, s.panel.opacity, s.panel.timeout_s);
+      }
+    }
+  } else {
+    for (int a : {kActMenuUp, kActMenuDown, kActMenuLeft, kActMenuRight}) s.act_repeat[a].Fire(false);
   }
   for (int a = 0; a < kActionCount; ++a) s.act_prev[a] = down[a];
 }
@@ -1024,12 +1150,9 @@ bool RenderLayer(Session& s, XrTime time, bool wheel_on, bool hands_on, const Xr
   // В първите кадри VDXR може да върне глава в (0,0,0); не поставяме волана по такава поза.
   bool head_valid = head.p.x != 0 || head.p.y != 0 || head.p.z != 0;
   if ((!s.placed || s.place_requested) && head_valid) {
-    // 11.12: ръцете на венеца (9 и 3) -> воланът по дланите; иначе пред главата, както досега
-    Vec3 palm[2];
-    const bool by_hands = s.place_requested && s.placed && LocatePalm(s, 0, time, &palm[0]) &&
-                          LocatePalm(s, 1, time, &palm[1]) &&
-                          PlaceWheelFromPalms(palm[0], palm[1], head.p, s.wheel.pitch_deg, &s.wheel);
-    if (!by_hands) s.wheel = PlaceWheelInFront(head, kPlaceDistance, kPlaceDrop);
+    const float scale = s.wheel.scale;  // мащабът е на модела: остава
+    s.wheel = PlaceWheelInFront(head, kPlaceDistance, kPlaceDrop);
+    s.wheel.scale = scale;
     s.placed = true;
     s.place_requested = false;
     s.probe = true;
@@ -1037,8 +1160,7 @@ bool RenderLayer(Session& s, XrTime time, bool wheel_on, bool hands_on, const Xr
     s.seat = SeatFromHead(head);  // наместен от мястото за каране: това е и седалката
     s.seat_valid = true;
     SaveSeat(s);
-    Log("wheel placed %s at (%.3f, %.3f, %.3f), yaw %.1f", by_hands ? "by the hands" : "in front of the head",
-        s.wheel.p.x, s.wheel.p.y, s.wheel.p.z, s.wheel.yaw_deg);
+    Log("wheel placed in front of the head at (%.3f, %.3f, %.3f), yaw %.1f", s.wheel.p.x, s.wheel.p.y, s.wheel.p.z, s.wheel.yaw_deg);
   }
   if (s.recenter_requested) {
     Pose now_head;
@@ -1050,6 +1172,11 @@ bool RenderLayer(Session& s, XrTime time, bool wheel_on, bool hands_on, const Xr
   wheel_on = wheel_on && s.placed;
   const double angle_now = NowSeconds();
   Mat4 model = PoseToMatrix(ToPose(s.wheel, s.angle.Angle(angle_now)));
+  if (s.wheel.scale != 1.0f) {  // 15.12: мащаб на целия модел около началото му (центъра на лицето)
+    const float k = s.wheel.scale;
+    Mat4 scale{{{k, 0, 0, 0}, {0, k, 0, 0}, {0, 0, k, 0}, {0, 0, 0, 1}}};
+    model = Mul(model, scale);
+  }
   if (wheel_on && s.angle.Fresh(angle_now)) {
     const double age = s.angle.AgeS(angle_now) * 1e3;
     s.angle_age_sum_ms += age;
@@ -1063,7 +1190,7 @@ bool RenderLayer(Session& s, XrTime time, bool wheel_on, bool hands_on, const Xr
     for (int i = 0; i < 2 && !seen; ++i) {
       Fov fov{views[i].fov.angleLeft, views[i].fov.angleRight, views[i].fov.angleUp, views[i].fov.angleDown};
       Mat4 mvp = Mul(Mul(ProjectionD3D(fov, kNear, kFar), InversePoseMatrix(ToPose(views[i].pose))), model);
-      seen = SphereInFrustum(mvp, {0, 0, 0}, s.wheel_radius);
+      seen = SphereInFrustum(mvp, {0, 0, 0}, s.wheel_radius * (std::max)(1.0f, s.wheel.scale));
     }
     if (!seen) {
       wheel_on = false;
@@ -1095,7 +1222,9 @@ bool RenderLayer(Session& s, XrTime time, bool wheel_on, bool hands_on, const Xr
     else
       Log("black border off");
   }
-  if (!wheel_on && !hands_on && !border_on && !games && !s.renderer.HasHelmet()) return false;
+  UpdateOverlayPanel(s);
+  if (!wheel_on && !hands_on && !border_on && !games && !s.renderer.HasHelmet() && !s.renderer.HasPanel())
+    return false;
 
   s.renderer.BeginGpuTimer();
   struct EndTimer {
@@ -1119,6 +1248,13 @@ bool RenderLayer(Session& s, XrTime time, bool wheel_on, bool hands_on, const Xr
     }
     const float eye_tan[4] = {std::tan(views[i].fov.angleLeft), std::tan(views[i].fov.angleRight),
                               std::tan(views[i].fov.angleUp), std::tan(views[i].fov.angleDown)};
+    if (s.renderer.HasPanel()) {
+      // 15.12: панелът на разстояние: окото спрямо средата между очите, в рамката на главата -> център за това око
+      Vec3 e_local = Rotate(QuatConj(head.q), Sub(ToPose(views[i].pose).p, head.p));
+      float cx = 0, cy = 0;
+      PanelEyeCenter(s.panel, e_local.x, e_local.y, e_local.z, &cx, &cy);
+      s.renderer.SetPanelPlace(cx, cy, s.panel.size, s.panel.opacity);
+    }
     if (!DrawTarget(s, i, e, wheel_on ? &mvp : nullptr, vp, hands_on, ToPose(views[i].pose).p, border[i],
                     games ? &games[i] : nullptr, eye_tan))
       return false;
@@ -1178,15 +1314,38 @@ XrResult XRAPI_CALL Hook_xrDestroySession(XrSession session) {
   return g_next.DestroySession(session);
 }
 
+// 09.12, отново от 15.12 (потребителят: „махаме ресета от Meta бутона“): пространството е нулирано (задържан Meta,
+// свалени и сложени очила във VD). Воланът, седалката и записаната поза се местят със същото изместване, за да
+// останат на местата си в стаята (върху истинския волан); кокпитът на играта отива, където VD го сложи, и се
+// подравнява с бутона от волана (Recenter). 11.12-15.12 воланът оставаше в кокпита (тогава веднъж застана настрани).
+void FollowSpaceShift(Session& s, const Pose& shift) {
+  if (EnvFlag("PRACING_NO_RECENTER_FOLLOW")) return;
+  float dp = 0, dr = 0;
+  PoseDelta(shift, Pose{{0, 0, 0, 1}, {0, 0, 0}}, &dp, &dr);
+  if (dp < 0.005f && dr < 0.5f) return;
+  s.wheel = ShiftPlacement(shift, s.wheel);
+  SavePlacement(s);
+  if (s.seat_valid) {  // седалката е място в стаята, както воланът
+    s.seat = ShiftSeat(shift, s.seat);
+    SaveSeat(s);
+  }
+  WheelPlacement saved;
+  if (ReadSavedPose(&saved)) {  // по файла: може да е записан и от друго пускане
+    std::ofstream f(DataPath("wheel_pose_saved.txt"), std::ios::binary | std::ios::trunc);
+    f << FormatPlacement(ShiftPlacement(shift, saved));
+  }
+  Log("wheel follows the space reset (%.0f mm, %.1f deg): (%.3f, %.3f, %.3f), yaw %.1f, pitch %.1f", dp * 1000, dr,
+      s.wheel.p.x, s.wheel.p.y, s.wheel.p.z, s.wheel.yaw_deg, s.wheel.pitch_deg);
+}
+
 // Скок на пространство (нулиране): в лога, с колко и кое (тест 03.12).
 void WatchSpaces(Session& s, XrTime time) {
   uint64_t ev = g_space_events.load();
   if (ev != s.space_events_seen) {
     s.space_events_seen = ev;
-    // 11.12: воланът не следва нулирането. VD слага главата в началото на пространството и картината на играта
-    // се мести заедно с него; воланът (в координатите на STAGE) се мести със същото и остава на мястото си в кокпита.
-    // Ако го компенсирахме (09.12-10.12), той оставаше в стаята, а кокпитът отиваше другаде (и настрани при завъртане).
-    Log("space reset by the runtime: the wheel keeps its place in the cockpit");
+    Pose shift;
+    if (s.recenter.OnEvent(NowSeconds(), &shift)) FollowSpaceShift(s, shift);
+    else Log("space reset by the runtime: waiting for the head jump");
   }
   auto watch = [&](XrSpace what, XrSpace base, SpaceWatch& w, const char* name) {
     if (what == XR_NULL_HANDLE || base == XR_NULL_HANDLE) return;
@@ -1198,6 +1357,9 @@ void WatchSpaces(Session& s, XrTime time) {
     if (w.Update(ToPose(loc.pose), &dp, &dr)) {
       Log("space jump: %s moved %.0f mm, %.1f deg in one frame (now %.3f %.3f %.3f)", name, dp * 1000, dr,
           loc.pose.position.x, loc.pose.position.y, loc.pose.position.z);
+      Pose shift;
+      if (&w == &s.head_watch && s.recenter.OnJump(NowSeconds(), SpaceShift(w.prev, w.last), &shift))
+        FollowSpaceShift(s, shift);
     }
   };
   watch(s.view_space, s.space, s.head_watch, "head in anchor space");
@@ -1346,7 +1508,8 @@ XrResult XRAPI_CALL Hook_xrEndFrame(XrSession session, const XrFrameEndInfo* inf
   }
   LARGE_INTEGER t0, t1, freq;
   QueryPerformanceCounter(&t0);
-  bool ours = (wheel_on || hands_on || border_possible || games || s->renderer.HasHelmet()) &&
+  bool ours = (wheel_on || hands_on || border_possible || games || s->renderer.HasHelmet() || s->overlay.open ||
+               s->renderer.HasPanel()) &&
               RenderLayer(*s, info->displayTime, wheel_on, hands_on, app_fov, games, games ? game_poses : nullptr,
                           layer, views);
   QueryPerformanceCounter(&t1);

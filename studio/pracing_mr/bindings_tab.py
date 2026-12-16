@@ -12,6 +12,7 @@ from .bindings import ButtonBinding
 _QT_KEYS = {Qt.Key_Left: "Left", Qt.Key_Right: "Right", Qt.Key_Up: "Up", Qt.Key_Down: "Down",
             Qt.Key_PageUp: "PageUp", Qt.Key_PageDown: "PageDown", Qt.Key_Home: "Home", Qt.Key_End: "End",
             Qt.Key_Insert: "Insert", Qt.Key_Delete: "Delete", Qt.Key_Space: "Space",
+            Qt.Key_Return: "Enter", Qt.Key_Enter: "Enter",
             Qt.Key_BracketLeft: "[", Qt.Key_BracketRight: "]", Qt.Key_Semicolon: ";", Qt.Key_Apostrophe: "'",
             Qt.Key_Backslash: "\\", Qt.Key_Comma: ",", Qt.Key_Period: ".", Qt.Key_Slash: "/",
             Qt.Key_Minus: "-", Qt.Key_Equal: "="}

@@ -28,10 +28,12 @@ from .mesh_view import MeshViewPanel, decimate
 from .settings import StudioSettings
 
 KEY_COLOR = QColor(128, 0, 128)
-HOTKEYS = ("In-game keys (Ctrl+Alt+... by default, with Shift for finer steps) and buttons on the wheel or a button "
-           "box are set on the Controls page.")
+# 14.12: местенето е само от overlay-а в играта (бутоните и клавишите за местене са махнати)
+OVERLAY_HINT = ("Adjust the wheel in the game: Ctrl+F12 opens the overlay, Ctrl+arrows choose and change "
+                "(Shift for finer steps). The keys, and buttons on the wheel or a button box, are set on the Controls "
+                "page.")
 SMOOTH_MAX_MM = 4.0   # 11.12: 100 % изглаждане; над ~3-4 мм крайният модел не се променя (опростяването на 3 мм)
-NO_POSE = "No position yet: press Ctrl+Alt+C in the game to place the model in front of you."
+NO_POSE = "No position yet: start the game and the model is put in front of you; then adjust it in the overlay."
 
 # (key, menu text, page title)
 PAGES = (("cockpit", "Cockpit view", "Cockpit view"), ("view", "Image & performance", "Image & performance"),
@@ -1177,56 +1179,16 @@ class MainWindow(QMainWindow):
         self.pose_label.setWordWrap(True)
         self.pose_label.setStyleSheet('font-family: "JetBrains Mono", Consolas, monospace;')
         box.body.addWidget(self.pose_label)
-        self.step_combo = QComboBox()
-        self.step_combo.addItems(["1 mm / 0.2°", "5 mm / 1°", "20 mm / 5°"])
-        self.step_combo.setCurrentIndex(1)
-        box.body.addWidget(field("Step", self.step_combo))
-        g = QGridLayout()
-        g.setHorizontalSpacing(10)
-        g.setVerticalSpacing(10)
-        moves = [
-            ("Left", dict(right=-1)), ("Right", dict(right=1)),
-            ("Up", dict(up=1)), ("Down", dict(up=-1)),
-            ("Closer", dict(toward=1)), ("Farther", dict(toward=-1)),
-            ("Tilt +", dict(pitch=1)), ("Tilt −", dict(pitch=-1)),
-            ("Turn left", dict(yaw=1)), ("Turn right", dict(yaw=-1)),
-        ]
-        self.move_buttons = {}
-        for i, (text, kw) in enumerate(moves):
-            b = theme.button(text)
-            b.setAutoRepeat(True)
-            b.clicked.connect(lambda _=False, kw=kw: self.nudge(**kw))
-            g.addWidget(b, i // 2, i % 2)
-            self.move_buttons[text] = b
-        box.body.addLayout(g)
-        box.body.addWidget(theme.hint(HOTKEYS))
+        box.body.addWidget(theme.hint(OVERLAY_HINT))
 
         # 10.12: рецентриране като в играта (layer seat.h); 11.12: рецентрирането на очилата (Meta) мести волана
         # заедно с кокпита, слоят не го компенсира
         rc = theme.Card("Recenter")
         rc.body.addWidget(theme.hint(
-            "Put your hands on the wheel at 9 and 3, wheel straight, and press Place the wheel (Controls): the "
-            "model goes where your hands are. After that, recenter the headset (hold the Meta button) from your "
-            "driving position, the same as for the game: the wheel moves with the cockpit and stays in place, also "
+            "Put the model on your wheel with the overlay in the game (Ctrl+F12). After that, recenter the headset "
+            "(hold the Meta button) from your driving position, the same as for the game: the wheel moves with the cockpit and stays in place, also "
             "after the headset was taken off."))
         return section(rc, box)
-
-    def step_sizes(self) -> tuple[float, float]:
-        return [(0.001, 0.2), (0.005, 1.0), (0.020, 5.0)][self.step_combo.currentIndex()]
-
-    def nudge(self, right=0, up=0, toward=0, pitch=0, yaw=0) -> bool:
-        path = settings.wheel_pose_path()
-        p = placement.load(path)
-        if p is None:
-            self.pose_label.setText(NO_POSE)
-            return False
-        step, deg = self.step_sizes()
-        p.move(right * step, up * step, toward * step)
-        p.pitch_deg += pitch * deg
-        p.yaw_deg += yaw * deg
-        placement.save(p, path)
-        self.reload_pose()
-        return True
 
     def reload_pose(self) -> None:
         path = settings.wheel_pose_path()
@@ -1240,7 +1202,8 @@ class MainWindow(QMainWindow):
             self.pose_label.setText(NO_POSE)
         else:
             self.pose_label.setText(f"x {p.x * 1000:.0f}  y {p.y * 1000:.0f}  z {p.z * 1000:.0f} mm   "
-                                    f"turn {p.yaw_deg:.1f}°  tilt {p.pitch_deg:.1f}°  (STAGE)")
+                                    f"turn {p.yaw_deg:.1f}°  tilt {p.pitch_deg:.1f}°  size {p.scale * 100:.1f} %  "
+                                    "(STAGE)")
 
     # ---------- общо ----------
 

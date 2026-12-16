@@ -185,16 +185,14 @@ def test_old_layer_copy_updated_on_its_own(window, monkeypatch):
     assert window.layer_note.isHidden()
 
 
-def test_pose_buttons_edit_shared_file(window):
-    assert not window.nudge(right=1)  # няма поза още
-    assert "Ctrl+Alt+C" in window.pose_label.text()
-    placement.save(placement.WheelPlacement(0, 1, -0.5, 0, 0), settings.wheel_pose_path())
-    window.step_combo.setCurrentIndex(2)  # 20 мм / 5°
-    assert window.nudge(right=1)
-    assert window.nudge(pitch=-1)
-    p = placement.load(settings.wheel_pose_path())
-    assert p.x == pytest.approx(0.02) and p.pitch_deg == pytest.approx(-5)
-    assert "x 20" in window.pose_label.text()
+def test_position_shows_pose_and_points_to_the_overlay(window):
+    # 14.12: бутоните за местене (и стъпката) са махнати: местенето е от overlay-а в играта; остават числата
+    assert not hasattr(window, "move_buttons") and not hasattr(window, "nudge") and not hasattr(window, "step_combo")
+    window.reload_pose()
+    assert "in the overlay" in window.pose_label.text()
+    placement.save(placement.WheelPlacement(0.02, 1, -0.5, 0, -5, scale=0.97), settings.wheel_pose_path())
+    window.reload_pose()
+    assert "x 20" in window.pose_label.text() and "size 97.0 %" in window.pose_label.text()
 
 
 def test_mouse_wheel_does_not_change_unfocused_fields(window):
@@ -464,11 +462,12 @@ def test_logo_icon_and_layer_card_without_status_text(window):
 
 def test_recenter_card_has_no_headset_option(window):
     """11.12: отметката „Also when the headset recenters“ (recenter_auto, 10.12) е махната: слоят вече не мести
-    волана при рецентриране на очилата. Отварянето не пише layer.txt; действията recenter и wheel_place остават."""
+    волана при рецентриране на очилата. Отварянето не пише layer.txt; действието recenter остава (14.12: wheel_place,
+    поставянето по ръцете, е махнато)."""
     from pracing_mr import bindings
     assert not hasattr(window, "recenter_auto_check") and not settings.layer_quality_path().exists()
     assert "recenter" in bindings.NAMES and bindings.DEFAULTS["recenter"] == "ctrl+alt+Space"
-    assert bindings.DEFAULTS["wheel_place"] == "ctrl+alt+C"
+    assert "wheel_place" not in bindings.NAMES
 
 
 def test_hide_hands_writes_layer_txt(window):

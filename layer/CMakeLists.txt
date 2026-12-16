@@ -33,9 +33,9 @@ if(WIN32)
   FetchContent_MakeAvailable(openxr_sdk)
 
   set(LAYER_NAME XR_APILAYER_PRACINGLAB)
-  add_library(${LAYER_NAME} SHARED src/layer.cpp src/renderer_d3d11.cpp src/log.cpp)
+  add_library(${LAYER_NAME} SHARED src/layer.cpp src/renderer_d3d11.cpp src/log.cpp src/overlay_draw.cpp)
   target_include_directories(${LAYER_NAME} PRIVATE ${openxr_sdk_SOURCE_DIR}/include)
-  target_link_libraries(${LAYER_NAME} PRIVATE pracing_core d3d11 d3dcompiler)
+  target_link_libraries(${LAYER_NAME} PRIVATE pracing_core d3d11 d3dcompiler gdi32)
   if(MSVC)
     # Без /WX, докато слоят е спайк: предупрежденията от Windows SDK хедърите не бива да спират билда.
     target_compile_options(${LAYER_NAME} PRIVATE /W4)

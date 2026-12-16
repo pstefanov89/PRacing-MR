@@ -95,6 +95,10 @@ struct RecenterFollow {
 
 // Воланът след изместването на пространството (yaw и наклон; завъртането около оста му не се пази, както при
 // хващането с контролера).
-inline WheelPlacement ShiftPlacement(const Pose& shift, const WheelPlacement& w) { return PlacementFromPose(ComposePose(shift, ToPose(w))); }
+inline WheelPlacement ShiftPlacement(const Pose& shift, const WheelPlacement& w) {
+  WheelPlacement r = PlacementFromPose(ComposePose(shift, ToPose(w)));
+  r.scale = w.scale;  // мащабът е на модела, не на мястото
+  return r;
+}
 
 }  // namespace pracing

@@ -22,14 +22,27 @@ def test_golden_roundtrip():
     assert bindings.format_bindings(keys) == text
 
 
+def test_old_file_with_removed_actions_still_loads():
+    # 14.12: махнати са move_*/tilt_*/yaw_* и wheel_place (overlay-ът ги замества); стар bindings.txt с тях се чете,
+    # махнатите се пропускат, новите са по подразбиране
+    keys = bindings.parse_bindings("pracing-bindings 1\nwheel_place ctrl+alt+C\nmove_left ctrl+alt+Left\n"
+                                   "reload ctrl+R\n")
+    assert keys["reload"] == "ctrl+R" and "wheel_place" not in keys and "move_left" not in keys
+    assert keys["overlay"] == "ctrl+F12" and keys["menu_up"] == "ctrl+Up"
+
+
 def test_actions_match_cpp_enum_order():
     # Номерът на бита е редът в enum Action (actions.h): иначе бутонът ще задейства друго действие
     header = (ROOT / "layer" / "include" / "pracing" / "actions.h").read_text(encoding="utf-8")
     cpp = re.findall(r'\{"(\w+)", \{', header)
     assert cpp == bindings.NAMES
-    # по подразбиране и в C++ всички са с Ctrl+Alt (както бяха досега)
-    assert len(re.findall(r'\{"\w+", \{true, true, ', header)) == len(bindings.NAMES)
-    assert all(bindings.DEFAULTS[n].startswith("ctrl+alt+") for n in bindings.NAMES)
+    # по подразбиране и в C++ всички са с Ctrl; 14.12: overlay-ът и стрелките му само с Ctrl (Ctrl+F12, Ctrl+стрелки,
+    # както поиска потребителят), останалите с Ctrl+Alt както досега; 15.12: и Ctrl+Enter (натиска бутона в overlay-а)
+    only_ctrl = {"overlay", "menu_up", "menu_down", "menu_left", "menu_right", "menu_select"}
+    assert len(re.findall(r'\{"\w+", \{true, true, ', header)) == len(bindings.NAMES) - len(only_ctrl)
+    assert len(re.findall(r'\{"\w+", \{true, false, ', header)) == len(only_ctrl)
+    assert all(bindings.DEFAULTS[n].startswith("ctrl+alt+") for n in bindings.NAMES if n not in only_ctrl)
+    assert all(bindings.DEFAULTS[n].startswith("ctrl+") and "alt" not in bindings.DEFAULTS[n] for n in only_ctrl)
 
 
 @pytest.mark.parametrize("raw,canon", [("ctrl+alt+m", "ctrl+alt+M"), ("alt+ctrl+F12", "ctrl+alt+F12"),

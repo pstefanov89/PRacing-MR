@@ -22,10 +22,15 @@ Download and news: **[pracinglab.com](https://www.pracinglab.com/)**
 - **Your wheel, live:** the model follows the wheel angle from the base and turns with the real wheel.
 - **Your hands:** from the headset's hand tracking, either the real hands from the cameras or a Quest-style
   silhouette.
-- **Recenter like in the game:** sit, press Recenter, and the wheel comes back to its place, also after the headset
-  was taken off. Put it on the same wheel button you use to recenter the game.
-- **Image and performance:** crop the game's field of view to save GPU, emulate eye tracking for foveated rendering
-  in iRacing, set antialiasing for the wheel and hands.
+- **In-game overlay (Ctrl+F12):** move, tilt, turn and resize the wheel model while you sit in the car and look at
+  the real wheel. Save a position and load it again later, or start over in front of you. The panel is
+  semi-transparent, can be moved, and closes by itself when you stop pressing keys.
+- **Recenter like in the game:** sit, press Recenter, and the game's cockpit lines up with your wheel again. Put it
+  on the same wheel button you use to recenter the game. When Virtual Desktop resets the view (holding the Meta
+  button, or headset off and on), the wheel stays on the real one in your room.
+- **Image and performance:** crop the game's field of view to save GPU; in iRacing, move the sharp zone of foveated
+  rendering a bit down, where you really look while driving (nobody looks dead ahead; the headset has no eye
+  tracking, so the game gets a fixed gaze, not a moving one); set antialiasing for the wheel and hands.
 - **Controls:** every action on a keyboard key or a button on your wheel or button box.
 
 Coming next: button box, shifter, keyboard and mouse that show up when your hand comes near, a window to your legs
@@ -44,9 +49,11 @@ and pedals, and a test drive cockpit to set everything up without a game.
    - keep the key tolerance low;
    - set FOV Tangent to 100 %;
    - for hands, turn on *Settings → Streaming → Advanced Options → Forward tracking data to PC*.
-6. Start the game and sit in your driving position. Press **Ctrl+Alt+C** to place the wheel in front of you, then
-   move it onto the real one with the arrow keys or from **Cockpit view → Wheel → Position**.
-7. Later, sit the same way and press **Recenter** (**Ctrl+Alt+Space**) whenever the wheel is off.
+6. Start the game and sit in your driving position. Open the overlay with **Ctrl+F12**. In the **Wheel** tab, use
+   **Reset** to put the wheel in front of you, then move it onto the real one: **Ctrl+Up/Down** picks a row,
+   **Ctrl+Left/Right** changes it (with Shift: finer steps), **Ctrl+Enter** presses a button. **Save** the position
+   when it fits. You can also fine-tune it from **Cockpit view → Wheel → Position** in Studio.
+7. Later, sit the same way and press **Recenter** (**Ctrl+Alt+Space**) whenever the cockpit and the wheel are off.
 
 Studio must be running while you drive: it sends the wheel angle to the game.
 
@@ -55,9 +62,10 @@ Studio must be running while you drive: it sends the wheel angle to the game.
 | Keys | Action |
 |---|---|
 | Ctrl+Alt+Space | Recenter: wheel back to your seat |
-| Ctrl+Alt+C | Place the wheel in front of you |
-| Ctrl+Alt+Arrows, PageUp/PageDown | Move the wheel (with Shift: finer steps) |
-| Ctrl+Alt+Home/End, Insert/Delete | Tilt / turn the wheel |
+| Ctrl+F12 | Open / close the in-game overlay |
+| Ctrl+Up/Down | Overlay: choose a row or tab |
+| Ctrl+Left/Right | Overlay: change the value (with Shift: finer steps) |
+| Ctrl+Enter | Overlay: press the button (Save, Load, Recenter, Reset) |
 | Ctrl+Alt+M | Show / hide the wheel |
 | Ctrl+Alt+H | Show / hide the hands |
 | Ctrl+Alt+V | Hands: real / silhouette |
@@ -77,7 +85,7 @@ The project has two parts that talk through shared memory:
 
 | Folder | What |
 |---|---|
-| `layer/` | OpenXR API layer in C++ (D3D11): draws the wheel and hands in the key colour, crops the field of view |
+| `layer/` | OpenXR API layer in C++ (D3D11): draws the wheel and hands in the key colour, the in-game overlay, crops the field of view |
 | `studio/` | PRacing MR Studio in Python (PySide6): wheel input, model import, settings, layer install |
 | `packaging/` | Nuitka build, Inno Setup installer, portable zip |
 | `tests_golden/` | Files shared by the Python and C++ tests |

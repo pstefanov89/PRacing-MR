@@ -59,6 +59,12 @@ class D3D11Renderer {
   // Каската (helmet.h): картина, закачена към главата, най-отгоре; nullptr = без каска.
   bool SetHelmet(const HelmetImage* image);
   bool HasHelmet() const { return helmet_srv_ != nullptr; }
+  // 14.12: панелът на overlay-а (overlay_draw.h): картина, закачена към главата, над всичко. nullptr = без панел.
+  bool SetPanel(const HelmetImage* image);
+  // 15.12: мястото на панела за окото, което следва да се рисува: център и половин ширина в тангенти (височината
+  // по пропорцията на картината), непрозрачност 0..1. Викa се преди Render на всяко око (стерео).
+  void SetPanelPlace(float center_x, float center_y, float half_width, float opacity);
+  bool HasPanel() const { return panel_srv_ != nullptr && panel_ps_ != nullptr; }
   // Цвят на рамката около картината на играта (fov.txt border); по подразбиране черно.
   void SetBorderColor(const int rgb[3]) {
     for (int i = 0; i < 3; ++i) border_rgb_[i] = rgb[i];
@@ -86,6 +92,7 @@ class D3D11Renderer {
     kSilhouette,  // цял екран: маската -> прозрачна вътрешност + плътен ръб, смесва се отгоре (premultiplied)
     kHelmet,      // цял екран: картината на каската по ъгъла на пиксела, отгоре (premultiplied)
     kKeyEdge,     // цял екран: плътна ивица в цвета на рамката около маската на ключа, най-отдолу
+    kPanel,       // панелът на overlay-а: като каската, в своя правоъгълник, най-отгоре
   };
   struct Draw {
     ID3D11Buffer* vb;
@@ -109,6 +116,11 @@ class D3D11Renderer {
   ComPtr<ID3D11PixelShader> helmet_ps_;
   ComPtr<ID3D11ShaderResourceView> helmet_srv_;
   float helmet_span_[2] = {1, 1};
+  ComPtr<ID3D11PixelShader> panel_ps_;
+  ComPtr<ID3D11ShaderResourceView> panel_srv_;
+  float panel_geom_[4] = {1, 1, 0, 0};  // половин ширина, половин височина, център x, y (тангенти)
+  float panel_aspect_ = 1.0f;           // височина / ширина на картината
+  float panel_opacity_ = 1.0f;
   ComPtr<ID3D11VertexShader> game_vs_;
   ComPtr<ID3D11PixelShader> game_ps_;
   ComPtr<ID3D11BlendState> under_blend_;
