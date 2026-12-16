@@ -16,6 +16,7 @@
 #include "pracing/helmet.h"
 #include "pracing/layer_quality.h"
 #include "pracing/obj_mesh.h"
+#include "pracing/overlay_menu.h"
 #include "pracing/seat.h"
 #include "pracing/shm_layout.h"
 #include "pracing/space_watch.h"
@@ -560,7 +561,13 @@ int main(int argc, char** argv) {
     CHECK(FormatBindings(bb) == b_text);
     // по подразбиране: точно сегашните Ctrl+Alt клавиши (без махнатите A и O)
     Bindings def;
-    CHECK(def.keys[kActMoveToward].key == vk::kPrior && def.keys[kActMoveToward].ctrl && def.keys[kActMoveToward].alt);
+    CHECK(def.keys[kActRecenter].key == vk::kSpace && def.keys[kActRecenter].ctrl && def.keys[kActRecenter].alt);
+    // 14.12: overlay Ctrl+F12, стрелките му с Ctrl (без Alt); в golden файла menu_down е пренаредено на Alt+Down
+    CHECK(def.keys[kActOverlay].key == vk::kF1 + 11 && def.keys[kActOverlay].ctrl && !def.keys[kActOverlay].alt);
+    CHECK(def.keys[kActMenuLeft].key == vk::kLeft && def.keys[kActMenuLeft].ctrl && !def.keys[kActMenuLeft].alt);
+    CHECK(def.keys[kActMenuSelect].key == vk::kReturn && def.keys[kActMenuSelect].ctrl &&
+          FormatCombo(def.keys[kActMenuSelect]) == "ctrl+Enter");  // 15.12
+    CHECK(bb.keys[kActMenuDown].alt && !bb.keys[kActMenuDown].ctrl && bb.keys[kActMenuDown].key == vk::kDown);
     CHECK(FormatBindings(def).find("wheel_toggle ctrl+alt+M\n") != std::string::npos);
     // всяко име на клавиш се чете обратно в същия клавиш
     int named = 0;
@@ -570,7 +577,8 @@ int main(int argc, char** argv) {
       ++named;
       CHECK(KeyFromName(n) == key);
     }
-    CHECK(named == 26 + 10 + 12 + 10 + 1 + 10);  // букви, цифри, F1-F12, стрелки и др., интервал, препинателни
+    // букви, цифри, F1-F12, стрелки и др., интервал, препинателни; 15.12: + Enter (Ctrl+Enter в overlay-а)
+    CHECK(named == 26 + 10 + 12 + 10 + 1 + 10 + 1);
     CHECK(KeyFromName("m") == 'M' && KeyFromName("F13") == 0 && KeyFromName("Foo") == 0);
     Bindings keep_b;
     CHECK(!ParseBindings("pracing-bindings 1\nwheel_toggle ctrl+alt+Nope\n", &keep_b));
@@ -814,32 +822,178 @@ int main(int argc, char** argv) {
   }
 
   {
-    // 11.12: воланът по дланите. Пилотът гледа към -Z: лява длан при x -0.17, дясна при +0.17 -> yaw 0, лице към +Z,
-    // центърът 2 см по-далеч от дланите; наклонът се пази
+    // 15.12: мащабът на модела във wheel_pose.txt (беше височина, 14.12): без него файлът е както преди; с него
+    // 6-то число
     WheelPlacement w;
-    CHECK(PlaceWheelFromPalms({-0.17f, 0.9f, -0.5f}, {0.17f, 0.9f, -0.5f}, {0, 1.2f, 0}, 12.0f, &w));
-    NEAR(w.yaw_deg, 0.0f, 1e-3);
-    NEAR(w.pitch_deg, 12.0f, 1e-6);
-    NEAR(w.p.x, 0.0f, 1e-5);
-    NEAR(w.p.y, 0.9f, 1e-5);
-    NEAR(w.p.z, -0.52f, 1e-5);
-    // пилотът гледа към -X: дясно = -Z -> yaw 90, лицето към +X (като PlaceWheelInFront по-горе)
-    CHECK(PlaceWheelFromPalms({-0.5f, 0.9f, 0.17f}, {-0.5f, 0.9f, -0.17f}, {0, 1.2f, 0}, 0.0f, &w));
-    NEAR(w.yaw_deg, 90.0f, 1e-3);
-    NEAR(w.p.x, -0.52f, 1e-5);
-    Vec3 face = Rotate(ToPose(w).q, {0, 0, 1});
-    NEAR(face.x, 1.0f, 1e-5);
-    // завъртян волан (30° около вертикалата): yaw 30
-    const float c30 = std::cos(30 * kDegToRad), s30 = std::sin(30 * kDegToRad);
-    CHECK(PlaceWheelFromPalms({-0.17f * c30, 0.9f, 0.17f * s30 - 0.5f}, {0.17f * c30, 0.9f, -0.17f * s30 - 0.5f},
-                              {0, 1.2f, 0}, 0.0f, &w));
-    NEAR(w.yaw_deg, 30.0f, 1e-2);
-    // не: ръцете кръстосани (лицето от пилота), твърде близо, твърде далеч, една над друга
-    CHECK(!PlaceWheelFromPalms({0.17f, 0.9f, -0.5f}, {-0.17f, 0.9f, -0.5f}, {0, 1.2f, 0}, 0.0f, &w));
-    CHECK(!PlaceWheelFromPalms({-0.05f, 0.9f, -0.5f}, {0.05f, 0.9f, -0.5f}, {0, 1.2f, 0}, 0.0f, &w));
-    CHECK(!PlaceWheelFromPalms({-0.4f, 0.9f, -0.5f}, {0.4f, 0.9f, -0.5f}, {0, 1.2f, 0}, 0.0f, &w));
-    CHECK(!PlaceWheelFromPalms({0.0f, 0.75f, -0.5f}, {0.05f, 1.05f, -0.5f}, {0, 1.2f, 0}, 0.0f, &w));
-    NEAR(w.yaw_deg, 30.0f, 1e-2);  // при отказ w не се пипа
+    w.p = {0.1f, 0.9f, -0.5f};
+    CHECK(FormatPlacement(w).find("1.0000") == std::string::npos);
+    w.scale = 0.95f;
+    WheelPlacement hb;
+    CHECK(ParsePlacement(FormatPlacement(w), &hb));
+    NEAR(hb.scale, 0.95f, 1e-5);
+    CHECK(ParsePlacement("pracing-wheel-pose 1\n0 1 2 3 4\n", &hb));
+    NEAR(hb.scale, 1.0f, 0);
+    CHECK(!ParsePlacement("pracing-wheel-pose 1\n0 1 2 3 4 x\n", &hb));
+    CHECK(!ParsePlacement("pracing-wheel-pose 1\n0 1 2 3 4 9\n", &hb));        // извън 0.5..2
+    CHECK(!ParsePlacement("pracing-wheel-pose 1\n0 1 2 3 4 0.9 7\n", &hb));    // 7-мо число
+    // рецентриране и разместване на пространството: мащабът остава
+    SeatFrame sa1, sb1;
+    sb1.p = {0.2f, 0, 0};
+    sb1.yaw_deg = 20;
+    NEAR(RecenterPlacement(sa1, sb1, w).scale, 0.95f, 0);
+  }
+
+  {
+    // 14.12: overlay-ът. Табове Wheel/Hands/Panel (15.12); Ctrl+стрелки: нагоре/надолу ред, наляво/надясно стойност
+    WheelPlacement w;
+    w.p = {0, 1, -0.5f};
+    bool wheel_vis = true, hands_vis = true;
+    int mode = 0;
+    float margin = 0.004f;
+    OverlayTarget t;
+    t.wheel = &w;
+    t.placed = true;
+    t.wheel_visible = &wheel_vis;
+    t.hands_visible = &hands_vis;
+    t.hand_mode = &mode;
+    t.hand_margin_m = &margin;
+    PanelPlace panel;
+    t.panel = &panel;
+    OverlayMenu m;
+    OverlayKeys k_up, k_down, k_left, k_right, fine_right;
+    k_up.up = k_down.down = k_left.left = k_right.right = true;
+    fine_right.right = fine_right.fine = true;
+    CHECK(m.Apply(k_right, t) == kOvNone);  // затворен: нищо
+    m.Open();
+    CHECK(m.Current() == OvRow::kShowWheel);
+    CHECK(m.Apply(k_right, t) == kOvShown && !wheel_vis);
+    std::vector<OverlayLine> lines = m.Lines(t);
+    CHECK(lines.size() == 12 && lines[0].label == "Wheel" && lines[1].value == "Off" && lines[1].selected);
+    OverlayKeys k_enter;
+    k_enter.select = true;
+    CHECK(m.Apply(k_enter, t) == kOvShown && wheel_vis);  // 15.12: Enter превключва също
+    m.Apply(k_down, t);  // Left / right
+    CHECK(m.Apply(k_right, t) == kOvPose);
+    NEAR(w.p.x, 0.005f, 1e-6);
+    m.Apply(fine_right, t);
+    NEAR(w.p.x, 0.006f, 1e-6);
+    CHECK(m.Lines(t)[2].value == "+6 mm");
+    m.Apply(k_down, t);  // Down / up
+    m.Apply(k_left, t);
+    NEAR(w.p.y, 0.995f, 1e-6);
+    m.Apply(k_down, t);  // Closer / farther: надясно = по-далеч (-Z при yaw 0)
+    m.Apply(k_right, t);
+    NEAR(w.p.z, -0.505f, 1e-6);
+    m.Apply(k_down, t);  // Tilt
+    m.Apply(k_right, t);
+    NEAR(w.pitch_deg, 1.0f, 1e-6);
+    m.Apply(k_down, t);  // Turn: надясно -> yaw намалява (като „Turn right“), показва се +1.0°
+    m.Apply(k_right, t);
+    NEAR(w.yaw_deg, -1.0f, 1e-6);
+    CHECK(m.Lines(t)[6].value == "1.0\xC2\xB0");
+    m.Apply(k_down, t);  // Model size (15.12, вместо височината), до границата
+    for (int i = 0; i < 50; ++i) m.Apply(k_left, t);
+    NEAR(w.scale, kMinWheelScale, 1e-6);
+    CHECK(m.Lines(t)[7].value == "80.0 %");
+    CHECK(m.Apply(k_enter, t) == kOvNone);  // Enter не мени числа
+    m.Apply(k_down, t);  // Save; Load без записана поза не е бутон и не прави нищо
+    CHECK(m.Lines(t)[9].value == "Nothing saved" && !m.Lines(t)[9].button);
+    CHECK(m.Apply(k_enter, t) == kOvSave);
+    t.has_saved = true;
+    m.Apply(k_down, t);
+    CHECK(m.Lines(t)[9].value == "Load" && m.Lines(t)[9].button && m.Apply(k_right, t) == kOvLoad);
+    t.has_saved = false;
+    CHECK(m.Apply(k_enter, t) == kOvNone);
+    m.Apply(k_down, t);
+    CHECK(m.Apply(k_left, t) == kOvRecenter && m.Lines(t)[10].button);
+    m.Apply(k_down, t);
+    CHECK(m.Apply(k_enter, t) == kOvPlaceFront);
+    m.Apply(k_down, t);  // от последния ред -> табовете
+    CHECK(m.Current() == OvRow::kTabs);
+    m.Apply(k_up, t);
+    CHECK(m.Current() == OvRow::kPlaceFront);
+    m.Apply(k_down, t);
+    m.Apply(k_right, t);  // таб Hands
+    CHECK(m.tab == OverlayMenu::kTabHands && m.Rows().size() == 4 && m.Lines(t)[0].label == "Hands");
+    m.Apply(k_down, t);
+    m.Apply(k_down, t);  // Look
+    CHECK(m.Apply(k_right, t) == kOvHands && mode == 1 && m.Lines(t)[2].value == "Silhouette");
+    m.Apply(k_down, t);
+    m.Apply(k_left, t);
+    NEAR(margin, 0.003f, 1e-6);
+    for (int i = 0; i < 100; ++i) m.Apply(k_left, t);
+    NEAR(margin, t.min_margin_m, 1e-6);
+    m.Apply(k_down, t);  // табовете; надясно: Panel
+    m.Apply(k_right, t);
+    // 15.12: 7 реда (+ Close after, самозатварянето)
+    CHECK(m.tab == OverlayMenu::kTabPanel && m.Rows().size() == 7 && m.Lines(t)[0].label == "Panel");
+    m.Apply(k_down, t);
+    m.Apply(k_down, t);
+    m.Apply(k_down, t);  // Distance
+    CHECK(m.Apply(k_right, t) == kOvPanel);
+    NEAR(panel.distance_m, 1.3f, 1e-5);
+    CHECK(m.Lines(t)[3].value == "1.3 m");
+    m.Apply(k_down, t);
+    m.Apply(k_down, t);  // Opacity: до границата
+    for (int i = 0; i < 30; ++i) m.Apply(k_left, t);
+    NEAR(panel.opacity, kMinPanelOpacity, 1e-6);
+    CHECK(m.Lines(t)[5].value == "30 %");
+    m.Apply(k_down, t);  // Close after: 15 s, по 5 s, под 5 s = Off, нагоре от Off = 5 s, до 60 s
+    CHECK(m.Lines(t)[6].label == "Close after" && m.Lines(t)[6].value == "15 s");
+    m.Apply(k_left, t);
+    m.Apply(k_left, t);
+    CHECK(m.Apply(k_left, t) == kOvPanel && panel.timeout_s == 0 && m.Lines(t)[6].value == "Off (never)");
+    m.Apply(k_left, t);
+    NEAR(panel.timeout_s, 0, 0);
+    OverlayKeys k_right_fine = k_right;
+    k_right_fine.fine = true;  // Shift не прави стъпката по-малка (иначе от Off нямаше да мръдне)
+    m.Apply(k_right_fine, t);
+    NEAR(panel.timeout_s, 5, 0);
+    for (int i = 0; i < 20; ++i) m.Apply(k_right, t);
+    NEAR(panel.timeout_s, kMaxOverlayTimeoutS, 0);
+    CHECK(!OverlayIdleExpired(10.0, 0.0, 15.0f) && OverlayIdleExpired(15.0, 0.0, 15.0f) &&
+          !OverlayIdleExpired(1e6, 0.0, 0.0f));
+    m.Apply(k_down, t);  // табовете; надясно: обратно на Wheel (с превъртане)
+    m.Apply(k_right, t);
+    CHECK(m.tab == OverlayMenu::kTabWheel);
+    // без поставен волан местенето не прави нищо; при ново отваряне показаните мм са от нула
+    t.placed = false;
+    m.row = 2;
+    CHECK(m.Apply(k_right, t) == kOvNone);
+    m.Close();
+    m.Open();
+    CHECK(m.Lines(t)[2].value == "+0 mm");
+  }
+
+  {
+    // 15.12: overlay.txt и стереото на панела
+    PanelPlace p;
+    p.x = 0.1f;
+    p.distance_m = 2.0f;
+    p.opacity = 0.6f;
+    PanelPlace pb;
+    CHECK(ParsePanelPlace(FormatPanelPlace(p), &pb));
+    NEAR(pb.x, 0.1f, 1e-3);
+    NEAR(pb.distance_m, 2.0f, 1e-3);
+    NEAR(pb.opacity, 0.6f, 1e-3);
+    NEAR(pb.timeout_s, 15.0f, 0);
+    CHECK(ParsePanelPlace("pracing-overlay 1\ntimeout 3\n", &pb) && pb.timeout_s == 0);  // под 5 s = Off
+    CHECK(ParsePanelPlace("pracing-overlay 1\ndistance 9\nnew_key 1\n", &pb));  // стеснено; непознат ключ: пропуснат
+    NEAR(pb.distance_m, kMaxPanelDistM, 0);
+    NEAR(pb.y, PanelPlace{}.y, 0);
+    CHECK(!ParsePanelPlace("pracing-overlay 2\n", &pb) && !ParsePanelPlace("pracing-overlay 1\nx abc\n", &pb));
+    // лявото око (x = -32 мм) вижда панела на 1 м с 0.032 тангента вдясно, дясното - вляво: стерео, не безкрайност
+    PanelPlace c;
+    c.x = 0.0f;
+    c.y = 0.1f;
+    c.distance_m = 1.0f;
+    float lx = 0, ly = 0, rx = 0, ry = 0;
+    PanelEyeCenter(c, -0.032f, 0, 0, &lx, &ly);
+    PanelEyeCenter(c, 0.032f, 0, 0, &rx, &ry);
+    NEAR(lx, 0.032f, 1e-6);
+    NEAR(rx, -0.032f, 1e-6);
+    NEAR(ly, 0.1f, 1e-6);
+    NEAR(ry, 0.1f, 1e-6);
   }
 
   if (failures == 0) std::puts("layer tests passed");

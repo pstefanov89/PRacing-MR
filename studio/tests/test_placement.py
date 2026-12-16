@@ -25,8 +25,19 @@ def test_move_mirrors_cpp():
     assert p.z == pytest.approx(0.29)
 
 
+def test_model_scale_optional_like_cpp():
+    # 15.12: 6-то число = мащабът на модела (беше височината, 14.12); пише се само ако не е 1 (старият файл е същият)
+    p = WheelPlacement(0.1, 0.9, -0.5, 0.0, 0.0)
+    assert placement.format_placement(p).count(" ") == 5
+    p.scale = 0.95
+    text = placement.format_placement(p)
+    assert text.endswith(" 0.9500\n") and placement.parse_placement(text).scale == pytest.approx(0.95)
+    assert placement.parse_placement("pracing-wheel-pose 1\n0 1 2 3 4\n").scale == 1.0
+
+
 def test_parse_rejects_garbage():
-    for bad in ["", "garbage", "pracing-wheel-pose 2\n0 0 0 0 0\n", "pracing-wheel-pose 1\n0 0 0\n"]:
+    for bad in ["", "garbage", "pracing-wheel-pose 2\n0 0 0 0 0\n", "pracing-wheel-pose 1\n0 0 0\n",
+                "pracing-wheel-pose 1\n0 1 2 3 4 9\n", "pracing-wheel-pose 1\n0 1 2 3 4 1 1\n"]:
         with pytest.raises(ValueError):
             placement.parse_placement(bad)
 

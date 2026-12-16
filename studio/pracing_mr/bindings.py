@@ -13,17 +13,13 @@ VERSION = 1
 # (име, описание, клавиш по подразбиране) — в реда на enum Action в actions.h
 ACTIONS = [
     ("wheel_toggle", "Show / hide the wheel", "ctrl+alt+M"),
-    ("wheel_place", "Place the wheel (hands on it at 9 and 3)", "ctrl+alt+C"),
-    ("move_left", "Wheel left", "ctrl+alt+Left"),
-    ("move_right", "Wheel right", "ctrl+alt+Right"),
-    ("move_up", "Wheel up", "ctrl+alt+Up"),
-    ("move_down", "Wheel down", "ctrl+alt+Down"),
-    ("move_toward", "Wheel closer", "ctrl+alt+PageUp"),
-    ("move_away", "Wheel farther", "ctrl+alt+PageDown"),
-    ("tilt_up", "Tilt up", "ctrl+alt+Home"),
-    ("tilt_down", "Tilt down", "ctrl+alt+End"),
-    ("yaw_left", "Turn left", "ctrl+alt+Insert"),
-    ("yaw_right", "Turn right", "ctrl+alt+Delete"),
+    # 14.12: overlay в играта вместо клавишите за местене на волана и „Place the wheel“ (по ръцете)
+    ("overlay", "Open / close the in-game overlay", "ctrl+F12"),
+    ("menu_up", "Overlay: up", "ctrl+Up"),
+    ("menu_down", "Overlay: down", "ctrl+Down"),
+    ("menu_left", "Overlay: left / less", "ctrl+Left"),
+    ("menu_right", "Overlay: right / more", "ctrl+Right"),
+    ("menu_select", "Overlay: press (Save, Load, Recenter, ...)", "ctrl+Enter"),
     ("reload", "Reload the model", "ctrl+alt+R"),
     ("hands_toggle", "Show / hide hands", "ctrl+alt+H"),
     ("hands_margin_less", "Hand margin −", "ctrl+alt+["),
@@ -31,7 +27,6 @@ ACTIONS = [
     ("hands_mode", "Hands: real / silhouette", "ctrl+alt+V"),
     ("pause", "Pause the whole layer", "ctrl+alt+P"),
     ("border", "Black border on / off", "ctrl+alt+B"),
-    # 10.12: накрая (номерът на бита на старите не се мени); воланът при седалката, като рецентрирането в играта
     ("recenter", "Recenter: wheel back to your seat", "ctrl+alt+Space"),
 ]
 NAMES = [a[0] for a in ACTIONS]
@@ -40,7 +35,7 @@ assert len(ACTIONS) <= 32
 
 KEY_NAMES = ([chr(c) for c in range(ord("A"), ord("Z") + 1)] + [str(d) for d in range(10)] +
              [f"F{i}" for i in range(1, 13)] +
-             ["Left", "Right", "Up", "Down", "PageUp", "PageDown", "Home", "End", "Insert", "Delete", "Space",
+             ["Left", "Right", "Up", "Down", "PageUp", "PageDown", "Home", "End", "Insert", "Delete", "Space", "Enter",
               "[", "]", ";", "'", "\\", ",", ".", "/", "-", "="])
 
 

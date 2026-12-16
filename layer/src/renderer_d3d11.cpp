@@ -12,7 +12,7 @@ namespace pracing {
 namespace {
 // VSMain/PSMain: плътен цвят на chroma key във Virtual Desktop. Мекият ръб идва от MSAA при resolve, не от шейдъра.
 const char kShader[] = R"(
-cbuffer C : register(b0) { row_major float4x4 mvp; float4 color; float4 eye; };
+cbuffer C : register(b0) { row_major float4x4 mvp; float4 color; float4 eye; float4 extra; };
 float4 VSMain(float3 p : POSITION) : SV_Position { return mul(mvp, float4(p, 1)); }
 float4 PSMain() : SV_Target { return color; }
 
@@ -50,6 +50,16 @@ float4 PSHelmet(HO i) : SV_Target {
   float2 uv = float2(0.5 + 0.5 * i.tan.x / eye.x, 0.5 - 0.5 * i.tan.y / eye.y);
   float4 c = helmet.Sample(linear_clamp, uv);
   return float4(c.rgb * c.a, c.a);
+}
+
+// 14.12: панелът на overlay-а: като каската, но с център eye.zw (тангенти) и само в своя правоъгълник.
+// 15.12: полупрозрачен (extra.y = непрозрачност); центърът е за всяко око отделно (стерео: на разстояние).
+float4 PSPanel(HO i) : SV_Target {
+  float2 uv = float2(0.5 + 0.5 * (i.tan.x - eye.z) / eye.x, 0.5 - 0.5 * (i.tan.y - eye.w) / eye.y);
+  if (any(uv < 0) || any(uv > 1)) discard;
+  float4 c = helmet.Sample(linear_clamp, uv);
+  float a = c.a * extra.y;
+  return float4(c.rgb * a, a);
 }
 
 // Силует като ръцете на Quest: маската (1 = ръка, мек ръб от MSAA) -> вътрешност с прозрачност color.a и плътен,
@@ -105,6 +115,7 @@ struct Constants {
   Mat4 mvp;
   float color[4];
   float eye[4];
+  float extra[4];  // y: непрозрачност на панела (15.12)
 };
 constexpr UINT kHandStride = 2 * sizeof(Vec3);  // позиция + нормала
 static_assert(sizeof(Constants) % 16 == 0, "constant buffer size must be a multiple of 16");
@@ -186,6 +197,11 @@ bool D3D11Renderer::Init(ID3D11Device* device) {
       FAILED(device_->CreatePixelShader(hps->GetBufferPointer(), hps->GetBufferSize(), nullptr, &helmet_ps_))) {
     Log("create helmet shaders failed");
     return false;
+  }
+  auto pps = Compile("PSPanel", "ps_4_0");
+  if (!pps || FAILED(device_->CreatePixelShader(pps->GetBufferPointer(), pps->GetBufferSize(), nullptr, &panel_ps_))) {
+    Log("create overlay panel shader failed: no in-game overlay");
+    panel_ps_.Reset();
   }
   auto gvs = Compile("VSGame", "vs_4_0");
   auto gps = Compile("PSGame", "ps_4_0");
@@ -521,6 +537,12 @@ void D3D11Renderer::Render(int target, uint32_t image, const Mat4* wheel_mvp, co
     for (int i = 0; i < 4; ++i) h.tangents[i] = eye_tan[i];
     draws.push_back(h);
   }
+  if (panel_srv_ && panel_ps_ && eye_tan) {  // overlay-ът: над всичко, и над каската
+    Draw p{nullptr, 3, Mat4{}};
+    p.kind = kPanel;
+    for (int i = 0; i < 4; ++i) p.tangents[i] = eye_tan[i];
+    draws.push_back(p);
+  }
   if (use_msaa) {
     DrawTo(msaa_rtv_[target].Get(), msaa_dsv_[target].Get(), view_format_[target], draws, width, height, clear);
     ctx_->ResolveSubresource(textures_[target][image].Get(), 0, msaa_tex_[target].Get(), 0, view_format_[target]);
@@ -529,6 +551,38 @@ void D3D11Renderer::Render(int target, uint32_t image, const Mat4* wheel_mvp, co
   }
   // Играта отдолу, направо в изображението за runtime-а (без MSAA: пиксел в пиксел, не се размазва)
   if (game && game->texture) DrawGameUnder(rtvs_[target][image].Get(), *game, width, height);
+}
+
+bool D3D11Renderer::SetPanel(const HelmetImage* image) {
+  panel_srv_.Reset();
+  if (!image || !image->Valid()) return true;
+  D3D11_TEXTURE2D_DESC d{};
+  d.Width = image->width;
+  d.Height = image->height;
+  d.MipLevels = 1;
+  d.ArraySize = 1;
+  d.Format = DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
+  d.SampleDesc.Count = 1;
+  d.Usage = D3D11_USAGE_IMMUTABLE;
+  d.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+  D3D11_SUBRESOURCE_DATA init{image->rgba.data(), image->width * 4, 0};
+  ComPtr<ID3D11Texture2D> tex;
+  if (FAILED(device_->CreateTexture2D(&d, &init, &tex)) ||
+      FAILED(device_->CreateShaderResourceView(tex.Get(), nullptr, &panel_srv_))) {
+    Log("overlay texture %ux%u failed", image->width, image->height);
+    panel_srv_.Reset();
+    return false;
+  }
+  panel_aspect_ = image->span_x > 0 ? image->span_y / image->span_x : 1.0f;
+  return true;
+}
+
+void D3D11Renderer::SetPanelPlace(float center_x, float center_y, float half_width, float opacity) {
+  panel_geom_[0] = half_width;
+  panel_geom_[1] = half_width * panel_aspect_;
+  panel_geom_[2] = center_x;
+  panel_geom_[3] = center_y;
+  panel_opacity_ = opacity;
 }
 
 bool D3D11Renderer::SetHelmet(const HelmetImage* image) {
@@ -653,7 +707,8 @@ void D3D11Renderer::DrawTo(ID3D11RenderTargetView* rtv, ID3D11DepthStencilView* 
     Constants c{d.mvp,
                 {ShaderValueForByte(key_[0], srgb), ShaderValueForByte(key_[1], srgb),
                  ShaderValueForByte(key_[2], srgb), 1.0f},
-                {d.eye.x, d.eye.y, d.eye.z, d.edge_px}};
+                {d.eye.x, d.eye.y, d.eye.z, d.edge_px},
+                {0, panel_opacity_, 0, 0}};
     if (d.kind == kHandFlat || d.kind == kSilhouette) {
       for (int i = 0; i < 3; ++i) c.color[i] = ShaderValueForByte(hand_rgb_[i], srgb);
       c.color[3] = hand_opacity_;
@@ -664,18 +719,21 @@ void D3D11Renderer::DrawTo(ID3D11RenderTargetView* rtv, ID3D11DepthStencilView* 
       for (int i = 0; i < 3; ++i) c.color[i] = ShaderValueForByte(border_rgb_[i], srgb);
     if (d.kind == kMaskWhite) c.color[0] = c.color[1] = c.color[2] = 1.0f;
     ctx_->UpdateSubresource(cb_.Get(), 0, nullptr, &c, 0, 0);
-    if (d.kind == kHelmet) {
+    if (d.kind == kHelmet || d.kind == kPanel) {
+      const bool panel = d.kind == kPanel;
       for (int i = 0; i < 4; ++i) c.color[i] = d.tangents[i];
-      c.eye[0] = helmet_span_[0];
-      c.eye[1] = helmet_span_[1];
+      c.eye[0] = panel ? panel_geom_[0] : helmet_span_[0];
+      c.eye[1] = panel ? panel_geom_[1] : helmet_span_[1];
+      c.eye[2] = panel ? panel_geom_[2] : 0.0f;
+      c.eye[3] = panel ? panel_geom_[3] : 0.0f;
       ctx_->UpdateSubresource(cb_.Get(), 0, nullptr, &c, 0, 0);
       ctx_->OMSetBlendState(premult_blend_.Get(), nullptr, 0xffffffff);
       ctx_->IASetInputLayout(nullptr);
       ctx_->VSSetShader(helmet_vs_.Get(), nullptr, 0);
-      ctx_->PSSetShader(helmet_ps_.Get(), nullptr, 0);
+      ctx_->PSSetShader(panel ? panel_ps_.Get() : helmet_ps_.Get(), nullptr, 0);
       ID3D11SamplerState* smp = linear_clamp_.Get();
       ctx_->PSSetSamplers(0, 1, &smp);
-      ID3D11ShaderResourceView* srv = helmet_srv_.Get();
+      ID3D11ShaderResourceView* srv = panel ? panel_srv_.Get() : helmet_srv_.Get();
       ctx_->PSSetShaderResources(2, 1, &srv);
       ctx_->Draw(3, 0);
       ID3D11ShaderResourceView* none = nullptr;

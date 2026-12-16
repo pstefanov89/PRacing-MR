@@ -17,12 +17,14 @@
 namespace pracing {
 
 enum Action {
-  kActWheelToggle, kActWheelPlace,
-  kActMoveLeft, kActMoveRight, kActMoveUp, kActMoveDown, kActMoveToward, kActMoveAway,
-  kActTiltUp, kActTiltDown, kActYawLeft, kActYawRight,
+  kActWheelToggle,
+  // 14.12: overlay в играта (overlay_menu.h) вместо клавишите за местене и „постави по ръцете“; menu_* работят само
+  // при отворен overlay. Битовете в ShmBlock::actions са по този ред (Studio и слоят са от една версия).
+  kActOverlay, kActMenuUp, kActMenuDown, kActMenuLeft, kActMenuRight,
+  kActMenuSelect,  // 15.12: натиска бутона на реда (Save, Load, Recenter, ...)
   kActReload, kActHandsToggle, kActHandsMarginLess, kActHandsMarginMore, kActHandsMode,
   kActPause, kActBorder,
-  kActRecenter,  // 10.12: воланът при седалката (seat.h); накрая, за да не се местят битовете на старите
+  kActRecenter,  // 10.12: воланът при седалката (seat.h)
   kActionCount
 };
 static_assert(kActionCount <= 32, "actions must fit ShmBlock::actions");
@@ -32,7 +34,7 @@ namespace vk {
 constexpr int kPrior = 0x21, kNext = 0x22, kEnd = 0x23, kHome = 0x24, kLeft = 0x25, kUp = 0x26, kRight = 0x27,
               kDown = 0x28, kInsert = 0x2D, kDelete = 0x2E, kF1 = 0x70, kOem4 = 0xDB, kOem6 = 0xDD,
               kOem1 = 0xBA, kOemPlus = 0xBB, kOemComma = 0xBC, kOemMinus = 0xBD, kOemPeriod = 0xBE, kOem2 = 0xBF,
-              kOem5 = 0xDC, kOem7 = 0xDE, kSpace = 0x20;
+              kOem5 = 0xDC, kOem7 = 0xDE, kSpace = 0x20, kReturn = 0x0D;
 }
 
 struct KeyCombo {
@@ -47,12 +49,10 @@ struct ActionInfo {
 
 inline const ActionInfo* ActionTable() {
   static const ActionInfo t[kActionCount] = {
-      {"wheel_toggle", {true, true, 'M'}},          {"wheel_place", {true, true, 'C'}},
-      {"move_left", {true, true, vk::kLeft}},        {"move_right", {true, true, vk::kRight}},
-      {"move_up", {true, true, vk::kUp}},            {"move_down", {true, true, vk::kDown}},
-      {"move_toward", {true, true, vk::kPrior}},     {"move_away", {true, true, vk::kNext}},
-      {"tilt_up", {true, true, vk::kHome}},          {"tilt_down", {true, true, vk::kEnd}},
-      {"yaw_left", {true, true, vk::kInsert}},       {"yaw_right", {true, true, vk::kDelete}},
+      {"wheel_toggle", {true, true, 'M'}},
+      {"overlay", {true, false, vk::kF1 + 11}},     {"menu_up", {true, false, vk::kUp}},
+      {"menu_down", {true, false, vk::kDown}},      {"menu_left", {true, false, vk::kLeft}},
+      {"menu_right", {true, false, vk::kRight}},     {"menu_select", {true, false, vk::kReturn}},
       {"reload", {true, true, 'R'}},                 {"hands_toggle", {true, true, 'H'}},
       {"hands_margin_less", {true, true, vk::kOem4}}, {"hands_margin_more", {true, true, vk::kOem6}},
       {"hands_mode", {true, true, 'V'}},             {"pause", {true, true, 'P'}},
@@ -77,6 +77,7 @@ inline std::string KeyName(int key) {
     case vk::kInsert: return "Insert";
     case vk::kDelete: return "Delete";
     case vk::kSpace: return "Space";
+    case vk::kReturn: return "Enter";
     case vk::kOem4: return "[";
     case vk::kOem6: return "]";
     case vk::kOem1: return ";";

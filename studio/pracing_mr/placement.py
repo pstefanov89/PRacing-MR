@@ -20,6 +20,8 @@ class WheelPlacement:
     z: float = 0.0
     yaw_deg: float = 0.0  # около +Y
     pitch_deg: float = 0.0  # около локалната X; + = горният край към пилота
+    # 15.12: мащаб на целия модел (overlay-ът в играта; беше височина, 14.12); 1 = без, във файла само ако не е 1
+    scale: float = 1.0
 
     def move(self, right: float = 0.0, up: float = 0.0, toward: float = 0.0) -> None:
         """Местене в рамката на волана (по yaw), в метри. Същото като MoveWheel в C++."""
@@ -31,14 +33,18 @@ class WheelPlacement:
 
 
 def format_placement(p: WheelPlacement) -> str:
-    return f"{HEADER} {VERSION}\n{p.x:.5f} {p.y:.5f} {p.z:.5f} {p.yaw_deg:.3f} {p.pitch_deg:.3f}\n"
+    extra = "" if abs(p.scale - 1.0) < 1e-6 else f" {p.scale:.4f}"
+    return f"{HEADER} {VERSION}\n{p.x:.5f} {p.y:.5f} {p.z:.5f} {p.yaw_deg:.3f} {p.pitch_deg:.3f}{extra}\n"
 
 
 def parse_placement(text: str) -> WheelPlacement:
     parts = text.split()
-    if len(parts) != 7 or parts[0] != HEADER or parts[1] != str(VERSION):
+    if len(parts) not in (7, 8) or parts[0] != HEADER or parts[1] != str(VERSION):
         raise ValueError("not a pracing-wheel-pose v1 file")
-    return WheelPlacement(*(float(v) for v in parts[2:]))
+    p = WheelPlacement(*(float(v) for v in parts[2:]))
+    if not 0.5 <= p.scale <= 2.0:
+        raise ValueError("model size out of range")
+    return p
 
 
 def load(path: str | Path) -> WheelPlacement | None:

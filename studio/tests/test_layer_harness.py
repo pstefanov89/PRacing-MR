@@ -632,7 +632,6 @@ def test_studio_buttons_drive_layer_actions(setup):
     from pracing_mr import bindings
     h, data = setup
     toggle = 1 << bindings.NAMES.index("wheel_toggle")
-    right = 1 << bindings.NAMES.index("move_right")
     block = h.studio
     try:
         write_angle(block, 0.0, mask=1)
@@ -650,12 +649,6 @@ def test_studio_buttons_drive_layer_actions(setup):
         h.frame()
         write_angle(block, 0.0, mask=1)
         assert lit(h.frame()) == ["right"]  # второ натискане: пак се вижда
-        # местене: задържан бутон мести волана надясно (5 мм на стъпка)
-        write_angle(block, 0.0, mask=1, actions=right)
-        h.frame()
-        write_angle(block, 0.0, mask=1)
-        h.frame()
-        assert placement.load(data / "wheel_pose.txt").x == pytest.approx(0.005, abs=1e-5)
     finally:
         block.close()
     assert h.quit() == 0
@@ -1167,23 +1160,49 @@ def test_hands_can_be_given_to_the_game(tmp_path):
     assert "the game gets them (hide_hands 0)" in (data / "layer.log").read_text(encoding="utf-8")
 
 
-def test_vd_space_reset_keeps_the_wheel_in_the_cockpit(setup):
-    # 09.12-10.12 воланът следваше нулирането (оставаше на мястото си в стаята). 11.12 (потребителят, AC): след
-    # свалени очила и рецентриране воланът „избяга“, веднъж застана настрани. VD слага главата в началото на
-    # пространството и картината на играта се мести с него; воланът трябва да се мести също, т.е. координатите му
-    # в STAGE не се пипат. Затова тестът сега проверява обратното: и скок, и събитие не местят волана.
+def test_wheel_stays_in_the_room_when_vd_resets_the_space(setup):
+    # 09.12 (AC): свалени и сложени очила -> VD нулира, STAGE се мести с 238 мм (без поза в събитието), воланът
+    # оставаше на старите координати. 11.12-15.12 нарочно не следвахме нулирането (воланът в кокпита); 15.12
+    # потребителят: „махаме ресета от Meta бутона“ -> воланът пак остава в стаята, кокпитът се подравнява с бутона.
     h, data = setup
     h.frame([])
-    h.cmd("recenter 0.1 -0.238 0 30 0")
-    h.frame([])                                   # скокът (в AC 10 ms преди събитието)
-    assert h.cmd("spaceevent") == "ok"
+    assert h.cmd("recenter 0.1 -0.238 0 30 1") == "ok"
     h.frame([])
     h.frame([])
     assert h.quit() == 0
     p = placement.load(data / "wheel_pose.txt")
-    assert (p.x, p.y, p.z, p.yaw_deg) == pytest.approx((0.0, 1.2, Z, 0.0))
-    log = (data / "layer.log").read_text(encoding="utf-8")
-    assert "wheel follows" not in log and "the wheel keeps its place in the cockpit" in log
+    c, s_ = math.cos(math.radians(30)), math.sin(math.radians(30))
+    # старото място (0, 1.2, Z), завъртяно на 30° около вертикалата и изместено -> новите координати
+    assert (p.x, p.y, p.z) == pytest.approx((Z * s_ + 0.1, 1.2 - 0.238, Z * c), abs=1e-3)
+    assert p.yaw_deg == pytest.approx(30.0, abs=0.1)
+    assert "wheel follows the space reset" in (data / "layer.log").read_text(encoding="utf-8")
+
+
+def test_space_jump_before_the_event_counts_too(setup):
+    # в лога на AC скокът е 10 ms преди събитието
+    h, data = setup
+    h.frame([])
+    h.cmd("recenter 0 -0.2 0 0 0")
+    h.frame([])                                   # скокът: чака събитие
+    assert placement.load(data / "wheel_pose.txt").y == pytest.approx(1.2)
+    h.cmd("spaceevent")
+    h.frame([])
+    assert h.quit() == 0
+    assert placement.load(data / "wheel_pose.txt").y == pytest.approx(1.0, abs=1e-3)
+
+
+def test_space_reset_moves_the_saved_pose_too(setup):
+    # 15.12: Save в overlay-а пази позата в координатите на STAGE; след нулиране Load трябва да върне волана на
+    # същото място в стаята, т.е. записаната поза се мести със същото (тук: 0.2 м надолу).
+    h, data = setup
+    (data / "wheel_pose_saved.txt").write_text(placement.format_placement(
+        placement.WheelPlacement(x=0.3, y=1.1, z=-0.5)), encoding="utf-8")
+    h.frame([])
+    h.cmd("recenter 0 -0.2 0 0 1")
+    h.frame([])
+    assert h.quit() == 0
+    saved = placement.load(data / "wheel_pose_saved.txt")
+    assert (saved.x, saved.y, saved.z) == pytest.approx((0.3, 0.9, -0.5), abs=1e-3)
 
 
 def test_head_jump_without_space_event_does_not_move_the_wheel(setup):
@@ -1238,7 +1257,8 @@ def test_recenter_brings_the_wheel_back_to_the_seat(setup):
 
 def test_headset_recenter_event_does_not_recenter_to_the_seat(setup):
     # 10.12 събитие от очилата + recenter_auto 1 (по подразбиране в layer.txt) водеше волана при седалката.
-    # 11.12: вече не (виж test_vd_space_reset_keeps_the_wheel_in_the_cockpit); старият layer.txt не пречи.
+    # 11.12: вече не; старият layer.txt не пречи. 15.12: воланът следва нулирането (остава в стаята), но не отива
+    # при седалката: позата е тази от test_wheel_stays_in_the_room_when_vd_resets_the_space.
     from pracing_mr import bindings
     h, data = setup
     (data / "layer.txt").write_text("pracing-layer 1\nrecenter_auto 1\n", encoding="utf-8")
@@ -1257,35 +1277,108 @@ def test_headset_recenter_event_does_not_recenter_to_the_seat(setup):
         block.close()
     assert h.quit() == 0
     p = placement.load(data / "wheel_pose.txt")
-    assert (p.x, p.y, p.z, p.yaw_deg) == pytest.approx((0.0, 1.2, Z, 0.0))
+    c, s_ = math.cos(math.radians(30)), math.sin(math.radians(30))
+    assert (p.x, p.y, p.z) == pytest.approx((Z * s_ + 0.1, 1.2 - 0.238, Z * c), abs=1e-3)
     log = (data / "layer.log").read_text(encoding="utf-8")
-    assert "wheel follows" not in log and "wheel to the seat" not in log
+    assert "wheel follows the space reset" in log and "wheel to the seat" not in log
 
 
-def test_place_wheel_by_the_hands(setup):
-    # 11.12: ръцете на венеца на 9 и 3 + „Place the wheel“ -> воланът по дланите (центърът 2 см по-далеч от тях)
+def test_overlay_closes_itself_when_no_key_is_pressed(tmp_path):
+    # 15.12 (потребителят): overlay-ът да се затваря сам, ако не цъкаш нищо. overlay.txt: timeout 5 (най-малкото);
+    # клавиш отлага затварянето, после панелът изчезва от картината и в лога е причината. overlay.txt се чете при
+    # създаването на сесията, затова е записан преди стенда (не през setup).
     from pracing_mr import bindings
-    h, data = setup
-    place = 1 << bindings.NAMES.index("wheel_place")
-    h.hand("left", (-0.17, 0.95, -0.45))
-    h.hand("right", (0.17, 0.95, -0.45))
-    left, right = h.joint("left", 0), h.joint("right", 0)   # 0 = XR_HAND_JOINT_PALM_EXT
+    data = tmp_path / "PRacing-MR"
+    wheel_mesh.write_obj(hand_mesh("right"), data / "wheel.obj")
+    placement.save(placement.WheelPlacement(0.0, 1.2, Z, 0.0, 0.0), data / "wheel_pose.txt")
+    (data / "overlay.txt").write_text("pracing-overlay 1\ntimeout 5\n", encoding="utf-8")
+    h = Harness(tmp_path)
+    bit = {n: 1 << bindings.NAMES.index(n) for n in ("overlay", "menu_down")}
     block = h.studio
+    inside = at_tangent(0.15, 0.15)
     try:
         write_angle(block, 0.0, mask=1)
         h.sleep(1100)
-        _press(h, block, place)
-        p = placement.load(data / "wheel_pose.txt")
-        assert (p.x, p.y, p.z) == pytest.approx(((left[0] + right[0]) / 2, (left[1] + right[1]) / 2,
-                                                 (left[2] + right[2]) / 2 - 0.02), abs=1e-4)
-        assert p.yaw_deg == pytest.approx(0.0, abs=0.01)
-        # само една ръка: както досега, пред главата (0.6 м напред, 0.25 м надолу)
-        h.hand("left")
-        _press(h, block, place)
+        _press(h, block, bit["overlay"])
+        assert h.frame([inside])["colors"][0] != CLEAR
+        h.sleep(3000)
+        _press(h, block, bit["menu_down"])      # клавиш на 3 s: броенето започва отначало
+        h.sleep(3000)
+        assert h.frame([inside])["colors"][0] != CLEAR   # 6 s от отварянето, 3 s от клавиша: още е отворен
+        h.sleep(2300)
+        assert h.frame([inside])["colors"][0] == CLEAR
+    finally:
+        block.close()
+        if h.p.poll() is None and h.quit() != 0:
+            raise AssertionError("harness exit code")
+    log = (data / "layer.log").read_text(encoding="utf-8")
+    assert "overlay closed (no keys for 5 s)" in log
+
+
+def test_overlay_moves_the_wheel_and_is_drawn_on_top(setup):
+    # 14.12: overlay в играта (Ctrl+F12, Ctrl+стрелки; тук бутоните през Studio, пътят след „натиснато“ е общ).
+    # Панелът е закачен към главата малко над погледа напред, не в ключа. 15.12: по подразбиране на 1.2 м (стерео:
+    # центърът е изместен с ~0.03 тангента за всяко око), +-0.30 по x, +-0.22 по y около y 0.08, непрозрачност 85 %.
+    from pracing_mr import bindings
+    h, data = setup
+    bit = {n: 1 << bindings.NAMES.index(n)
+           for n in ("overlay", "menu_up", "menu_down", "menu_left", "menu_right", "menu_select")}
+    block = h.studio
+    inside, outside = at_tangent(0.15, 0.15), at_tangent(0.6, 0.0)
+    try:
+        write_angle(block, 0.0, mask=1)
+        h.sleep(1100)  # слоят търси паметта веднъж в секунда
+        f = h.frame([inside, outside, RIGHT])
+        assert f["colors"][:2] == [CLEAR, CLEAR] and f["colors"][2] == KEY
+        _press(h, block, bit["menu_right"])  # затворен: стрелките не правят нищо
+        assert placement.load(data / "wheel_pose.txt").x == pytest.approx(0.0)
+        _press(h, block, bit["overlay"])
+        panel, out_c, below, wheel = h.frame([inside, outside, at_tangent(0.0, -0.25), RIGHT])["colors"]
+        # 15.12: полупрозрачен: alpha ~ 0.85 * 255 (смесено с прозрачния фон)
+        assert 205 <= panel[3] <= 230 and panel != KEY and out_c == CLEAR and below == CLEAR
+        # тук моделът е на нивото на очите и панелът е над него (в колата воланът е ~тангент -0.4, под панела):
+        # ключът прозира през панела, но вече не е чистият цвят на ключа
+        assert wheel != KEY and wheel[3] == 255
+        _press(h, block, bit["menu_down"])   # Show the wheel -> Left / right
+        _press(h, block, bit["menu_right"])
+        assert placement.load(data / "wheel_pose.txt").x == pytest.approx(0.005, abs=1e-5)
+        for _ in range(5):                   # -> Model size
+            _press(h, block, bit["menu_down"])
+        _press(h, block, bit["menu_left"])
+        assert placement.load(data / "wheel_pose.txt").scale == pytest.approx(0.99)
+        # 15.12: Save -> местене -> Load връща записаното (Ctrl+Enter натиска бутона)
+        _press(h, block, bit["menu_down"])   # Save this position
+        _press(h, block, bit["menu_select"])
+        saved = placement.load(data / "wheel_pose_saved.txt")
+        assert saved.x == pytest.approx(0.005, abs=1e-5) and saved.scale == pytest.approx(0.99)
+        for _ in range(6):                   # Save -> Model size -> ... -> Left / right
+            _press(h, block, bit["menu_up"])
+        _press(h, block, bit["menu_right"])
+        assert placement.load(data / "wheel_pose.txt").x == pytest.approx(0.010, abs=1e-5)
+        for _ in range(7):                   # Left / right -> ... -> Last saved position
+            _press(h, block, bit["menu_down"])
+        _press(h, block, bit["menu_select"])
+        assert placement.load(data / "wheel_pose.txt").x == pytest.approx(0.005, abs=1e-5)
+        _press(h, block, bit["menu_down"])   # Recenter
+        _press(h, block, bit["menu_down"])   # Start position: Reset
+        _press(h, block, bit["menu_select"])
+        _press(h, block, bit["menu_down"])   # табовете: надясно -> Hands -> Panel
+        _press(h, block, bit["menu_right"])
+        _press(h, block, bit["menu_right"])
+        for _ in range(3):                   # -> Distance
+            _press(h, block, bit["menu_down"])
+        _press(h, block, bit["menu_right"])
+        assert "distance 1.30" in (data / "overlay.txt").read_text(encoding="ascii")
+        _press(h, block, bit["overlay"])     # затваря
+        f = h.frame([inside])
+        assert f["colors"] == [CLEAR]
     finally:
         block.close()
     assert h.quit() == 0
     p = placement.load(data / "wheel_pose.txt")
-    assert (p.x, p.y, p.z) == pytest.approx((0.0, 0.95, -0.6), abs=1e-3)
+    assert (p.x, p.y, p.z) == pytest.approx((0.0, 0.95, -0.6), abs=1e-3)  # пред главата: 0.6 м напред, 0.25 надолу
+    assert p.scale == pytest.approx(0.99)  # мащабът е на модела: остава
     log = (data / "layer.log").read_text(encoding="utf-8")
-    assert "wheel placed by the hands" in log and "wheel placed in front of the head" in log
+    assert "overlay open" in log and "overlay closed" in log and "wheel placed in front of the head" in log
+    assert "wheel pose saved" in log and "wheel pose loaded from the saved one" in log
+    assert "size 0.990" in log and "overlay panel: (0.00, 0.08) at 1.3 m" in log and "cannot draw" not in log
