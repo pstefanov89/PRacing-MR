@@ -546,9 +546,6 @@ int main(int argc, char** argv) {
     CHECK(ParseLayerQuality("pracing-layer 1\nscale 0.1\nmsaa 3\n", &q_odd) && q_odd.msaa == 2);
     CHECK(!ParseLayerQuality("pracing-layer 1\nmsaa x\n", &q_odd));
     CHECK(ParseLayerQuality("pracing-layer 1\nedge 20\n", &q_odd) && q_odd.edge == kMaxEdge);
-    // 17.12: soft (мек ръб на ключа): golden 5, по подразбиране 0, до kMaxSoft
-    CHECK(q.soft == 5 && LayerQuality{}.soft == 0);
-    CHECK(ParseLayerQuality("pracing-layer 1\nsoft 99\n", &q_odd) && q_odd.soft == kMaxSoft);
     CHECK(q.key[0] == 128 && q.key[1] == 0 && q.key[2] == 128);  // 10.12: цветът на ключа от golden
     CHECK(ParseLayerQuality("pracing-layer 1\nkey 0 300 -5\nmsaa 1\n", &q_odd) && q_odd.key[0] == 0 &&
           q_odd.key[1] == 255 && q_odd.key[2] == 0 && q_odd.msaa == 1);

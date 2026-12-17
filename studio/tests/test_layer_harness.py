@@ -405,25 +405,6 @@ def test_black_edge_outside_the_key(tmp_path, edge):
     assert f"black edge {0 if edge is None else edge} px" in (data / "layer.log").read_text(encoding="utf-8")
 
 
-def test_soft_key_edge_fades_out(tmp_path):
-    # 17.12: синият/розовият ръб остана и с MSAA 4x (VD размазва цвета на 2-4 px). soft 4: извън ключа цветът на
-    # ключа избледнява (премултиплицирано): 1.5 px навън ~0.6, 3 px ~0.4, 12 px нищо; зеленото (G) остава 0, както
-    # в ключа (128 0 128), т.е. само ключът по-прозрачен. Без soft: празно.
-    data = tmp_path / "PRacing-MR"
-    wheel_mesh.write_obj(hand_mesh("right"), data / "wheel.obj")
-    placement.save(placement.WheelPlacement(0.0, 1.2, Z, 0.0, 0.0), data / "wheel_pose.txt")
-    (data / "layer.txt").write_text("pracing-layer 1\nmsaa 1\nsoft 4\n", encoding="ascii")
-    h = Harness(tmp_path)
-    px = 2 / 512
-    near, mid, far = (at_tangent(0.064 - k * px, 0.0) for k in (1.5, 3.0, 12))
-    key, n, m, f = h.frame([RIGHT, near, mid, far])["colors"]
-    assert key == KEY and f == CLEAR
-    assert 255 > n[3] > m[3] > 0, (n, m)
-    assert n[1] == 0 and m[1] == 0 and n[0] > 0 and n[2] > 0
-    assert h.quit() == 0
-    assert "soft key edge 4 px" in (data / "layer.log").read_text(encoding="utf-8")
-
-
 def test_key_color_from_layer_file(tmp_path):
     # 10.12: цветът на ключа се сменя в layer.txt (същият трябва да е в Chroma key на VD); ръцете в режим ключ също
     data = tmp_path / "PRacing-MR"

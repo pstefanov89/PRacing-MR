@@ -9,10 +9,6 @@
 //   key 128 0 128
 //   recenter_auto 1
 //   hide_hands 1
-//   soft 0
-// soft (17.12): мек ръб на ключа в пиксели (0..kMaxSoft): извън волана и ръцете цветът на ключа избледнява към
-// играта. Компресията на VD размазва цвета на 2-4 px и рязкият ръб излизаше като синя/розова линия; MSAA дава
-// само ~1 px преход (пробвано 17.12: не стига). 0 = без.
 // edge (10.12): черна ивица от толкова пиксела точно извън ключа (волана, ръцете): остатъкът от розовия ръб след
 // компресията на VD се вижда като тънка тъмна линия (воланът е черен); 0 = без нея.
 // key (10.12): цветът на ключа (sRGB 0..255); трябва да е същият като Chroma key цвета във Virtual Desktop.
@@ -35,20 +31,16 @@ struct LayerQuality {
   int key[3] = {128, 0, 128};
   bool recenter_auto = true;  // 11.12: вече не се ползва от слоя (рецентрирането на очилата мести и волана)
   bool hide_hands = true;
-  int soft = 0;
 };
 
 constexpr int kMaxEdge = 8;
-constexpr int kMaxSoft = 8;
 inline int ClampMsaa(int m) { return m >= 4 ? 4 : m >= 2 ? 2 : 1; }
 inline int ClampEdge(int e) { return e < 0 ? 0 : e > kMaxEdge ? kMaxEdge : e; }
-inline int ClampSoft(int e) { return e < 0 ? 0 : e > kMaxSoft ? kMaxSoft : e; }
 
 inline std::string FormatLayerQuality(const LayerQuality& q) {
-  char buf[180];
-  std::snprintf(buf, sizeof(buf),
-                "pracing-layer 1\nmsaa %d\nedge %d\nkey %d %d %d\nrecenter_auto %d\nhide_hands %d\nsoft %d\n", q.msaa,
-                q.edge, q.key[0], q.key[1], q.key[2], q.recenter_auto ? 1 : 0, q.hide_hands ? 1 : 0, q.soft);
+  char buf[160];
+  std::snprintf(buf, sizeof(buf), "pracing-layer 1\nmsaa %d\nedge %d\nkey %d %d %d\nrecenter_auto %d\nhide_hands %d\n", q.msaa,
+                q.edge, q.key[0], q.key[1], q.key[2], q.recenter_auto ? 1 : 0, q.hide_hands ? 1 : 0);
   return buf;
 }
 
@@ -72,7 +64,6 @@ inline bool ParseLayerQuality(const std::string& text, LayerQuality* out) {
     if (key == "edge") q.edge = ClampEdge(static_cast<int>(std::lround(v)));
     if (key == "recenter_auto") q.recenter_auto = v != 0;
     if (key == "hide_hands") q.hide_hands = v != 0;
-    if (key == "soft") q.soft = ClampSoft(static_cast<int>(std::lround(v)));
   }
   *out = q;
   return true;

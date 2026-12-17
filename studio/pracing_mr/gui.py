@@ -513,14 +513,7 @@ class MainWindow(QMainWindow):
             self.layer_msaa_combo.addItem("off" if m == 1 else f"{m}x MSAA", m)
         self.layer_msaa_combo.currentIndexChanged.connect(self.on_layer_quality_changed)
         q.body.addWidget(field("Smooth edges of the wheel and hands", self.layer_msaa_combo))
-        # 17.12: мек ръб на ключа (синята/розова линия по ръба от компресията на VD)
-        self.layer_soft_spin = QSpinBox(minimum=0, maximum=layer_quality.MAX_SOFT, suffix=" px")
-        self.layer_soft_spin.setSpecialValueText("off")
-        self.layer_soft_spin.valueChanged.connect(self.on_layer_quality_changed)
-        q.body.addWidget(field("Soft key edge", self.layer_soft_spin))
         q.body.addWidget(theme.hint("Lower saves a little GPU (the cost is in layer.log: “our layer cost”). "
-                                    "If a thin line in the key colour shows along the wheel or the hands, try a soft "
-                                    "key edge of 2–5 px (with Smoothness in Virtual Desktop's chroma key). "
                                     "Applies after a game restart."))
         self.fov_tab.add_card(q)
         return page(self.fov_tab)
@@ -770,7 +763,6 @@ class MainWindow(QMainWindow):
             # edge (черната ивица) няма поле в Studio: ръчно сложената стойност във файла се пази
             q = layer_quality.load(settings.layer_quality_path()) or layer_quality.LayerQuality()
             q.msaa = self.layer_msaa_combo.currentData()
-            q.soft = self.layer_soft_spin.value()
             layer_quality.save(q, settings.layer_quality_path())
             self.note_restart("edge smoothing")
 
@@ -1258,7 +1250,6 @@ class MainWindow(QMainWindow):
         self.hands_check.setChecked(self.cfg.hands_visible)
         lqs = layer_quality.load(settings.layer_quality_path()) or layer_quality.LayerQuality()
         self.layer_msaa_combo.setCurrentIndex(max(0, self.layer_msaa_combo.findData(lqs.msaa)))
-        self.layer_soft_spin.setValue(lqs.soft)
         self.hide_hands_check.setChecked(lqs.hide_hands)
         self._load_hands_widgets()
         self._model_into_widgets(m)

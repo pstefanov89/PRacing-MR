@@ -273,12 +273,6 @@ def test_layer_quality_controls(window):
     window.layer_msaa_combo.setCurrentIndex(window.layer_msaa_combo.findData(1))
     assert lq.load(settings.layer_quality_path()) == lq.LayerQuality(1, edge=0)
     assert not hasattr(window, "layer_scale_spin")  # v0.9.1: резолюцията е махната
-    # 17.12: мек ръб на ключа; MSAA и мекият ръб се пазят един друг
-    assert window.layer_soft_spin.value() == 0 and window.layer_soft_spin.text() == "off"
-    window.layer_soft_spin.setValue(4)
-    assert lq.load(settings.layer_quality_path()) == lq.LayerQuality(1, edge=0, soft=4)
-    window.layer_msaa_combo.setCurrentIndex(window.layer_msaa_combo.findData(4))
-    assert lq.load(settings.layer_quality_path()).soft == 4
 
 
 def test_bindings_tab_keys_and_buttons(window):

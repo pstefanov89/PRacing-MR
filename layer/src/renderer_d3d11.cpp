@@ -3,7 +3,6 @@
 #include <d3dcompiler.h>
 
 #include <algorithm>
-#include <cmath>
 #include <cstring>
 
 #include "log.h"
@@ -239,17 +238,6 @@ bool D3D11Renderer::Init(ID3D11Device* device, bool own_device) {
   if (FAILED(device_->CreateBlendState(&bd, &premult_blend_))) {
     Log("CreateBlendState failed");
     return false;
-  }
-  D3D11_BLEND_DESC mb{};  // мекият ръб: най-силното от копията (ред без значение)
-  auto& mt = mb.RenderTarget[0];
-  mt.BlendEnable = TRUE;
-  mt.SrcBlend = mt.SrcBlendAlpha = D3D11_BLEND_ONE;
-  mt.DestBlend = mt.DestBlendAlpha = D3D11_BLEND_ONE;
-  mt.BlendOp = mt.BlendOpAlpha = D3D11_BLEND_OP_MAX;
-  mt.RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
-  if (FAILED(device_->CreateBlendState(&mb, &max_blend_))) {
-    Log("CreateBlendState (soft edge) failed: no soft key edge");
-    max_blend_.Reset();
   }
 
   D3D11_BUFFER_DESC cbd{};
@@ -518,31 +506,6 @@ void D3D11Renderer::Render(int target, uint32_t image, const Mat4* wheel_mvp, co
     e.mask = keymask_srv_[target].Get();
     draws.push_back(e);
   }
-  // 17.12: мекият ръб: изместени копия на ключа (пръстени от 1 до soft px), непрозрачност 1 - r / (soft + 1)
-  if (key_soft_px_ > 0 && max_blend_ && (wheel || key_hands)) {
-    const int soft = key_soft_px_;
-    for (int r = 1; r <= soft; ++r) {
-      const int dirs = (std::min)(24, (std::max)(8, static_cast<int>(std::ceil(3.14159265f * r))));
-      const float a = 1.0f - static_cast<float>(r) / (soft + 1);
-      for (int k = 0; k < dirs; ++k) {
-        const float ang = 6.2831853f * k / dirs;
-        Mat4 shift{{{1, 0, 0, 2.0f * r * std::cos(ang) / width}, {0, 1, 0, 2.0f * r * std::sin(ang) / height},
-                    {0, 0, 1, 0}, {0, 0, 0, 1}}};
-        if (wheel) {
-          Draw w{vb_.Get(), vertex_count_, Mul(shift, *wheel_mvp)};
-          w.kind = kKeySoft;
-          w.edge_px = a;
-          draws.push_back(w);
-        }
-        if (key_hands) {
-          Draw h{hand_vb_.Get(), hand_count_, Mul(shift, *hands_vp), kHandStride};
-          h.kind = kKeySoft;
-          h.edge_px = a;
-          draws.push_back(h);
-        }
-      }
-    }
-  }
   // Силует: 1) ръцете в маската; 2) смесване на маската отгоре в кадъра (преди волана: върху волана остава ключът,
   // т.е. истинската ръка от камерата, без розова смес); 3) воланът.
   ID3D11RenderTargetView* mask_rtv = use_msaa && mask_ms_rtv_[target] ? mask_ms_rtv_[target].Get()
@@ -757,10 +720,6 @@ void D3D11Renderer::DrawTo(ID3D11RenderTargetView* rtv, ID3D11DepthStencilView* 
     if (d.kind == kBlack || d.kind == kKeyEdge)
       for (int i = 0; i < 3; ++i) c.color[i] = ShaderValueForByte(border_rgb_[i], srgb);
     if (d.kind == kMaskWhite) c.color[0] = c.color[1] = c.color[2] = 1.0f;
-    if (d.kind == kKeySoft) {  // премултиплицирано: ключът * непрозрачността
-      for (int i = 0; i < 3; ++i) c.color[i] *= d.edge_px;
-      c.color[3] = d.edge_px;
-    }
     ctx_->UpdateSubresource(cb_.Get(), 0, nullptr, &c, 0, 0);
     if (d.kind == kHelmet || d.kind == kPanel) {
       const bool panel = d.kind == kPanel;
@@ -819,14 +778,6 @@ void D3D11Renderer::DrawTo(ID3D11RenderTargetView* rtv, ID3D11DepthStencilView* 
     ctx_->PSSetShader(ps_.Get(), nullptr, 0);
     UINT stride = d.stride, offset = 0;
     ctx_->IASetVertexBuffers(0, 1, &d.vb, &stride, &offset);
-    if (d.kind == kKeySoft) {  // без дълбочина: ключът после се рисува отгоре
-      ctx_->OMSetBlendState(max_blend_.Get(), nullptr, 0xffffffff);
-      ctx_->OMSetDepthStencilState(no_depth_.Get(), 0);
-      ctx_->Draw(d.count, 0);
-      ctx_->OMSetBlendState(nullptr, nullptr, 0xffffffff);
-      ctx_->OMSetDepthStencilState(dsv ? depth_state_.Get() : nullptr, 0);
-      continue;
-    }
     ctx_->Draw(d.count, 0);
   }
   ctx_->OMSetRenderTargets(0, nullptr, nullptr);
