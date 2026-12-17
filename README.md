@@ -48,7 +48,9 @@ and pedals, and a test drive cockpit to set everything up without a game.
    Then press **Save to game**.
 5. In **Virtual Desktop**:
    - turn on passthrough with the **chroma key** colour R 128, G 0, B 128;
-   - keep the key tolerance low;
+   - keep the key tolerance (Similarity) low, about 15–20 %. If a thin line of the key colour shows around the wheel
+     and hands, add the line `edge 1` to `%LOCALAPPDATA%\PRacing-MR\layer.txt`: it draws 1 px of black just outside
+     the key, which hides that line;
    - set FOV Tangent to 100 %;
    - for hands, turn on *Settings → Streaming → Advanced Options → Forward tracking data to PC*.
 6. Start the game and sit in your driving position. Open the overlay with **Ctrl+F12**. In the **Wheel** tab, use
