@@ -1296,6 +1296,23 @@ def test_space_jump_before_the_event_counts_too(setup):
     assert placement.load(data / "wheel_pose.ini").y == pytest.approx(1.0, abs=1e-3)
 
 
+def test_wrong_head_pose_far_away_does_not_move_the_wheel(setup):
+    # 18.12 (AC EVO + OFXR, при старта): главата на 19.6 м и обратно, после събитие за смяна; воланът отиде на 20 м.
+    # Скок над 3 м е грешна поза: и двете половини се отказват.
+    h, data = setup
+    h.frame([])
+    h.cmd("recenter 6 16 -11 0 0")                # грешната поза
+    h.frame([])
+    h.cmd("recenter -6 -16 11 0 0")               # и обратно
+    h.frame([])
+    h.cmd("spaceevent")
+    h.frame([])
+    assert h.quit() == 0
+    w = placement.load(data / "wheel_pose.ini")
+    assert w.y == pytest.approx(1.2) and abs(w.x) < 1 and abs(w.z) < 1
+    assert "space jump ignored: wrong head pose" in (data / "layer.log").read_text(encoding="utf-8")
+
+
 def test_space_reset_moves_the_saved_pose_too(setup):
     # 15.12: Save в overlay-а пази позата в координатите на STAGE; след нулиране Load трябва да върне волана на
     # същото място в стаята, т.е. записаната поза се мести със същото (тук: 0.2 м надолу).

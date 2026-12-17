@@ -26,14 +26,21 @@ inline void PoseDelta(const Pose& a, const Pose& b, float* dpos_m, float* drot_d
 struct SpaceWatch {
   float jump_m = 0.05f;      // над 5 см за един кадър: скок (главата не се мести толкова за ~11 ms)
   float jump_deg = 15.0f;    // или над 15° за кадър
+  // 18.12 (AC EVO при зареждане): кадри през стотици ms, главата се мести 5-20 см между тях. Над толкова между
+  // двете пози не се знае скок ли е или движение: не е скок.
+  double max_gap_s = 0.05;
   bool has = false;
   Pose last{};
   Pose prev{};               // позата преди последната (при скок: откъде)
+  double last_t = -1;
 
-  // Нова поза; true = скок спрямо предишната (dpos/drot казват колко).
-  bool Update(const Pose& p, float* dpos_m, float* drot_deg) {
+  // Нова поза (t_s: времето ѝ в секунди; < 0 = не се знае, без проверка); true = скок спрямо предишната
+  // (dpos/drot казват колко).
+  bool Update(const Pose& p, float* dpos_m, float* drot_deg, double t_s = -1) {
     *dpos_m = 0;
     *drot_deg = 0;
+    const bool slow = t_s >= 0 && last_t >= 0 && t_s - last_t > max_gap_s;
+    last_t = t_s;
     if (!has) {
       has = true;
       last = p;
@@ -42,7 +49,7 @@ struct SpaceWatch {
     PoseDelta(p, last, dpos_m, drot_deg);
     prev = last;
     last = p;
-    return *dpos_m > jump_m || *drot_deg > jump_deg;
+    return !slow && (*dpos_m > jump_m || *drot_deg > jump_deg);
   }
 
   void Reset() { has = false; }
@@ -62,10 +69,23 @@ struct RecenterFollow {
   double before_s = 1.0;   // скок до толкова преди събитието е от нулирането
   double after_s = 1.5;    // и до толкова след него
   double until = -1e9;
+  // 18.12 (AC EVO + OFXR при старта): глава на 19 м и на 10 км за кадър и обратно; половината двойка влезе в
+  // прозореца и воланът отиде на 20 м. Нулирането мести пространството с метри най-много: по-голям скок е грешна
+  // поза. Не се прилага и трие чакащите (другата половина на двойката може да е там).
+  float max_shift_m = 3.0f;
   std::vector<std::pair<double, Pose>> pending;
+
+  bool Plausible(const Pose& shift) const {
+    const Vec3& v = shift.p;
+    return std::sqrt(v.x * v.x + v.y * v.y + v.z * v.z) <= max_shift_m;
+  }
 
   // Скок на главата (shift = SpaceShift): true = прилага се сега (*apply), иначе чака събитие.
   bool OnJump(double now, const Pose& shift, Pose* apply) {
+    if (!Plausible(shift)) {
+      pending.clear();
+      return false;
+    }
     if (now <= until) {
       *apply = shift;
       return true;
