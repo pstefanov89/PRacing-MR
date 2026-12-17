@@ -906,8 +906,10 @@ bool InitSession(Session& s, XrSystemId system, ID3D11Device* device, bool own_d
   s.display_h = vcv[0].recommendedImageRectHeight;
   s.renderer.SetWantedSamples(static_cast<UINT>(s.quality.msaa));
   s.renderer.SetKeyEdge(static_cast<float>(s.quality.edge));
-  Log("layer quality: msaa %d, black edge %d px, key color %d %d %d, recenter with the headset %s", s.quality.msaa,
-      s.quality.edge, s.quality.key[0], s.quality.key[1], s.quality.key[2], s.quality.recenter_auto ? "on" : "off");
+  s.renderer.SetKeySoft(s.quality.soft);
+  Log("layer quality: msaa %d, black edge %d px, soft key edge %d px, key color %d %d %d, recenter with the headset %s",
+      s.quality.msaa, s.quality.edge, s.quality.soft, s.quality.key[0], s.quality.key[1], s.quality.key[2],
+      s.quality.recenter_auto ? "on" : "off");
   for (int i = 0; i < 2; ++i) {
     if (!CreateTarget(s, i, static_cast<int32_t>(vcv[i].recommendedImageRectWidth),
                       static_cast<int32_t>(vcv[i].recommendedImageRectHeight), format, s.eyes[i]))

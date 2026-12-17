@@ -80,6 +80,9 @@ class D3D11Renderer {
   }
   // Черна ивица (в цвета на рамката) от толкова пиксела точно извън ключа; 0 = без (layer.txt edge).
   void SetKeyEdge(float px) { key_edge_px_ = px; }
+  // 17.12: мек ръб на ключа (layer_quality.h soft): копия на волана и ръцете, изместени с 1..px пиксела в кръг, в
+  // цвета на ключа с намаляваща непрозрачност (премултиплицирано, смесване MAX), под самия ключ.
+  void SetKeySoft(int px) { key_soft_px_ = px; }
   // MSAA (1, 2 или 4): преди SetTargets. 1 = без антиалиасинг.
   void SetWantedSamples(UINT samples) { wanted_samples_ = samples; }
   UINT SampleCount() const { return samples_; }
@@ -102,6 +105,7 @@ class D3D11Renderer {
     kHelmet,      // цял екран: картината на каската по ъгъла на пиксела, отгоре (premultiplied)
     kKeyEdge,     // цял екран: плътна ивица в цвета на рамката около маската на ключа, най-отдолу
     kPanel,       // панелът на overlay-а: като каската, в своя правоъгълник, най-отгоре
+    kKeySoft,     // копие на меша, изместено в екрана: ключът * edge_px (непрозрачност), смесване MAX, без дълбочина
   };
   struct Draw {
     ID3D11Buffer* vb;
@@ -186,6 +190,8 @@ class D3D11Renderer {
   ComPtr<ID3D11ShaderResourceView> mask_srv_[kTargets];
   // Черната ивица извън ключа: маска на ключа (R8, без MSAA) за всяко око
   float key_edge_px_ = 0;
+  int key_soft_px_ = 0;
+  ComPtr<ID3D11BlendState> max_blend_;
   ComPtr<ID3D11PixelShader> edge_ps_;
   ComPtr<ID3D11RenderTargetView> keymask_rtv_[kTargets];
   ComPtr<ID3D11ShaderResourceView> keymask_srv_[kTargets];

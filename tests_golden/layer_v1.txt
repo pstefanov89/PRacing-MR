@@ -4,3 +4,4 @@ edge 3
 key 128 0 128
 recenter_auto 0
 hide_hands 0
+soft 5

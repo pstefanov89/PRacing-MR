@@ -11,6 +11,7 @@ from pathlib import Path
 HEADER = "pracing-layer"
 VERSION = 1
 MSAA = (1, 2, 4)
+MAX_SOFT = 8  # soft (17.12): мек ръб на ключа в пиксели (компресията на VD размазва цвета на 2-4 px)
 MAX_EDGE = 8  # edge (10.12): черна ивица в пиксели точно извън ключа (розовият ръб става тъмна линия)
 
 
@@ -29,12 +30,13 @@ class LayerQuality:
     key: tuple[int, int, int] = (128, 0, 128)  # 10.12: цветът на ключа, същият като Chroma key във VD
     recenter_auto: bool = True  # 10.12; 11.12 слоят вече не го ползва
     hide_hands: bool = True  # 12.12: играта не вижда ръцете и жестовете от VD (layer game_hands.h)
+    soft: int = 0  # 17.12: мек ръб на ключа, пиксели
 
 
 def format_quality(q: LayerQuality) -> str:
     r, g, b = q.key
     return (f"{HEADER} {VERSION}\nmsaa {q.msaa}\nedge {q.edge}\nkey {r} {g} {b}\n"
-            f"recenter_auto {1 if q.recenter_auto else 0}\nhide_hands {1 if q.hide_hands else 0}\n")
+            f"recenter_auto {1 if q.recenter_auto else 0}\nhide_hands {1 if q.hide_hands else 0}\nsoft {q.soft}\n")
 
 
 def parse_quality(text: str) -> LayerQuality:
@@ -62,6 +64,8 @@ def parse_quality(text: str) -> LayerQuality:
             q.recenter_auto = v != 0
         elif key == "hide_hands":
             q.hide_hands = v != 0
+        elif key == "soft":
+            q.soft = max(0, min(MAX_SOFT, round(v)))
     return q
 
 
