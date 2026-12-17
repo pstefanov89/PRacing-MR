@@ -19,6 +19,7 @@
 #include "pracing/overlay_menu.h"
 #include "pracing/seat.h"
 #include "pracing/shm_layout.h"
+#include "pracing/legacy_files.h"
 #include "pracing/space_watch.h"
 #include "pracing/wheel_angle.h"
 #include "pracing/wheel_pose.h"
@@ -155,7 +156,7 @@ int main(int argc, char** argv) {
   CHECK(!ParsePlacement("garbage", &back));
 
   // Golden файл на позата: същият текст се чете и пише от Python (studio/pracing_mr/placement.py)
-  std::string pose_path = path.substr(0, path.find_last_of("/\\") + 1) + "wheel_pose_v1.txt";
+  std::string pose_path = path.substr(0, path.find_last_of("/\\") + 1) + "wheel_pose.ini";
   std::ifstream pf(pose_path, std::ios::binary);
   std::string pose_text((std::istreambuf_iterator<char>(pf)), {});
   WheelPlacement golden;
@@ -210,7 +211,7 @@ int main(int argc, char** argv) {
   wa.Update(block(10'110'000, 100.0f, 40.0f, 0));  // студиото скрива волана
   CHECK(!wa.Visible(10.11));
   CHECK(!wa.Visible(14.0));  // 04.12: без студио: скрит (досега: видим)
-  CHECK(!ParsePlacement("pracing-wheel-pose 2\n0 0 0 0 0\n", &back));
+  CHECK(!ParsePlacement("[other]\nposition = 0 0 0\nyaw = 0\npitch = 0\n", &back));  // 17.12: чужда секция
   wa.Update(block(10'120'000, 0.0f, 40.0f, 1u << kObjHands));  // само ръцете
   CHECK(!wa.Visible(10.12) && wa.ObjectVisible(10.12, kObjHands));
   // 10.12: позната игра, играчът не е в колата -> нищо; в колата -> пак по visible_mask
@@ -275,6 +276,38 @@ int main(int argc, char** argv) {
   thin_t.clear();
   CHECK(AppendHand(thin_t, hand, thin) > 0);
   CHECK(covered(thin_t, idx.x - kMinHandRadiusM + 0.0005f, idx.y));
+  // 16.12: дължина на пръстите: върхът се мести по последната кост. Показалецът при MakeTestHand: върхът (10) е
+  // 22 мм от ставата (9) под ъгъл -20°; краят на изрезката е върхът + радиус 6 мм + запас 4 мм.
+  {
+    Vec3 tip = hand[10].p, dist = hand[9].p;
+    Vec3 dir = Scale(Sub(tip, dist), 1.0f / 0.022f);
+    auto along = [&](float m) { return Add(tip, Scale(dir, m)); };
+    const float reach = hand[10].radius + style.margin_m;  // 10 мм отвъд върха
+    CHECK(covered(ht, along(reach - 0.001f).x, along(reach - 0.001f).y));
+    CHECK(!covered(ht, along(reach + 0.001f).x, along(reach + 0.001f).y));
+    HandStyle shorter = style;
+    shorter.finger_m = -0.006f;
+    std::vector<Vec3> st;
+    AppendHand(st, hand, shorter);
+    CHECK(covered(st, along(reach - 0.007f).x, along(reach - 0.007f).y));
+    CHECK(!covered(st, along(reach - 0.005f).x, along(reach - 0.005f).y));  // 6 мм по-къс
+    CHECK(covered(st, hand[0].p.x, hand[0].p.y));                         // дланта си е там
+    // ставите отвъд дланта не мърдат: страната на показалеца при ставата 9 е същата
+    CHECK(covered(st, idx.x - edge + 0.001f, idx.y) && !covered(st, idx.x - edge - 0.002f, idx.y));
+    HandStyle longer = style;
+    longer.finger_m = 0.005f;
+    std::vector<Vec3> lt;
+    AppendHand(lt, hand, longer);
+    CHECK(covered(lt, along(reach + 0.004f).x, along(reach + 0.004f).y));
+    // много по-къс от костта: последната кост остава kMinFingerBoneM, без NaN
+    HandStyle stub = style;
+    stub.finger_m = -0.5f;
+    std::vector<Vec3> ut;
+    CHECK(AppendHand(ut, hand, stub) > 0);
+    bool fin = true;
+    for (const Vec3& v : ut) fin &= std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z);
+    CHECK(fin && !covered(ut, along(-0.010f + reach + 0.001f).x, along(-0.010f + reach + 0.001f).y));
+  }
   // Лява ръка: огледална
   JointSample left[kHandJoints];
   MakeTestHand({0, 0, 0}, false, left);
@@ -337,8 +370,8 @@ int main(int argc, char** argv) {
   CHECK(visible > nt.size() / 5 && outward >= visible * 99 / 100);
   if (outward < visible * 99 / 100 || visible <= nt.size() / 5) std::printf("normals: %zu of %zu visible outward\n", outward, visible);
 
-  // hands.txt: същият текст пише и Python (studio/pracing_mr/hands.py)
-  std::string hands_path = path.substr(0, path.find_last_of("/\\") + 1) + "hands_v1.txt";
+  // hands.ini: същият текст пише и Python (studio/pracing_mr/hands.py)
+  std::string hands_path = path.substr(0, path.find_last_of("/\\") + 1) + "hands.ini";
   std::ifstream hf(hands_path, std::ios::binary);
   std::string hands_text((std::istreambuf_iterator<char>(hf)), {});
   HandStyle hs;
@@ -351,31 +384,39 @@ int main(int argc, char** argv) {
   NEAR(hs.opacity, 0.55f, 1e-6);
   // v0.9.8: + hold_ms (задържане при изгубена ръка: с ръкавици мигаше); golden 450, по подразбиране 300
   CHECK(hs.hold_ms == 450 && HandStyle{}.hold_ms == 300);
+  // 16.12: + finger_mm (дължина на пръстите); golden -4.5, по подразбиране 0, граници -20..+10 мм
+  NEAR(hs.finger_m, -0.0045f, 1e-6);
+  CHECK(HandStyle{}.finger_m == 0.0f);
+  HandStyle finger_style;
+  CHECK(ParseHandStyle("[hands]\nfinger_mm = -99\n", &finger_style) && finger_style.finger_m == kMinFingerM);
+  CHECK(ParseHandStyle("[hands]\nfinger_mm = 99\n", &finger_style) && finger_style.finger_m == kMaxFingerM);
+  CHECK(FormatHandStyle(HandStyle{}).find("finger_mm = 0.0\n") != std::string::npos);
   HandStyle hold_style;
-  CHECK(ParseHandStyle("pracing-hands 1\nhold_ms 99999\n", &hold_style) && hold_style.hold_ms == kMaxHandHoldMs);
-  CHECK(ParseHandStyle("pracing-hands 1\nhold_ms -5\n", &hold_style) && hold_style.hold_ms == 0);
+  CHECK(ParseHandStyle("[hands]\nhold_ms = 99999\n", &hold_style) && hold_style.hold_ms == kMaxHandHoldMs);
+  CHECK(ParseHandStyle("[hands]\nhold_ms = -5\n", &hold_style) && hold_style.hold_ms == 0);
   CHECK(FormatHandStyle(hs) == hands_text);
-  HandStyle legacy;  // файл от v0.4/v0.5 с осветени ръце и плътност 1.0 (както беше у потребителя)
-  CHECK(ParseHandStyle("pracing-hands 1\nmode virtual\nopacity 1.00\n", &legacy) && legacy.mode == kHandSilhouette);
+  HandStyle legacy;  // 17.12: старото mode virtual (v0.4) вече не се чете: .ini файловете са само от v0.14
+  CHECK(!ParseHandStyle("[hands]\nmode = virtual\n", &legacy));
+  CHECK(ParseHandStyle("[hands]\nopacity = 1.00\n", &legacy));
   NEAR(legacy.opacity, kMaxHandOpacity, 1e-6);
   HandStyle old_file;  // файл от v0.3 (само запас): режимът остава пасстру
-  CHECK(ParseHandStyle("pracing-hands 1\nmargin_mm 5.0\n", &old_file) && old_file.mode == kHandPassthrough);
+  CHECK(ParseHandStyle("[hands]\nmargin_mm = 5.0\n", &old_file) && old_file.mode == kHandPassthrough);
   HandStyle bad_style;
-  CHECK(!ParseHandStyle("pracing-hands 1\nmode glove\n", &bad_style) && bad_style.mode == kHandPassthrough);
+  CHECK(!ParseHandStyle("[hands]\nmode = glove\n", &bad_style) && bad_style.mode == kHandPassthrough);
   HandStyle sil;
-  CHECK(ParseHandStyle("pracing-hands 1\nmode silhouette\n", &sil) && sil.mode == kHandSilhouette);
-  CHECK(FormatHandStyle(sil).find("mode silhouette\n") != std::string::npos);
-  CHECK(!ParseHandStyle("pracing-hands 1\ncolor 1 2\n", &bad_style));
-  CHECK(ParseHandStyle("pracing-hands 1\ncolor 300 -5 7\nopacity 0\n", &bad_style));
+  CHECK(ParseHandStyle("[hands]\nmode = silhouette\n", &sil) && sil.mode == kHandSilhouette);
+  CHECK(FormatHandStyle(sil).find("mode = silhouette\n") != std::string::npos);
+  CHECK(!ParseHandStyle("[hands]\ncolor = 1 2\n", &bad_style));
+  CHECK(ParseHandStyle("[hands]\ncolor = 300 -5 7\nopacity = 0\n", &bad_style));
   CHECK(bad_style.color[0] == 255 && bad_style.color[1] == 0 && bad_style.color[2] == 7);
   NEAR(bad_style.opacity, 0.1f, 1e-6);  // поне 0.1: напълно прозрачните ръце са безсмислени
   HandStyle keep;
-  CHECK(!ParseHandStyle("pracing-hands 2\nmargin_mm 1\n", &keep) && keep.margin_m == HandStyle{}.margin_m);
-  CHECK(ParseHandStyle("pracing-hands 1\nmargin_mm 99\nfuture_key 3\n", &keep));
+  CHECK(!ParseHandStyle("[other]\nmargin_mm = 1\n", &keep) && keep.margin_m == HandStyle{}.margin_m);
+  CHECK(ParseHandStyle("[hands]\nmargin_mm = 99\nfuture_key = 3\n", &keep));
   NEAR(keep.margin_m, 0.030f, 1e-6);  // ограничено до 30 мм, непознатите ключове се пропускат
-  CHECK(ParseHandStyle("pracing-hands 1\nmargin_mm -4\n", &keep));
+  CHECK(ParseHandStyle("[hands]\nmargin_mm = -4\n", &keep));
   NEAR(keep.margin_m, -0.004f, 1e-6);  // 04.12: в минус = по-тънки ръце
-  CHECK(ParseHandStyle("pracing-hands 1\nmargin_mm -99\n", &keep));
+  CHECK(ParseHandStyle("[hands]\nmargin_mm = -99\n", &keep));
   NEAR(keep.margin_m, kMinHandMarginM, 1e-6);
 
   // Черна рамка (fov_border.h): играта рисува 75% от тангенса на полето -> рамка само извън нейната част
@@ -439,8 +480,8 @@ int main(int argc, char** argv) {
     bool has_edge = false;
     for (const Vec3& v : frame) has_edge |= std::fabs(v.x - edge_x) < 1e-5f;
     CHECK(has_edge);
-    // fov.txt: същият текст пише Python (studio/pracing_mr/fov.py)
-    std::string fov_path = path.substr(0, path.find_last_of("/\\") + 1) + "fov_v1.txt";
+    // fov.ini: същият текст пише Python (studio/pracing_mr/fov.py)
+    std::string fov_path = path.substr(0, path.find_last_of("/\\") + 1) + "fov.ini";
     std::ifstream ff(fov_path, std::ios::binary);
     std::string fov_text((std::istreambuf_iterator<char>(ff)), {});
     FovCrop fc;
@@ -459,10 +500,6 @@ int main(int argc, char** argv) {
     NEAR(fc.up, 0.70f, 1e-6);
     NEAR(fc.down, 0.55f, 1e-6);
     CHECK(FormatFovCrop(fc) == fov_text);
-    FovCrop old_v;  // стар файл с vertical: еднакво нагоре и надолу
-    CHECK(ParseFovCrop("pracing-fov 1\nvertical 0.6\n", &old_v));
-    NEAR(old_v.up, 0.6f, 1e-6);
-    NEAR(old_v.down, 0.6f, 1e-6);
     // несиметрично: нагоре и надолу се режат поотделно, резолюцията по y следва точно
     Fov asym_eye{-0.9f, 0.7f, 0.8f, -0.9f};
     FovCrop ud;
@@ -478,52 +515,59 @@ int main(int argc, char** argv) {
     // v0.8.2: golden-ът получи border (цвят на рамката) 40 90 200; стар файл без него остава черен
     CHECK(fc.border[0] == 40 && fc.border[1] == 90 && fc.border[2] == 200);
     FovCrop old_fov;
-    CHECK(ParseFovCrop("pracing-fov 1\nhorizontal 0.8\n", &old_fov) && old_fov.border[0] == 0 && old_fov.border[2] == 0);
-    CHECK(!ParseFovCrop("pracing-fov 1\nborder 1 2\n", &old_fov));
+    CHECK(ParseFovCrop("[fov]\nouter = 0.8\n", &old_fov) && old_fov.border[0] == 0 && old_fov.border[2] == 0);
+    CHECK(!ParseFovCrop("[fov]\nborder = 1 2\n", &old_fov));
     FovCrop fov_keep;
-    CHECK(!ParseFovCrop("pracing-fov 2\nhorizontal 0.6\n", &fov_keep) && !fov_keep.Active());
-    CHECK(!ParseFovCrop("pracing-fov 1\nhorizontal x\n", &fov_keep) && !fov_keep.Active());
-    CHECK(ParseFovCrop("pracing-fov 1\nhorizontal 0.1\nvertical 7\nfuture 1\n", &fov_keep));
-    NEAR(fov_keep.outer, kMinFovCrop, 1e-6);  // под минимума се ограничава; старото horizontal = навън и навътре
-    NEAR(fov_keep.inner, kMinFovCrop, 1e-6);
+    CHECK(!ParseFovCrop("[other]\nouter = 0.6\n", &fov_keep) && !fov_keep.Active());
+    CHECK(!ParseFovCrop("[fov]\nouter = x\n", &fov_keep) && !fov_keep.Active());
+    // 17.12: старите horizontal/vertical (до v0.9.2) вече не се четат: пропускат се като непознати
+    CHECK(ParseFovCrop("[fov]\nouter = 0.1\nup = 7\nhorizontal = 0.5\nfuture = 1\n", &fov_keep));
+    NEAR(fov_keep.outer, kMinFovCrop, 1e-6);  // под минимума се ограничава
+    NEAR(fov_keep.inner, 1.0f, 1e-6);
     NEAR(fov_keep.up, 1.0f, 1e-6);
+    // INI: коментари, празни редове, интервали около = и чужди секции
+    FovCrop ini_c;
+    CHECK(ParseFovCrop("; comment\n\n[other]\nouter = 0.3\n[fov]\n  outer=0.8  \n# x\ninner =\n", &ini_c));
+    NEAR(ini_c.outer, 0.8f, 1e-6);
+    NEAR(ini_c.inner, 1.0f, 1e-6);  // `inner =` без стойност = липсва
+    CHECK(!ParseFovCrop("[fov]\nouter 0.8\n", &ini_c));  // ред без = : счупен файл
+    CHECK(!ParseFovCrop("outer = 0.8\n", &ini_c));        // без секция
   }
 
   // Качество на слоя (layer_quality.h): golden общ с Python
   {
-    std::string q_path = path.substr(0, path.find_last_of("/\\") + 1) + "layer_v1.txt";
+    std::string q_path = path.substr(0, path.find_last_of("/\\") + 1) + "layer.ini";
     std::ifstream qf(q_path, std::ios::binary);
     std::string q_text((std::istreambuf_iterator<char>(qf)), {});
     LayerQuality q;
-    // 10.12: golden с edge и recenter_auto 0 (не по подразбиране, за да личи, че се чете)
-    // 12.12: и hide_hands 0
-    CHECK(ParseLayerQuality(q_text, &q) && q.msaa == 2 && q.edge == 3 && !q.recenter_auto && !q.hide_hands);
+    // 10.12: golden с edge (не по подразбиране, за да личи, че се чете); 12.12: и hide_hands 0
+    // 17.12: recenter_auto е махнат (не се ползваше от 11.12)
+    CHECK(ParseLayerQuality(q_text, &q) && q.msaa == 2 && q.edge == 3 && !q.hide_hands);
     LayerQuality q_def;
-    CHECK(q_def.recenter_auto && q_def.hide_hands);
-    CHECK(ParseLayerQuality("pracing-layer 1\nmsaa 2\n", &q_def) && q_def.recenter_auto && q_def.hide_hands);  // стар файл
+    CHECK(q_def.hide_hands);
+    CHECK(ParseLayerQuality("[layer]\nmsaa = 2\nrecenter_auto = 1\n", &q_def) && q_def.hide_hands);
     CHECK(FormatLayerQuality(q) == q_text);
-    // v0.9.1: резолюцията е махната; стар файл със `scale` се чете, редът се пренебрегва
     LayerQuality q_odd;
-    CHECK(ParseLayerQuality("pracing-layer 1\nscale 0.1\nmsaa 3\n", &q_odd) && q_odd.msaa == 2);
-    CHECK(!ParseLayerQuality("pracing-layer 1\nmsaa x\n", &q_odd));
-    CHECK(ParseLayerQuality("pracing-layer 1\nedge 20\n", &q_odd) && q_odd.edge == kMaxEdge);
+    CHECK(ParseLayerQuality("[layer]\nmsaa = 3\n", &q_odd) && q_odd.msaa == 2);
+    CHECK(!ParseLayerQuality("[layer]\nmsaa = x\n", &q_odd));
+    CHECK(ParseLayerQuality("[layer]\nedge = 20\n", &q_odd) && q_odd.edge == kMaxEdge);
     CHECK(q.key[0] == 128 && q.key[1] == 0 && q.key[2] == 128);  // 10.12: цветът на ключа от golden
-    CHECK(ParseLayerQuality("pracing-layer 1\nkey 0 300 -5\nmsaa 1\n", &q_odd) && q_odd.key[0] == 0 &&
+    CHECK(ParseLayerQuality("[layer]\nkey = 0 300 -5\nmsaa = 1\n", &q_odd) && q_odd.key[0] == 0 &&
           q_odd.key[1] == 255 && q_odd.key[2] == 0 && q_odd.msaa == 1);
-    CHECK(!ParseLayerQuality("pracing-layer 1\nkey 1 2\n", &q_odd));
+    CHECK(!ParseLayerQuality("[layer]\nkey = 1 2\n", &q_odd));
   }
 
   // Емулиран поглед (gaze.h): файлът и посоката
   {
     GazeConfig gc;
     CHECK(!gc.on);  // без файл: изключено
-    CHECK(ParseGaze("pracing-gaze 1\non 1\npitch -15\n", &gc) && gc.on && gc.pitch_deg == -15.0f);
+    CHECK(ParseGaze("[gaze]\non = 1\npitch = -15\n", &gc) && gc.on && gc.pitch_deg == -15.0f);
     GazeConfig g_back;
     CHECK(ParseGaze(FormatGaze(gc), &g_back) && g_back.on && g_back.pitch_deg == -15.0f);
     GazeConfig g_clamp;
-    CHECK(ParseGaze("pracing-gaze 1\non 1\npitch -90\n", &g_clamp) && g_clamp.pitch_deg == kMinGazePitchDeg);
-    CHECK(!ParseGaze("pracing-gaze 1\npitch x\n", &g_clamp) && g_clamp.pitch_deg == kMinGazePitchDeg);
-    CHECK(!ParseGaze("pracing-fov 1\non 1\n", &g_clamp));
+    CHECK(ParseGaze("[gaze]\non = 1\npitch = -90\n", &g_clamp) && g_clamp.pitch_deg == kMinGazePitchDeg);
+    CHECK(!ParseGaze("[gaze]\npitch = x\n", &g_clamp) && g_clamp.pitch_deg == kMinGazePitchDeg);
+    CHECK(!ParseGaze("[fov]\non = 1\n", &g_clamp));
 
     const Pose g_none{{0, 0, 0, 1}, {0, 0, 0}};
     // глава права в (0, 1.2, 0): погледът тръгва от главата и сочи напред (-z) и надолу с 15°
@@ -548,16 +592,16 @@ int main(int argc, char** argv) {
 
   // Действия и клавиши (actions.h): golden общ с Python
   {
-    std::string b_path = path.substr(0, path.find_last_of("/\\") + 1) + "bindings_v1.txt";
+    std::string b_path = path.substr(0, path.find_last_of("/\\") + 1) + "bindings.ini";
     std::ifstream bf(b_path, std::ios::binary);
     std::string b_text((std::istreambuf_iterator<char>(bf)), {});
     Bindings bb;
     CHECK(ParseBindings(b_text, &bb));
     CHECK(bb.keys[kActWheelToggle].key == vk::kF1 + 4 && !bb.keys[kActWheelToggle].ctrl);
-    CHECK(bb.keys[kActHandsMode].ctrl && !bb.keys[kActHandsMode].alt && bb.keys[kActHandsMode].key == 'V');
+    // 16.12: hands_mode/border/запасът са махнати; пренаредените клавиши в golden са на hands_toggle и recenter
+    CHECK(bb.keys[kActHandsToggle].ctrl && !bb.keys[kActHandsToggle].alt && bb.keys[kActHandsToggle].key == 'V');
     CHECK(bb.keys[kActPause].key == 0);  // none
-    CHECK(bb.keys[kActBorder].alt && !bb.keys[kActBorder].ctrl && bb.keys[kActBorder].key == 'B');
-    CHECK(bb.keys[kActHandsMarginLess].key == vk::kOem4);
+    CHECK(bb.keys[kActRecenter].alt && !bb.keys[kActRecenter].ctrl && bb.keys[kActRecenter].key == vk::kSpace);
     CHECK(FormatBindings(bb) == b_text);
     // по подразбиране: точно сегашните Ctrl+Alt клавиши (без махнатите A и O)
     Bindings def;
@@ -568,7 +612,7 @@ int main(int argc, char** argv) {
     CHECK(def.keys[kActMenuSelect].key == vk::kReturn && def.keys[kActMenuSelect].ctrl &&
           FormatCombo(def.keys[kActMenuSelect]) == "ctrl+Enter");  // 15.12
     CHECK(bb.keys[kActMenuDown].alt && !bb.keys[kActMenuDown].ctrl && bb.keys[kActMenuDown].key == vk::kDown);
-    CHECK(FormatBindings(def).find("wheel_toggle ctrl+alt+M\n") != std::string::npos);
+    CHECK(FormatBindings(def).find("wheel_toggle = ctrl+alt+M\n") != std::string::npos);
     // всяко име на клавиш се чете обратно в същия клавиш
     int named = 0;
     for (int key = 1; key < 256; ++key) {
@@ -581,12 +625,13 @@ int main(int argc, char** argv) {
     CHECK(named == 26 + 10 + 12 + 10 + 1 + 10 + 1);
     CHECK(KeyFromName("m") == 'M' && KeyFromName("F13") == 0 && KeyFromName("Foo") == 0);
     Bindings keep_b;
-    CHECK(!ParseBindings("pracing-bindings 1\nwheel_toggle ctrl+alt+Nope\n", &keep_b));
-    CHECK(!ParseBindings("pracing-bindings 2\n", &keep_b));
-    CHECK(ParseBindings("pracing-bindings 1\nfuture_action ctrl+Q\nreload none\n", &keep_b));
-    CHECK(keep_b.keys[kActReload].key == 0 && keep_b.keys[kActWheelToggle].key == 'M');  // липсващите: подразб.
-    // 10.12: Recenter е последното действие (битовете на старите не се местят), Ctrl+Alt+Space
-    CHECK(kActRecenter == kActBorder + 1 && std::string(ActionTable()[kActRecenter].name) == "recenter");
+    CHECK(!ParseBindings("[bindings]\nwheel_toggle = ctrl+alt+Nope\n", &keep_b));
+    CHECK(!ParseBindings("[other]\n", &keep_b));
+    // 16.12: махнатите действия (reload, border) в стар файл се пропускат като непознати
+    CHECK(ParseBindings("[bindings]\nfuture_action = ctrl+Q\nreload = none\nborder = alt+B\npause = none\n", &keep_b));
+    CHECK(keep_b.keys[kActPause].key == 0 && keep_b.keys[kActWheelToggle].key == 'M');  // липсващите: подразб.
+    // Recenter е последното действие, Ctrl+Alt+Space
+    CHECK(kActRecenter == kActionCount - 1 && std::string(ActionTable()[kActRecenter].name) == "recenter");
     CHECK(def.keys[kActRecenter].key == vk::kSpace && def.keys[kActRecenter].ctrl && def.keys[kActRecenter].alt);
   }
 
@@ -637,7 +682,9 @@ int main(int argc, char** argv) {
     // файлът
     SeatFrame rs;
     CHECK(ParseSeat(FormatSeat(sb), &rs) && std::fabs(rs.p.z - 0.2f) < 1e-5 && std::fabs(rs.yaw_deg - 40) < 1e-3);
-    CHECK(!ParseSeat("pracing-seat 2\n0 0 0 0\n", &rs) && !ParseSeat("garbage", &rs));
+    CHECK(!ParseSeat("[other]\nposition = 0 0 0\nyaw = 0\n", &rs) && !ParseSeat("garbage", &rs));
+    CHECK(!ParseSeat("[seat]\nposition = 0 0 0\n", &rs));  // без yaw
+    CHECK(FormatSeat(sb).find("[seat]\nposition = ") == 0);
   }
 
   // Видим ли е воланът (SphereInFrustum): око в 0, гледа към -Z, 45 градуса във всяка посока
@@ -703,8 +750,8 @@ int main(int argc, char** argv) {
     NEAR(d_back.eyes[1].right, 0.94f, 1e-5);
     CHECK(d_back.width == 3072 && d_back.height == 3264);
     // файл до v0.9.4 (без size): чете се, резолюцията не се знае
-    CHECK(ParseDisplayFov("pracing-display 1\nleft -1 1 1 -1\nright -1 1 1 -1\n", &d_back) && d_back.width == 0);
-    CHECK(!ParseDisplayFov("pracing-display 1\nleft 1 0 1 0\nright 0 1 1 0\n", &d_back));
+    CHECK(ParseDisplayFov("[display]\nleft = -1 1 1 -1\nright = -1 1 1 -1\n", &d_back) && d_back.width == 0);
+    CHECK(!ParseDisplayFov("[display]\nleft = 1 0 1 0\nright = 0 1 1 0\n", &d_back));
     // 03.12: скок на пространство (нулиране): бавното движение не е скок, 10 см или 30° за кадър е
     {
       SpaceWatch sw;
@@ -765,8 +812,8 @@ int main(int argc, char** argv) {
     // кой е рязал полето: формата, който чете Studio (fov_check.py, тест test_fov_check.py със същия текст)
     FovState fs{Fov{-0.9f, 0.7f, 0.75f, -0.95f}, Fov{-0.8f, 0.6f, 0.7f, -0.9f}, Fov{-0.8f, 0.6f, 0.7f, -0.9f}};
     CHECK(FormatFovState(fs) ==
-          "pracing-fovstate 1\nruntime -0.900000 0.700000 0.750000 -0.950000\ngiven -0.800000 0.600000 0.700000 "
-          "-0.900000\ngame -0.800000 0.600000 0.700000 -0.900000\n");
+          "[fov_state]\nruntime = -0.900000 0.700000 0.750000 -0.950000\ngiven = -0.800000 0.600000 0.700000 "
+          "-0.900000\ngame = -0.800000 0.600000 0.700000 -0.900000\n");
     CHECK(SameFov(fs.given, fs.game) && !SameFov(fs.runtime, fs.given));
   }
 
@@ -822,20 +869,21 @@ int main(int argc, char** argv) {
   }
 
   {
-    // 15.12: мащабът на модела във wheel_pose.txt (беше височина, 14.12): без него файлът е както преди; с него
-    // 6-то число
+    // 15.12: мащабът на модела във wheel_pose.ini (беше височина, 14.12): пише се само ако не е 1
     WheelPlacement w;
     w.p = {0.1f, 0.9f, -0.5f};
-    CHECK(FormatPlacement(w).find("1.0000") == std::string::npos);
+    CHECK(FormatPlacement(w).find("scale") == std::string::npos);
     w.scale = 0.95f;
     WheelPlacement hb;
     CHECK(ParsePlacement(FormatPlacement(w), &hb));
     NEAR(hb.scale, 0.95f, 1e-5);
-    CHECK(ParsePlacement("pracing-wheel-pose 1\n0 1 2 3 4\n", &hb));
+    const std::string pose_head = "[wheel_pose]\nposition = 0 1 2\nyaw = 3\npitch = 4\n";
+    CHECK(ParsePlacement(pose_head, &hb));
     NEAR(hb.scale, 1.0f, 0);
-    CHECK(!ParsePlacement("pracing-wheel-pose 1\n0 1 2 3 4 x\n", &hb));
-    CHECK(!ParsePlacement("pracing-wheel-pose 1\n0 1 2 3 4 9\n", &hb));        // извън 0.5..2
-    CHECK(!ParsePlacement("pracing-wheel-pose 1\n0 1 2 3 4 0.9 7\n", &hb));    // 7-мо число
+    CHECK(!ParsePlacement(pose_head + "scale = x\n", &hb));
+    CHECK(!ParsePlacement(pose_head + "scale = 9\n", &hb));        // извън 0.5..2
+    CHECK(!ParsePlacement("[wheel_pose]\nposition = 0 1 2\nyaw = 3\n", &hb));  // без pitch
+    CHECK(!ParsePlacement("[wheel_pose]\nposition = 0 1\nyaw = 3\npitch = 4\n", &hb));  // две числа
     // рецентриране и разместване на пространството: мащабът остава
     SeatFrame sa1, sb1;
     sb1.p = {0.2f, 0, 0};
@@ -849,7 +897,7 @@ int main(int argc, char** argv) {
     w.p = {0, 1, -0.5f};
     bool wheel_vis = true, hands_vis = true;
     int mode = 0;
-    float margin = 0.004f;
+    float margin = 0.004f, finger = 0.0f;
     OverlayTarget t;
     t.wheel = &w;
     t.placed = true;
@@ -857,6 +905,7 @@ int main(int argc, char** argv) {
     t.hands_visible = &hands_vis;
     t.hand_mode = &mode;
     t.hand_margin_m = &margin;
+    t.hand_finger_m = &finger;
     PanelPlace panel;
     t.panel = &panel;
     OverlayMenu m;
@@ -914,7 +963,8 @@ int main(int argc, char** argv) {
     CHECK(m.Current() == OvRow::kPlaceFront);
     m.Apply(k_down, t);
     m.Apply(k_right, t);  // таб Hands
-    CHECK(m.tab == OverlayMenu::kTabHands && m.Rows().size() == 4 && m.Lines(t)[0].label == "Hands");
+    // 16.12: 5 реда (+ Finger length)
+    CHECK(m.tab == OverlayMenu::kTabHands && m.Rows().size() == 5 && m.Lines(t)[0].label == "Hands");
     m.Apply(k_down, t);
     m.Apply(k_down, t);  // Look
     CHECK(m.Apply(k_right, t) == kOvHands && mode == 1 && m.Lines(t)[2].value == "Silhouette");
@@ -923,8 +973,69 @@ int main(int argc, char** argv) {
     NEAR(margin, 0.003f, 1e-6);
     for (int i = 0; i < 100; ++i) m.Apply(k_left, t);
     NEAR(margin, t.min_margin_m, 1e-6);
-    m.Apply(k_down, t);  // табовете; надясно: Panel
+    m.Apply(k_down, t);  // Finger length: от 0, по 1 мм (Shift 0.5), до границите
+    CHECK(m.Lines(t)[4].label == "Finger length" && m.Lines(t)[4].value == "0.0 mm");
+    CHECK(m.Apply(k_left, t) == kOvHands);
+    NEAR(finger, -0.001f, 1e-6);
+    CHECK(m.Lines(t)[4].value == "-1.0 mm");
+    for (int i = 0; i < 100; ++i) m.Apply(k_left, t);
+    NEAR(finger, t.min_finger_m, 1e-6);
+    for (int i = 0; i < 100; ++i) m.Apply(k_right, t);
+    NEAR(finger, t.max_finger_m, 1e-6);
+    m.Apply(k_down, t);  // табовете; надясно: View (17.12)
     m.Apply(k_right, t);
+    {
+      // Без цел за полето (стар слой/тест): нищо не се мени, без надпис
+      CHECK(m.tab == OverlayMenu::kTabView && m.Rows().size() == 8 && m.Lines(t)[0].label == "View");
+      CHECK(m.FovPreview() && m.Notice(t).empty());
+      FovCrop running;  // играта е тръгнала с 40 % горе (0.8)
+      running.up = 0.8f;
+      FovCrop file = running, edit = running;
+      t.fov_edit = &edit;
+      t.fov_running = &running;
+      t.fov_file = &file;
+      t.res_full[0] = 2000, t.res_full[1] = 2000;
+      t.res_now[0] = 2000, t.res_now[1] = 1800;
+      t.res_edit[0] = 2000, t.res_edit[1] = 1700;
+      CHECK(m.Notice(t).empty());
+      m.Apply(k_down, t);
+      m.Apply(k_down, t);
+      m.Apply(k_down, t);  // Top
+      CHECK(m.Lines(t)[3].label == "Top" && m.Lines(t)[3].value == "40.0 %");
+      CHECK(m.Apply(k_left, t) == kOvFov);  // 1 % по-малко = 0.02 от тангента
+      NEAR(edit.up, 0.78f, 1e-5);
+      CHECK(m.Lines(t)[3].value == "39.0 %");
+      OverlayKeys fine_left = k_left;
+      fine_left.fine = true;
+      m.Apply(fine_left, t);
+      NEAR(edit.up, 0.77f, 1e-5);
+      // мига само в този таб: преглед, без запис; с текущата резолюция
+      CHECK(m.Notice(t) == "PREVIEW \u00B7 Save, then restart the game to apply (now 2000 \u00D7 1800)");
+      for (int i = 0; i < 200; ++i) m.Apply(k_left, t);
+      NEAR(edit.up, kMinFovCrop, 1e-6);
+      CHECK(m.Apply(k_left, t) == kOvNone);  // на границата: без промяна
+      for (int i = 0; i < 200; ++i) m.Apply(k_right, t);
+      NEAR(edit.up, 1.0f, 1e-6);
+      CHECK(m.Lines(t)[3].value == "50.0 %");
+      m.Apply(k_down, t);
+      m.Apply(k_down, t);  // резолюцията: информация, стрелките не правят нищо
+      CHECK(m.Lines(t)[5].value == "2000 \u00D7 1700 \u00B7 85 %" && m.Apply(k_right, t) == kOvNone);
+      m.Apply(k_down, t);  // Save: Enter го натиска; слоят пише fov.ini (тук: file = edit)
+      CHECK(m.Lines(t)[6].button && m.Apply(k_enter, t) == kOvFovSave);
+      file = edit;
+      CHECK(m.Notice(t) == "Saved \u00B7 restart the game to apply (now 2000 \u00D7 1800)");
+      m.Apply(k_down, t);  // Undo: обратно към това, с което играта е тръгнала
+      CHECK(m.Lines(t)[7].value == "Undo" && m.Apply(k_enter, t) == kOvFov);
+      NEAR(edit.up, 0.8f, 1e-6);
+      CHECK(m.Lines(t)[7].value == "Same" && !m.Lines(t)[7].button && m.Apply(k_enter, t) == kOvNone);
+      CHECK(m.Notice(t).find("Another cut is saved") == 0);
+      file = edit;
+      CHECK(m.Notice(t).empty());
+      t.fov_edit = nullptr;
+      m.Apply(k_down, t);  // табовете; надясно: Panel; извън View: без преглед и надпис
+      m.Apply(k_right, t);
+      CHECK(!m.FovPreview() && m.Notice(t).empty());
+    }
     // 15.12: 7 реда (+ Close after, самозатварянето)
     CHECK(m.tab == OverlayMenu::kTabPanel && m.Rows().size() == 7 && m.Lines(t)[0].label == "Panel");
     m.Apply(k_down, t);
@@ -966,7 +1077,7 @@ int main(int argc, char** argv) {
   }
 
   {
-    // 15.12: overlay.txt и стереото на панела
+    // 15.12: overlay.ini и стереото на панела
     PanelPlace p;
     p.x = 0.1f;
     p.distance_m = 2.0f;
@@ -977,11 +1088,11 @@ int main(int argc, char** argv) {
     NEAR(pb.distance_m, 2.0f, 1e-3);
     NEAR(pb.opacity, 0.6f, 1e-3);
     NEAR(pb.timeout_s, 15.0f, 0);
-    CHECK(ParsePanelPlace("pracing-overlay 1\ntimeout 3\n", &pb) && pb.timeout_s == 0);  // под 5 s = Off
-    CHECK(ParsePanelPlace("pracing-overlay 1\ndistance 9\nnew_key 1\n", &pb));  // стеснено; непознат ключ: пропуснат
+    CHECK(ParsePanelPlace("[overlay]\ntimeout = 3\n", &pb) && pb.timeout_s == 0);  // под 5 s = Off
+    CHECK(ParsePanelPlace("[overlay]\ndistance = 9\nnew_key = 1\n", &pb));  // стеснено; непознат ключ: пропуснат
     NEAR(pb.distance_m, kMaxPanelDistM, 0);
     NEAR(pb.y, PanelPlace{}.y, 0);
-    CHECK(!ParsePanelPlace("pracing-overlay 2\n", &pb) && !ParsePanelPlace("pracing-overlay 1\nx abc\n", &pb));
+    CHECK(!ParsePanelPlace("[other]\n", &pb) && !ParsePanelPlace("[overlay]\nx = abc\n", &pb));
     // лявото око (x = -32 мм) вижда панела на 1 м с 0.032 тангента вдясно, дясното - вляво: стерео, не безкрайност
     PanelPlace c;
     c.x = 0.0f;
@@ -994,6 +1105,36 @@ int main(int argc, char** argv) {
     NEAR(rx, -0.032f, 1e-6);
     NEAR(ly, 0.1f, 1e-6);
     NEAR(ry, 0.1f, 1e-6);
+  }
+
+  {
+    // 17.12: старите .txt -> .ini (legacy_files.h); същите текстове и резултати като studio/tests/test_migrate.py
+    std::string ini;
+    CHECK(ConvertLegacy("pracing-layer 1\nmsaa 1\nedge 1\nkey 0 0 180\nrecenter_auto 1\nhide_hands 1\nsoft 5\n", &ini));
+    LayerQuality lq;
+    CHECK(ParseLayerQuality(ini, &lq) &&
+          FormatLayerQuality(lq) == "[layer]\nmsaa = 1\nedge = 1\nkey = 0 0 180\nhide_hands = 1\n");
+    CHECK(ConvertLegacy("pracing-seat 1\n0.07760 1.31953 -0.03228 4.050\n", &ini) &&
+          ini == "[seat]\nposition = 0.07760 1.31953 -0.03228\nyaw = 4.050\n");
+    CHECK(ConvertLegacy("pracing-wheel-pose 1\n0.05836 1.39159 -0.46987 4.917 -6.179 0.9700\n", &ini));
+    WheelPlacement lp;
+    CHECK(ParsePlacement(ini, &lp) && std::fabs(lp.scale - 0.97f) < 1e-6f && std::fabs(lp.pitch_deg + 6.179f) < 1e-4f);
+    CHECK(ConvertLegacy("pracing-wheel-pose 1\n0.05 1.17 -0.50 4.918 -6.179\n", &ini) && ParsePlacement(ini, &lp) &&
+          lp.scale == 1.0f);
+    CHECK(ConvertLegacy("pracing-fov 1\nhorizontal 0.740\nup 0.760\n", &ini));
+    FovCrop lf;
+    CHECK(ParseFovCrop(ini, &lf) && lf.outer == 0.74f && lf.inner == 0.74f && lf.up == 0.76f && lf.down == 1.0f);
+    CHECK(ConvertLegacy("pracing-hands 1\nmode virtual\nfinger_mm -8.0\n", &ini));
+    HandStyle lh;
+    CHECK(ParseHandStyle(ini, &lh) && lh.mode == kHandSilhouette);
+    CHECK(ConvertLegacy("pracing-bindings 1\noverlay ctrl+F8\nreload ctrl+alt+R\n", &ini));
+    Bindings lb;
+    CHECK(ParseBindings(ini, &lb) && FormatCombo(lb.keys[kActOverlay]) == "ctrl+F8" &&
+          FormatBindings(lb).find("reload") == std::string::npos);
+    CHECK(ConvertLegacy("pracing-fovstate 1\nruntime 1 2 3 4\n", &ini) && ini == "[fov_state]\nruntime = 1 2 3 4\n");
+    CHECK(!ConvertLegacy("garbage\n", &ini) && !ConvertLegacy("pracing-layer 2\nmsaa 1\n", &ini) &&
+          !ConvertLegacy("", &ini) && !ConvertLegacy("pracing-seat 1\n1 2 3\n", &ini));
+    CHECK(!ConvertLegacy("[layer]\nmsaa = 1\n", &ini));  // вече .ini
   }
 
   if (failures == 0) std::puts("layer tests passed");

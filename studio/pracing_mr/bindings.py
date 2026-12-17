@@ -1,4 +1,4 @@
-"""Действия на слоя в играта: клавиши (bindings.txt, чете ги слоят) и бутони от волана/бутон бокса (чете ги Studio
+"""Действия на слоя в играта: клавиши (bindings.ini, чете ги слоят) и бутони от волана/бутон бокса (чете ги Studio
 и праща натиснатите действия в споделената памет, ShmBlock.actions). Огледало на layer/include/pracing/actions.h:
 редът на ACTIONS е номерът на бита.
 """
@@ -7,8 +7,9 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
-HEADER = "pracing-bindings"
-VERSION = 1
+from .ini import ini_lines, ini_text
+
+SECTION = "bindings"
 
 # (име, описание, клавиш по подразбиране) — в реда на enum Action в actions.h
 ACTIONS = [
@@ -20,16 +21,15 @@ ACTIONS = [
     ("menu_left", "Overlay: left / less", "ctrl+Left"),
     ("menu_right", "Overlay: right / more", "ctrl+Right"),
     ("menu_select", "Overlay: press (Save, Load, Recenter, ...)", "ctrl+Enter"),
-    ("reload", "Reload the model", "ctrl+alt+R"),
+    # 16.12: махнати reload, hands_margin_less/more, hands_mode (в overlay-а са) и border (рамката е сама)
     ("hands_toggle", "Show / hide hands", "ctrl+alt+H"),
-    ("hands_margin_less", "Hand margin −", "ctrl+alt+["),
-    ("hands_margin_more", "Hand margin +", "ctrl+alt+]"),
-    ("hands_mode", "Hands: real / silhouette", "ctrl+alt+V"),
-    ("pause", "Pause the whole layer", "ctrl+alt+P"),
-    ("border", "Black border on / off", "ctrl+alt+B"),
+    ("pause", "Pause the whole layer (compare with / without)", "ctrl+alt+P"),
     ("recenter", "Recenter: wheel back to your seat", "ctrl+alt+Space"),
 ]
 NAMES = [a[0] for a in ACTIONS]
+# 16.12: стрелките на overlay-а не се показват в Controls (потребителят: само шум); клавишите им остават
+# по подразбиране (Ctrl+стрелки, Ctrl+Enter) и в bindings.ini
+HIDDEN = {"menu_up", "menu_down", "menu_left", "menu_right", "menu_select"}
 DEFAULTS = {a[0]: a[2] for a in ACTIONS}
 assert len(ACTIONS) <= 32
 
@@ -60,17 +60,15 @@ def normalize_combo(text: str) -> str:
 
 
 def format_bindings(keys: dict[str, str]) -> str:
-    lines = [f"{HEADER} {VERSION}"]
-    lines += [f"{name} {keys.get(name, DEFAULTS[name])}" for name in NAMES]
-    return "\n".join(lines) + "\n"
+    return ini_text(SECTION, "".join(f"{name} {keys.get(name, DEFAULTS[name])}\n" for name in NAMES))
 
 
 def parse_bindings(text: str) -> dict[str, str]:
-    parts = text.split()
-    if len(parts) < 2 or parts[0] != HEADER or parts[1] != str(VERSION) or len(parts) % 2:
-        raise ValueError("not a pracing-bindings v1 file")
+    parts = ini_lines(text, SECTION).split()
+    if len(parts) % 2:
+        raise ValueError("a key needs one value")
     keys = dict(DEFAULTS)
-    for name, combo in zip(parts[2::2], parts[3::2]):
+    for name, combo in zip(parts[0::2], parts[1::2]):
         combo = normalize_combo(combo)
         if name in keys:
             keys[name] = combo

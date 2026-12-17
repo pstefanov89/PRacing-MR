@@ -1,6 +1,6 @@
 """Поза на волана в STAGE (огледало на layer/include/pracing/wheel_pose.h).
 
-Слоят и студиото делят файла %LOCALAPPDATA%\\PRacing-MR\\wheel_pose.txt: който го промени последен, печели;
+Слоят и студиото делят файла %LOCALAPPDATA%\\PRacing-MR\\wheel_pose.ini: който го промени последен, печели;
 слоят го презарежда, щом се промени, а студиото го чете отново при показване.
 """
 from __future__ import annotations
@@ -9,8 +9,9 @@ import math
 from dataclasses import dataclass
 from pathlib import Path
 
-HEADER = "pracing-wheel-pose"
-VERSION = 1
+from .ini import ini_lines, ini_text
+
+SECTION = "wheel_pose"
 
 
 @dataclass
@@ -33,15 +34,22 @@ class WheelPlacement:
 
 
 def format_placement(p: WheelPlacement) -> str:
-    extra = "" if abs(p.scale - 1.0) < 1e-6 else f" {p.scale:.4f}"
-    return f"{HEADER} {VERSION}\n{p.x:.5f} {p.y:.5f} {p.z:.5f} {p.yaw_deg:.3f} {p.pitch_deg:.3f}{extra}\n"
+    extra = "" if abs(p.scale - 1.0) < 1e-6 else f"scale {p.scale:.4f}\n"
+    return ini_text(SECTION, f"position {p.x:.5f} {p.y:.5f} {p.z:.5f}\nyaw {p.yaw_deg:.3f}\npitch {p.pitch_deg:.3f}\n"
+                             + extra)
 
 
 def parse_placement(text: str) -> WheelPlacement:
-    parts = text.split()
-    if len(parts) not in (7, 8) or parts[0] != HEADER or parts[1] != str(VERSION):
-        raise ValueError("not a pracing-wheel-pose v1 file")
-    p = WheelPlacement(*(float(v) for v in parts[2:]))
+    values = {}
+    for line in ini_lines(text, SECTION).splitlines():
+        key, *rest = line.split()
+        values[key] = [float(v) for v in rest]
+    want = {"position": 3, "yaw": 1, "pitch": 1, "scale": 1}
+    for key, n in want.items():
+        if (key in values or key != "scale") and len(values.get(key, ())) != n:
+            raise ValueError(f"wheel pose: {key} needs {n} value(s)")
+    (x, y, z), (yaw,), (pitch,) = values["position"], values["yaw"], values["pitch"]
+    p = WheelPlacement(x, y, z, yaw, pitch, values.get("scale", [1.0])[0])
     if not 0.5 <= p.scale <= 2.0:
         raise ValueError("model size out of range")
     return p

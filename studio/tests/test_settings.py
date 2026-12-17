@@ -11,7 +11,7 @@ def test_roundtrip_and_defaults(tmp_path):
     path = tmp_path / "studio.json"
     assert StudioSettings.load(path) == StudioSettings()  # липсващ файл -> подразбиране
     s = StudioSettings()
-    s.steering.source = "joy"
+    s.steering.device_name = "FANATEC Wheel"
     s.steering.lock_deg = 1080
     s.model.size_mm = 312
     s.model.path = "C:/модели/волан.glb"
@@ -50,4 +50,4 @@ def test_shm_name_matches_cpp_header():
 def test_paths_under_localappdata(monkeypatch, tmp_path):
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
     assert settings.wheel_obj_path() == tmp_path / "PRacing-MR" / "wheel.obj"
-    assert settings.wheel_pose_path().name == "wheel_pose.txt"
+    assert settings.wheel_pose_path().name == "wheel_pose.ini"

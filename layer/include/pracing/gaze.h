@@ -1,12 +1,13 @@
 // Емулиран поглед (09.12, идея на потребителя): Quest 3 няма проследяване на очите, а iRacing (foveated) държи
 // острата зона в средата -> рисува тавана остро, а волана не. Слоят подава на играта поглед през
 // XR_EXT_eye_gaze_interaction: посоката на главата, наведена надолу с `pitch` градуса (отрицателно = надолу).
-// Файл %LOCALAPPDATA%\PRacing-MR\gaze.txt (чете се при старта на играта; без файл = изключено):
-//   pracing-gaze 1
-//   on 1
-//   pitch -12
+// Файл %LOCALAPPDATA%\PRacing-MR\gaze.ini (чете се при старта на играта; без файл = изключено):
+//   [gaze]
+//   on = 1
+//   pitch = -12
 // Без OpenXR/D3D зависимост: тества се в test_layer.cpp.
 #pragma once
+#include "pracing/ini.h"
 #include <cmath>
 #include <cstdio>
 #include <sstream>
@@ -25,16 +26,15 @@ struct GazeConfig {
 
 inline std::string FormatGaze(const GazeConfig& g) {
   char buf[64];
-  std::snprintf(buf, sizeof(buf), "pracing-gaze 1\non %d\npitch %.1f\n", g.on ? 1 : 0, g.pitch_deg);
-  return buf;
+  std::snprintf(buf, sizeof(buf), "on %d\npitch %.1f\n", g.on ? 1 : 0, g.pitch_deg);
+  return IniText("gaze", buf);
 }
 
 // Непознатите ключове се пропускат; счупена стойност = невалиден файл (out не се пипа). Наклонът се ограничава.
 inline bool ParseGaze(const std::string& text, GazeConfig* out) {
-  std::istringstream in(text);
-  std::string magic, key;
-  int version = 0;
-  if (!(in >> magic >> version) || magic != "pracing-gaze" || version != 1) return false;
+  std::string lines, key;
+  if (!IniLines(text, "gaze", &lines)) return false;
+  std::istringstream in(lines);
   GazeConfig g = *out;
   while (in >> key) {
     float v = 0;

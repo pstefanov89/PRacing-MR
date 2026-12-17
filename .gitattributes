@@ -1,2 +1,2 @@
 # golden files are compared byte for byte (C++ and Python): always LF
-tests_golden/*.txt text eol=lf
+tests_golden/*.ini text eol=lf

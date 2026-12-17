@@ -1,17 +1,18 @@
 """Качество на нашия слой: MSAA (огледало на layer/include/pracing/layer_quality.h).
 
-Файлът %LOCALAPPDATA%\\PRacing-MR\\layer.txt се чете от слоя при старта на играта. Слоят е винаги в пълната
-резолюция на очите (v0.9.1: настройката за резолюция е махната; стар ред `scale` се пренебрегва).
+Файлът %LOCALAPPDATA%\\PRacing-MR\\layer.ini се чете от слоя при старта на играта. Слоят е винаги в пълната
+резолюция на очите (v0.9.1: настройката за резолюция е махната).
 """
 from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
 
-HEADER = "pracing-layer"
-VERSION = 1
+from .ini import ini_lines, ini_text
+
+SECTION = "layer"
 MSAA = (1, 2, 4)
-MAX_EDGE = 8  # edge (10.12): черна ивица в пиксели точно извън ключа (розовият ръб става тъмна линия)
+MAX_EDGE = 8  # edge (10.12): черна ивица в пиксели точно извън ключа; 17.12 със син ключ: edge 1 скрива ръба
 
 
 def clamp_msaa(m: int) -> int:
@@ -27,22 +28,18 @@ class LayerQuality:
     msaa: int = 4
     edge: int = 0  # 10.12: с 3 розовото стана тъмнолилава линия, не изчезна
     key: tuple[int, int, int] = (128, 0, 128)  # 10.12: цветът на ключа, същият като Chroma key във VD
-    recenter_auto: bool = True  # 10.12; 11.12 слоят вече не го ползва
     hide_hands: bool = True  # 12.12: играта не вижда ръцете и жестовете от VD (layer game_hands.h)
 
 
 def format_quality(q: LayerQuality) -> str:
     r, g, b = q.key
-    return (f"{HEADER} {VERSION}\nmsaa {q.msaa}\nedge {q.edge}\nkey {r} {g} {b}\n"
-            f"recenter_auto {1 if q.recenter_auto else 0}\nhide_hands {1 if q.hide_hands else 0}\n")
+    return ini_text(SECTION, f"msaa {q.msaa}\nedge {q.edge}\nkey {r} {g} {b}\nhide_hands {1 if q.hide_hands else 0}\n")
 
 
 def parse_quality(text: str) -> LayerQuality:
-    parts = text.split()
-    if len(parts) < 2 or parts[0] != HEADER or parts[1] != str(VERSION):
-        raise ValueError("not a pracing-layer v1 file")
+    parts = ini_lines(text, SECTION).split()
     q = LayerQuality()
-    i = 2
+    i = 0
     while i < len(parts):
         key = parts[i]
         n = 3 if key == "key" else 1  # key има три стойности (R G B), другите по една
@@ -58,8 +55,6 @@ def parse_quality(text: str) -> LayerQuality:
             q.msaa = clamp_msaa(round(v))
         elif key == "edge":
             q.edge = clamp_edge(round(v))
-        elif key == "recenter_auto":
-            q.recenter_auto = v != 0
         elif key == "hide_hands":
             q.hide_hands = v != 0
     return q

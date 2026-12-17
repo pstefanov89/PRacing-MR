@@ -44,27 +44,27 @@ def wheel_source_path() -> Path:
 
 
 def wheel_pose_path() -> Path:
-    return data_dir() / "wheel_pose.txt"
+    return data_dir() / "wheel_pose.ini"
 
 
 def hands_path() -> Path:
-    return data_dir() / "hands.txt"
+    return data_dir() / "hands.ini"
 
 
 def fov_path() -> Path:
-    return data_dir() / "fov.txt"
+    return data_dir() / "fov.ini"
 
 
 def gaze_path() -> Path:
-    return data_dir() / "gaze.txt"
+    return data_dir() / "gaze.ini"
 
 
 def layer_quality_path() -> Path:
-    return data_dir() / "layer.txt"
+    return data_dir() / "layer.ini"
 
 
 def bindings_path() -> Path:
-    return data_dir() / "bindings.txt"
+    return data_dir() / "bindings.ini"
 
 
 def helmet_path() -> Path:
@@ -73,7 +73,7 @@ def helmet_path() -> Path:
 
 
 def display_fov_path() -> Path:
-    return data_dir() / "display_fov.txt"
+    return data_dir() / "display_fov.ini"
 
 
 def fov_preview_bg_path() -> Path:
@@ -130,14 +130,12 @@ class ModelSettings:
 
 @dataclass
 class SteeringSettings:
-    source: str = "sim"  # "sim" или "joy"
+    # 16.12: симулацията (синусоида без волан) е махната: източникът е винаги устройство; старите "source" и
+    # "sim_*" в studio.json се пропускат при четенето
     device_name: str = ""  # име на устройството (OEM); при смяна на номера се търси по име
     device_id: int = -1
     axis: str = "X"
     lock_deg: float = 900.0  # lock-to-lock, както е настроен в софтуера на базата
-    sim_amplitude_deg: float = 90.0
-    sim_period_s: float = 4.0
-    sim_paused: bool = False  # симулацията стои: воланът е прав (0 градуса)
 
 
 @dataclass
@@ -149,7 +147,7 @@ class StudioSettings:
     model_prev: ModelSettings | None = None
     wheel_visible: bool = True
     hands_visible: bool = True
-    # действие (bindings.NAMES) -> {"device": име, "device_id": номер, "button": от 1}; клавишите са в bindings.txt
+    # действие (bindings.NAMES) -> {"device": име, "device_id": номер, "button": от 1}; клавишите са в bindings.ini
     buttons: dict = field(default_factory=dict)
     # полето на играта (fov_profiles.FovSettings като речник); до 10.12 се казваше "helmet" (с каската)
     fov: dict = field(default_factory=dict)

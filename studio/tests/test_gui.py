@@ -39,7 +39,7 @@ def test_default_engine_finds_wheel(tmp_path, monkeypatch):
     monkeypatch.setattr(gui.shm, "SHM_NAME", f"PRacingMR.Test.{os.getpid()}.default_engine")
     app = QApplication.instance() or QApplication([])
     cfg = StudioSettings()
-    cfg.steering.source, cfg.steering.device_name = "joy", "Simagic Alpha"
+    cfg.steering.device_name = "Simagic Alpha"
     win = MainWindow(cfg, settings_path=tmp_path / "studio.json")
     try:
         st = win.engine.step(now=1.0)
@@ -50,31 +50,37 @@ def test_default_engine_finds_wheel(tmp_path, monkeypatch):
 
 
 def test_lists_devices_and_selects_wheel(window):
+    # 16.12: без „Simulation“: само устройствата; без запазено се взема първото (FakeApi: Simagic Alpha на #1)
     combo = window.source_combo
     labels = [combo.itemText(i) for i in range(combo.count())]
-    assert labels[0].startswith("Simulation") and any("Simagic Alpha" in t for t in labels)
+    assert not any("Simulation" in t for t in labels) and "Simagic Alpha" in labels[0]
+    assert window.cfg.steering.device_name == "Simagic Alpha"
     combo.setCurrentIndex(1)
-    assert window.cfg.steering.source == "joy" and window.cfg.steering.device_name == "Simagic Alpha"
+    assert window.cfg.steering.device_name != "Simagic Alpha"
+    combo.setCurrentIndex(0)
+    assert window.cfg.steering.device_name == "Simagic Alpha"
     window.engine.step(now=1.0)
     window.tick()
     assert window.axis_bars["X"].value() == 500  # 32768 от 65535
     assert window.axis_bars["Z"].value() == 1000
 
 
-def test_sim_pause_checkbox(window):
-    assert window.cfg.steering.source == "sim" and window.sim_pause_check.isEnabled()
-    window.sim_pause_check.setChecked(True)
-    assert window.cfg.steering.sim_paused
-    window.engine.step(now=1.0)
-    assert window.engine.block.read()["angle_deg"] == pytest.approx(0, abs=0.01)
-    window.source_combo.setCurrentIndex(1)  # истински волан: паузата не важи
-    assert not window.sim_pause_check.isEnabled()
-    window.save_settings()
-    assert StudioSettings.load(window.settings_path).steering.sim_paused
+def test_no_wheel_connected_says_so(tmp_path, monkeypatch):
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    app = QApplication.instance() or QApplication([])
+    api = FakeApi()
+    api.caps = lambda i: None
+    win = MainWindow(StudioSettings(), Engine(StudioSettings(), block=shm.SharedBlock(), api=api),
+                     settings_path=tmp_path / "studio.json")
+    try:
+        assert win.source_combo.count() == 1 and "No wheel found" in win.source_combo.itemText(0)
+        assert win.cfg.steering.device_name == ""
+    finally:
+        win.close()
+        app.processEvents()
 
 
 def test_calibration_widgets_drive_engine(window):
-    window.source_combo.setCurrentIndex(1)
     window.lock_spin.setValue(540)
     window.visible_check.setChecked(False)
     st = window.cfg.steering
@@ -219,7 +225,7 @@ def test_mouse_wheel_does_not_change_unfocused_fields(window):
 
 
 def test_hands_follow_the_layer_keys(window):
-    # 10.12: слоят сменя hands.txt (клавишите в играта); Studio го показва и не го връща при следваща промяна
+    # 10.12: слоят сменя hands.ini (клавишите в играта); Studio го показва и не го връща при следваща промяна
     import os
     from pracing_mr import hands
     window.hands_margin_spin.setValue(2.0)
@@ -275,8 +281,11 @@ def test_bindings_tab_keys_and_buttons(window):
     from pracing_mr.bindings_tab import combo_from_event, qt_key_name
     tab = window.bindings_tab
     assert tab.key_buttons["wheel_toggle"].text() == "Ctrl+Alt+M"
+    # 16.12: стрелките на overlay-а не са в списъка (клавишите им остават), махнатите действия ги няма
+    assert set(tab.key_buttons) == set(bindings.NAMES) - bindings.HIDDEN
+    assert list(tab.key_buttons) == ["wheel_toggle", "overlay", "hands_toggle", "pause", "recenter"]
     assert not settings.bindings_path().exists()  # само отварянето не пише
-    # клавиш: пише bindings.txt, който слоят чете
+    # клавиш: пише bindings.ini, който слоят чете
     tab.set_key("pause", "F9")
     assert bindings.load(settings.bindings_path())["pause"] == "F9"
     assert tab.key_buttons["pause"].text() == "F9"
@@ -288,20 +297,20 @@ def test_bindings_tab_keys_and_buttons(window):
     # бутон: първият НОВ бутон на някое устройство (вече държан бутон не се брои)
     api = window.engine.api
     api.buttons[3] = 0b1  # бутон 1 на „Generic“ е натиснат още преди записа
-    tab.start_button_capture("hands_mode")
+    tab.start_button_capture("hands_toggle")
     assert not tab.poll_button_capture()
     api.buttons[3] = 0b1 | 0b1000  # натиска бутон 4
     assert tab.poll_button_capture()
-    assert tab.pad_buttons["hands_mode"].text() == "Generic #4"
-    assert window.cfg.button_bindings()["hands_mode"].button == 4
+    assert tab.pad_buttons["hands_toggle"].text() == "Generic #4"
+    assert window.cfg.button_bindings()["hands_toggle"].button == 4
     window.engine.step(now=1.0)
-    assert window.engine.block.read()["actions"] == 1 << bindings.NAMES.index("hands_mode")
+    assert window.engine.block.read()["actions"] == 1 << bindings.NAMES.index("hands_toggle")
     # без натискане записът свършва сам; × маха бутона
     tab.start_button_capture("pause")
     tab._capture_left = 1
     assert not tab.poll_button_capture() and tab._capture_action is None
-    tab.set_button("hands_mode", None)
-    assert "hands_mode" not in window.cfg.buttons and tab.pad_buttons["hands_mode"].text() == "—"
+    tab.set_button("hands_toggle", None)
+    assert "hands_toggle" not in window.cfg.buttons and tab.pad_buttons["hands_toggle"].text() == "—"
 
 
 def test_wheel_view_paints(window, tmp_path):
@@ -337,6 +346,25 @@ def test_fov_tab_halves(window):
     assert window.cfg.fov["crop_out"] == 30 and window.cfg.fov["color"] == (200, 30, 30)
 
 
+def test_fov_saved_in_the_game_overlay_shows_up_in_studio(window):
+    # 17.12: Save в таб View на overlay-а пише fov.ini; Studio го хваща в slow_tick() (без нов запис), иначе следващата
+    # промяна в Studio връщаше старото поле
+    from pracing_mr import fov
+    tab = window.fov_tab
+    tab.spins["top"].setValue(40)
+    assert tab.apply()
+    fov.save(fov.FovCrop(0.9, 1.0, 0.4, 0.7, (0, 0, 0)), settings.fov_path())  # като слоя
+    window.slow_tick()
+    assert (tab.spins["out"].value(), tab.spins["in"].value()) == (45, 50)
+    assert (tab.spins["top"].value(), tab.spins["bottom"].value()) == (20, 35)
+    assert window.cfg.fov["crop_top"] == 20
+    before = settings.fov_path().stat().st_mtime_ns
+    window.slow_tick()  # същият файл: нищо не се пише наново
+    assert settings.fov_path().stat().st_mtime_ns == before
+    tab.spins["bottom"].setValue(30)  # следващата промяна в Studio е върху новото поле
+    assert tab.apply() and fov.load(settings.fov_path()).up == 0.4 and fov.load(settings.fov_path()).down == 0.6
+
+
 def test_fov_tab_removes_old_helmet(window):
     """10.12: каската е махната от Studio; останал helmet.rgba от стара версия се маха (иначе слоят го рисува)."""
     settings.helmet_path().parent.mkdir(parents=True, exist_ok=True)
@@ -363,16 +391,16 @@ def test_restart_banner_only_while_game_runs(window, monkeypatch):
 
 
 def test_view_tab_shows_game_resolution(window):
-    # Колко пиксела ще рисува играта: от полето и резолюцията на очилата, които слоят запомня (display_fov.txt)
+    # Колко пиксела ще рисува играта: от полето и резолюцията на очилата, които слоят запомня (display_fov.ini)
     from pracing_mr import fov
     tab = window.fov_tab
     tab.spins["out"].setValue(30)
     tab.spins["in"].setValue(45)
-    assert "start the game" in tab.resolution.text()  # още няма display_fov.txt
+    assert "start the game" in tab.resolution.text()  # още няма display_fov.ini
     settings.display_fov_path().parent.mkdir(parents=True, exist_ok=True)
     settings.display_fov_path().write_text(
-        "pracing-display 1\nleft -0.942478 0.698132 0.767945 -0.959931\n"
-        "right -0.698132 0.942478 0.767945 -0.959931\nsize 3072 3264\n", encoding="ascii")
+        "[display]\nleft = -0.942478 0.698132 0.767945 -0.959931\n"
+        "right = -0.698132 0.942478 0.767945 -0.959931\nsize = 3072 3264\n", encoding="ascii")
     tab.spins["top"].setValue(35)
     display = fov.load_display(settings.display_fov_path())
     w, h = fov.game_resolution(display, fov.FovCrop(0.6, 0.9, 0.7, 1.0))
@@ -380,7 +408,7 @@ def test_view_tab_shows_game_resolution(window):
 
 
 def test_fov_profile_recommended_writes_fov(window, tmp_path):
-    """Профил „Quest 3 (препоръчан)“ от списъка -> полетата и fov.txt (хоризонтално цялото, само отгоре/отдолу)."""
+    """Профил „Quest 3 (препоръчан)“ от списъка -> полетата и fov.ini (хоризонтално цялото, само отгоре/отдолу)."""
     from pracing_mr import fov
     from pracing_mr.fov_profiles import RECOMMENDED
     tab = window.fov_tab
@@ -462,7 +490,7 @@ def test_logo_icon_and_layer_card_without_status_text(window):
 
 def test_recenter_card_has_no_headset_option(window):
     """11.12: отметката „Also when the headset recenters“ (recenter_auto, 10.12) е махната: слоят вече не мести
-    волана при рецентриране на очилата. Отварянето не пише layer.txt; действието recenter остава (14.12: wheel_place,
+    волана при рецентриране на очилата. Отварянето не пише layer.ini; действието recenter остава (14.12: wheel_place,
     поставянето по ръцете, е махнато)."""
     from pracing_mr import bindings
     assert not hasattr(window, "recenter_auto_check") and not settings.layer_quality_path().exists()
@@ -471,7 +499,7 @@ def test_recenter_card_has_no_headset_option(window):
 
 
 def test_hide_hands_writes_layer_txt(window):
-    """12.12: „Hide the hands from the game“ (layer.txt hide_hands); по подразбиране вкл., отварянето не пише,
+    """12.12: „Hide the hands from the game“ (layer.ini hide_hands); по подразбиране вкл., отварянето не пише,
     другото във файла се пази."""
     from pracing_mr import layer_quality
     assert window.hide_hands_check.isChecked() and not settings.layer_quality_path().exists()
@@ -662,3 +690,29 @@ def test_export_writes_the_preview_in_mm(window, tmp_path, ext):
 
 def test_export_without_a_model(window, tmp_path):
     assert not window.on_export_model(str(tmp_path / "x.obj")) and "No model" in window.model_state.text()
+
+
+def test_key_hints_follow_the_controls(tmp_path, monkeypatch):
+    # 17.12 (бъг от потребителя): overlay-ът е сменен на Ctrl+F8, а в Cockpit -> Position пишеше Ctrl+F12.
+    # Текстовете се четат от bindings.ini при старта и се сменят веднага от Controls; „Reset all keys“ ги връща.
+    from pracing_mr import bindings
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    keys = dict(bindings.DEFAULTS, overlay="ctrl+F8", recenter="ctrl+N")
+    bindings.save(keys, settings.bindings_path())  # сменено по-рано, Studio пуснато след това
+    app = QApplication.instance() or QApplication([])
+    win = MainWindow(StudioSettings(), Engine(StudioSettings(), block=shm.SharedBlock(), api=FakeApi()),
+                     settings_path=tmp_path / "studio.json")
+    try:
+        text = win.overlay_hint_label.text()
+        assert "Ctrl+F8 opens the overlay, Ctrl+arrows choose" in text and "F12" not in text
+        assert "(Ctrl+F8)" in win.recenter_hint_label.text() and "Ctrl+N." in win.recenter_hint_label.text()
+        win.bindings_tab.set_key("overlay", "alt+F9")
+        assert "Alt+F9 opens the overlay" in win.overlay_hint_label.text()
+        win.bindings_tab.set_key("menu_left", "PageUp")  # стрелките вече не са еднакви: изброени
+        assert "Ctrl+Up / Ctrl+Down / PageUp / Ctrl+Right" in win.overlay_hint_label.text()
+        win.bindings_tab.reset_keys()
+        assert "Ctrl+F12 opens the overlay, Ctrl+arrows" in win.overlay_hint_label.text()
+        assert bindings.load(settings.bindings_path()) == bindings.DEFAULTS
+    finally:
+        win.close()
+        app.processEvents()

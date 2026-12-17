@@ -15,7 +15,16 @@ namespace pracing {
 
 class D3D11Renderer {
  public:
-  bool Init(ID3D11Device* device);
+  // own_device: устройството е само наше (16.12: D3D11On12 върху D3D12 устройството на играта); тогава няма
+  // състояние на играта за пазене и context state-ът е по желание.
+  bool Init(ID3D11Device* device, bool own_device = false);
+  // Пуска изображенията на целите (преди runtime-ът да унищожи swapchain-ите им).
+  void ReleaseTargets() {
+    for (int t = 0; t < kTargets; ++t) {
+      rtvs_[t].clear();
+      textures_[t].clear();
+    }
+  }
   bool SetGeometry(const std::vector<Vec3>& triangles);
   // Ръцете се сменят всеки кадър (в STAGE); празен списък = без ръце. normals: по една на връх (същия размер).
   bool SetHandGeometry(const std::vector<Vec3>& triangles, const std::vector<Vec3>& normals);
@@ -65,11 +74,11 @@ class D3D11Renderer {
   // по пропорцията на картината), непрозрачност 0..1. Викa се преди Render на всяко око (стерео).
   void SetPanelPlace(float center_x, float center_y, float half_width, float opacity);
   bool HasPanel() const { return panel_srv_ != nullptr && panel_ps_ != nullptr; }
-  // Цвят на рамката около картината на играта (fov.txt border); по подразбиране черно.
+  // Цвят на рамката около картината на играта (fov.ini border); по подразбиране черно.
   void SetBorderColor(const int rgb[3]) {
     for (int i = 0; i < 3; ++i) border_rgb_[i] = rgb[i];
   }
-  // Черна ивица (в цвета на рамката) от толкова пиксела точно извън ключа; 0 = без (layer.txt edge).
+  // Черна ивица (в цвета на рамката) от толкова пиксела точно извън ключа; 0 = без (layer.ini edge).
   void SetKeyEdge(float px) { key_edge_px_ = px; }
   // MSAA (1, 2 или 4): преди SetTargets. 1 = без антиалиасинг.
   void SetWantedSamples(UINT samples) { wanted_samples_ = samples; }

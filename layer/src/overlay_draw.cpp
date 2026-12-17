@@ -48,7 +48,7 @@ HFONT Font(int px, int weight) {
 }  // namespace
 
 bool DrawOverlayPanel(const OverlayMenu& menu, const std::vector<OverlayLine>& lines, const std::string& hint,
-                      HelmetImage* out) {
+                      HelmetImage* out, const std::string& notice, bool bright) {
   const int w = kPanelWidth;
   const int h = kPad + kTabH + 12 + kMaxRows * kRowH + 12 + kHintH + kPad / 2;
   BITMAPINFO bi{};
@@ -68,7 +68,7 @@ bool DrawOverlayPanel(const OverlayMenu& menu, const std::vector<OverlayLine>& l
   }
   HGDIOBJ old_bmp = SelectObject(dc, bmp);
   HFONT f_tab = Font(34, FW_SEMIBOLD), f_row = Font(30, FW_NORMAL), f_val = Font(30, FW_SEMIBOLD),
-        f_hint = Font(22, FW_NORMAL), f_brand = Font(22, FW_SEMIBOLD);
+        f_hint = Font(22, FW_NORMAL), f_brand = Font(22, FW_SEMIBOLD), f_notice = Font(26, FW_SEMIBOLD);
   HGDIOBJ old_font = SelectObject(dc, f_row);
   SetBkMode(dc, TRANSPARENT);
 
@@ -122,6 +122,12 @@ bool DrawOverlayPanel(const OverlayMenu& menu, const std::vector<OverlayLine>& l
     }
     y += kRowH;
   }
+  // Надписът (мига): на следващия свободен ред
+  if (!notice.empty() && lines.size() <= static_cast<size_t>(kMaxRows)) {
+    RECT r{kPad, y + 4, w - kPad, y + kRowH - 6};
+    Fill(dc, r, bright ? kAccent : kRaised);
+    Text(dc, f_notice, Wide(notice), r, bright ? kDark : kAccent, DT_CENTER);
+  }
 
   // Подсказката
   Fill(dc, {kPad, h - kPad / 2 - kHintH - 2, w - kPad, h - kPad / 2 - kHintH}, kLine);
@@ -143,7 +149,7 @@ bool DrawOverlayPanel(const OverlayMenu& menu, const std::vector<OverlayLine>& l
 
   SelectObject(dc, old_font);
   SelectObject(dc, old_bmp);
-  for (HFONT f : {f_tab, f_row, f_val, f_hint, f_brand}) DeleteObject(f);
+  for (HFONT f : {f_tab, f_row, f_val, f_hint, f_brand, f_notice}) DeleteObject(f);
   DeleteObject(bmp);
   DeleteDC(dc);
   return true;

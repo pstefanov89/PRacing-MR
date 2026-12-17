@@ -14,21 +14,23 @@ Download and news: **[pracinglab.com](https://www.pracinglab.com/)**
 
 - Meta Quest 3 and [Virtual Desktop](https://www.vrdesktop.net/) with its OpenXR runtime (VDXR)
 - Windows PC and a wheel base that Windows sees as a game controller
-- An OpenXR game. Tested in **iRacing** and **Assetto Corsa**, lap after lap
+- An OpenXR game. Tested in **iRacing** and **Assetto Corsa**, lap after lap. **Assetto Corsa EVO** (Direct3D 12)
+  works since 0.14 and is still being tested
 - A 3D model of your own wheel (OBJ, GLB, glTF, STL, PLY or OFF), for example from a 3D scan or the maker's CAD file
 
 ## Features
 
 - **Your wheel, live:** the model follows the wheel angle from the base and turns with the real wheel.
 - **Your hands:** from the headset's hand tracking, either the real hands from the cameras or a Quest-style
-  silhouette.
+  silhouette; margin and finger length can be tuned in the overlay.
 - **In-game overlay (Ctrl+F12):** move, tilt, turn and resize the wheel model while you sit in the car and look at
   the real wheel. Save a position and load it again later, or start over in front of you. The panel is
-  semi-transparent, can be moved, and closes by itself when you stop pressing keys.
+  semi-transparent, can be moved, and closes by itself when you stop pressing keys. Tab **View** sets the cropped
+  field of view with a live preview and the resolution the game will render; it is saved for the next game start.
 - **Recenter like in the game:** sit, press Recenter, and the game's cockpit lines up with your wheel again. Put it
   on the same wheel button you use to recenter the game. When Virtual Desktop resets the view (holding the Meta
   button, or headset off and on), the wheel stays on the real one in your room.
-- **Image and performance:** crop the game's field of view to save GPU; in iRacing, move the sharp zone of foveated
+- **Image and performance:** crop the game's field of view to save GPU (in Studio or in the overlay's View tab); in iRacing, move the sharp zone of foveated
   rendering a bit down, where you really look while driving (nobody looks dead ahead; the headset has no eye
   tracking, so the game gets a fixed gaze, not a moving one); set antialiasing for the wheel and hands.
 - **Controls:** every action on a keyboard key or a button on your wheel or button box.
@@ -46,7 +48,9 @@ and pedals, and a test drive cockpit to set everything up without a game.
    Then press **Save to game**.
 5. In **Virtual Desktop**:
    - turn on passthrough with the **chroma key** colour R 128, G 0, B 128;
-   - keep the key tolerance low;
+   - keep the key tolerance (Similarity) low, about 15–20 %. If a thin line of the key colour shows around the wheel
+     and hands, add the line `edge = 1` to `%LOCALAPPDATA%\PRacing-MR\layer.ini`: it draws 1 px of black just outside
+     the key, which hides that line;
    - set FOV Tangent to 100 %;
    - for hands, turn on *Settings → Streaming → Advanced Options → Forward tracking data to PC*.
 6. Start the game and sit in your driving position. Open the overlay with **Ctrl+F12**. In the **Wheel** tab, use
@@ -68,11 +72,10 @@ Studio must be running while you drive: it sends the wheel angle to the game.
 | Ctrl+Enter | Overlay: press the button (Save, Load, Recenter, Reset) |
 | Ctrl+Alt+M | Show / hide the wheel |
 | Ctrl+Alt+H | Show / hide the hands |
-| Ctrl+Alt+V | Hands: real / silhouette |
-| Ctrl+Alt+B | Black border on / off |
-| Ctrl+Alt+P | Pause the whole layer |
+| Ctrl+Alt+P | Pause the whole layer (the game exactly as without PRacing MR, to compare) |
 
-All of them can be changed, or put on wheel buttons, in Studio under **Controls**.
+The hands' look, margin and finger length are in the overlay (tab **Hands**). The keys can be changed, or put on
+wheel buttons, in Studio under **Controls** (the overlay's arrows and Ctrl+Enter are fixed).
 
 ## If something is off
 
@@ -85,7 +88,7 @@ The project has two parts that talk through shared memory:
 
 | Folder | What |
 |---|---|
-| `layer/` | OpenXR API layer in C++ (D3D11): draws the wheel and hands in the key colour, the in-game overlay, crops the field of view |
+| `layer/` | OpenXR API layer in C++ (D3D11; D3D12 games through D3D11On12): draws the wheel and hands in the key colour, the in-game overlay, crops the field of view |
 | `studio/` | PRacing MR Studio in Python (PySide6): wheel input, model import, settings, layer install |
 | `packaging/` | Nuitka build, Inno Setup installer, portable zip |
 | `tests_golden/` | Files shared by the Python and C++ tests |
@@ -97,7 +100,8 @@ cmake -S layer -B build && cmake --build build --config Release && ctest --test-
 ```
 
 On Windows the tests also run both parts together. `layer_harness.exe` is a fake OpenXR runtime that loads the real
-layer DLL, while the Python tests drive Studio and check the pixels. If you change the shared memory layout in
+layer DLL, while the Python tests drive Studio and check the pixels. With `HARNESS_D3D12=1` it acts as a Direct3D 12
+game. If you change the shared memory layout in
 `studio/pracing_mr/shm.py`, change `layer/include/pracing/shm_layout.h` too and run
 `python studio/tests/test_shm.py --regen`.
 

@@ -1,9 +1,10 @@
-"""Раздел „Клавиши и бутони“ на Studio: за всяко действие на слоя в играта клавиш (bindings.txt) и бутон от волана
+"""Раздел „Клавиши и бутони“ на Studio: за всяко действие на слоя в играта клавиш (bindings.ini) и бутон от волана
 или бутон бокса (studio.json; Studio праща натиснатото в споделената памет). Записът е с натискане."""
 from __future__ import annotations
 
 from PySide6.QtCore import Qt, QTimer
-from PySide6.QtWidgets import (QDialog, QGridLayout, QLabel, QPushButton, QScrollArea, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QDialog, QGridLayout, QHBoxLayout, QLabel, QPushButton, QScrollArea, QVBoxLayout,
+                               QWidget)
 
 from . import bindings, settings, theme
 from .bindings import ButtonBinding
@@ -85,13 +86,20 @@ class BindingsTab(QWidget):
         hint = theme.hint("Keys work in the game without focus (Shift = finer moves). Buttons on the wheel or a "
                           "button box work while Studio is running. Click the cell in a row, then press the key or "
                           "button.")
-        outer.addWidget(hint)
+        top = QHBoxLayout()
+        top.addWidget(hint, 1)
+        # 17.12: на видно място (беше под списъка и не се забелязваше)
+        defaults = theme.button("Reset all keys to default")
+        defaults.clicked.connect(self.reset_keys)
+        top.addWidget(defaults)
+        outer.addLayout(top)
         grid_host = QWidget()
         g = QGridLayout(grid_host)
         g.addWidget(theme.caption("Action"), 0, 0)
         g.addWidget(theme.caption("Key"), 0, 1)
         g.addWidget(theme.caption("Button (wheel / box)"), 0, 2)
-        for row, (name, label, _default) in enumerate(bindings.ACTIONS, start=1):
+        shown = [a for a in bindings.ACTIONS if a[0] not in bindings.HIDDEN]
+        for row, (name, label, _default) in enumerate(shown, start=1):
             g.addWidget(QLabel(label), row, 0)
             kb = QPushButton()
             kb.clicked.connect(lambda _=False, n=name: self.capture_key(n))
@@ -111,9 +119,6 @@ class BindingsTab(QWidget):
         scroll.setWidgetResizable(True)
         scroll.setWidget(grid_host)
         outer.addWidget(scroll, 1)
-        defaults = theme.button("Default keys")
-        defaults.clicked.connect(self.reset_keys)
-        outer.addWidget(defaults)
         self.capture_label = QLabel()
         outer.addWidget(self.capture_label)
         self.capture_timer = QTimer(self)
@@ -124,10 +129,12 @@ class BindingsTab(QWidget):
 
     def refresh(self) -> None:
         pads = self.win.cfg.button_bindings()
-        for name in bindings.NAMES:
+        for name in self.key_buttons:
             self.key_buttons[name].setText(combo_label(self.keys.get(name, "none")))
             b = pads.get(name)
             self.pad_buttons[name].setText(b.label() if b else "—")
+        if hasattr(self.win, "refresh_key_hints"):
+            self.win.refresh_key_hints()  # текстовете в другите страници (Cockpit) с новите клавиши
 
     # --- клавиши ---
 

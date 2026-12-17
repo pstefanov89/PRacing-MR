@@ -163,7 +163,7 @@ def lit(frame) -> list[str]:
 def setup(tmp_path):
     data = tmp_path / "PRacing-MR"
     wheel_mesh.write_obj(hand_mesh("right"), data / "wheel.obj")
-    placement.save(placement.WheelPlacement(0.0, 1.2, Z, 0.0, 0.0), data / "wheel_pose.txt")
+    placement.save(placement.WheelPlacement(0.0, 1.2, Z, 0.0, 0.0), data / "wheel_pose.ini")
     h = Harness(tmp_path)
     yield h, data
     if h.p.poll() is None:
@@ -222,13 +222,13 @@ def test_layer_end_to_end_with_studio(setup):
         pass
 
     # 5. Studio мести позата (бутоните в раздел Позиция) -> слоят презарежда до 0.5 s
-    placement.save(placement.WheelPlacement(0.2, 1.2, Z, 0.0, 0.0), data / "wheel_pose.txt")
+    placement.save(placement.WheelPlacement(0.2, 1.2, Z, 0.0, 0.0), data / "wheel_pose.ini")
     h.sleep(700)
     f = h.frame([RIGHT, (0.25, 1.2, Z), (0.38, 1.2, Z)])
     assert f["colors"] == [CLEAR, KEY, CLEAR]  # моделът е от 0.2 до 0.35 м
 
     # 6. Studio генерира нов модел (раздел Модел) -> слоят презарежда
-    placement.save(placement.WheelPlacement(0.0, 1.2, Z, 0.0, 0.0), data / "wheel_pose.txt")
+    placement.save(placement.WheelPlacement(0.0, 1.2, Z, 0.0, 0.0), data / "wheel_pose.ini")
     wheel_mesh.write_obj(hand_mesh("left"), data / "wheel.obj")
     h.sleep(700)
     assert lit(h.frame()) == ["left"]
@@ -248,7 +248,7 @@ def test_layer_places_wheel_without_pose_and_uses_test_shapes(tmp_path):
     f = h.frame([(-0.2, 1.2 - 0.25, -0.6)])  # центърът на тестовия квадрат: 0.6 м напред, 0.25 надолу
     assert f["ours"] and f["colors"] == [KEY]
     assert h.quit() == 0
-    pose = placement.load(tmp_path / "PRacing-MR" / "wheel_pose.txt")
+    pose = placement.load(tmp_path / "PRacing-MR" / "wheel_pose.ini")
     assert pose is not None and pose.z == pytest.approx(-0.6) and pose.y == pytest.approx(0.95)
     assert "using test shapes" in (tmp_path / "PRacing-MR" / "layer.log").read_text(encoding="utf-8")
 
@@ -300,7 +300,7 @@ def test_studio_engine_drives_layer(setup):
 
     h, _ = setup
     cfg = StudioSettings()
-    cfg.steering.source, cfg.steering.device_name, cfg.steering.lock_deg = "joy", "Simagic Alpha", 180
+    cfg.steering.device_name, cfg.steering.lock_deg = "Simagic Alpha", 180
     api = FakeApi()
     api.positions[0]["X"] = 65535
     block = h.studio
@@ -350,9 +350,9 @@ def test_hands_drawn_finely_with_gaps(setup):
     f = h.frame(probes + [RIGHT])
     assert f["colors"] == [CLEAR] * 5 + [KEY]
 
-    # По-голям запас от Studio (hands.txt) -> пролуката между пръстите се затваря
+    # По-голям запас от Studio (hands.ini) -> пролуката между пръстите се затваря
     h.hand("right", HAND_C)
-    hands.save(hands.HandStyle(margin_mm=15.0), data / "hands.txt")
+    hands.save(hands.HandStyle(margin_mm=15.0), data / "hands.ini")
     h.sleep(700)
     assert h.frame(probes)["colors"][3] == KEY
 
@@ -367,6 +367,24 @@ def test_hands_drawn_finely_with_gaps(setup):
         assert expected in log, expected
 
 
+def test_shorter_fingers_from_hands_txt(setup):
+    # 16.12: „Finger length“ (hands.ini finger_mm): изрезката стърчеше пред пръстите. Точка 7 мм отвъд върха на
+    # показалеца по последната кост: с подразбиращото се (радиус 6 мм + запас 4 мм) е ключ, с -10 мм е празно;
+    # ставата преди върха си остава ключ.
+    h, data = setup
+    h.hand("right", HAND_C)
+    tip, dist = h.joint("right", 10), h.joint("right", 9)
+    d = [a - b for a, b in zip(tip, dist)]
+    n = sum(v * v for v in d) ** 0.5
+    beyond = tuple(t + v / n * 0.007 for t, v in zip(tip, d))
+    assert h.frame([beyond, dist])["colors"] == [KEY, KEY]
+    hands.save(hands.HandStyle(finger_mm=-10.0), data / "hands.ini")
+    h.sleep(700)
+    assert h.frame([beyond, dist])["colors"] == [CLEAR, KEY]
+    assert h.quit() == 0
+    assert "fingers -10.0 mm" in (data / "layer.log").read_text(encoding="utf-8")
+
+
 @pytest.mark.parametrize("edge", [None, 0, 6])
 def test_black_edge_outside_the_key(tmp_path, edge):
     # 10.12: розовият ръб след компресията на VD -> черна ивица от edge пиксела точно извън ключа (по подразбиране 0:
@@ -374,9 +392,9 @@ def test_black_edge_outside_the_key(tmp_path, edge):
     # Лявото око, 512 px на 90°: ~0.0039 тангента на пиксел; левият ръб на стрелката-волан е при x = 0 (тангента 0.064).
     data = tmp_path / "PRacing-MR"
     wheel_mesh.write_obj(hand_mesh("right"), data / "wheel.obj")
-    placement.save(placement.WheelPlacement(0.0, 1.2, Z, 0.0, 0.0), data / "wheel_pose.txt")
+    placement.save(placement.WheelPlacement(0.0, 1.2, Z, 0.0, 0.0), data / "wheel_pose.ini")
     if edge is not None:
-        (data / "layer.txt").write_text(f"pracing-layer 1\nmsaa 1\nedge {edge}\n", encoding="ascii")
+        (data / "layer.ini").write_text(f"[layer]\nmsaa = 1\nedge = {edge}\n", encoding="ascii")
     h = Harness(tmp_path)
     px = 2 / 512
     near, mid, far = (at_tangent(0.064 - k * px, 0.0) for k in (1.5, 4.5, 12))
@@ -388,11 +406,11 @@ def test_black_edge_outside_the_key(tmp_path, edge):
 
 
 def test_key_color_from_layer_file(tmp_path):
-    # 10.12: цветът на ключа се сменя в layer.txt (същият трябва да е в Chroma key на VD); ръцете в режим ключ също
+    # 10.12: цветът на ключа се сменя в layer.ini (същият трябва да е в Chroma key на VD); ръцете в режим ключ също
     data = tmp_path / "PRacing-MR"
     wheel_mesh.write_obj(hand_mesh("right"), data / "wheel.obj")
-    placement.save(placement.WheelPlacement(0.0, 1.2, Z, 0.0, 0.0), data / "wheel_pose.txt")
-    (data / "layer.txt").write_text("pracing-layer 1\nmsaa 1\nkey 0 0 255\n", encoding="ascii")
+    placement.save(placement.WheelPlacement(0.0, 1.2, Z, 0.0, 0.0), data / "wheel_pose.ini")
+    (data / "layer.ini").write_text("[layer]\nmsaa = 1\nkey = 0 0 255\n", encoding="ascii")
     h = Harness(tmp_path)
     h.hand("right", HAND_C)
     f = h.frame([RIGHT, LEFT, HAND_C])
@@ -402,9 +420,32 @@ def test_key_color_from_layer_file(tmp_path):
     assert "key color 0 0 255" in log and "shape pixel (0, 0, 255, 255)" in log
 
 
+def test_layer_moves_old_txt_settings_to_ini(tmp_path):
+    # 17.12: старите .txt: слоят ги пренася сам при старта (не чака Studio). Иначе не намира позата, слага волана
+    # пред главата в нов wheel_pose.ini и Studio после трие стария .txt като по-стар (позата се загуби така).
+    data = tmp_path / "PRacing-MR"
+    wheel_mesh.write_obj(hand_mesh("right"), data / "wheel.obj")
+    (data / "wheel_pose.txt").write_text(f"pracing-wheel-pose 1\n0.0 1.2 {Z} 0.0 0.0\n", encoding="ascii")
+    (data / "layer.txt").write_text("pracing-layer 1\nmsaa 1\nkey 0 0 255\nsoft 5\nrecenter_auto 1\n", encoding="ascii")
+    (data / "seat.txt").write_text("pracing-seat 1\n0.1 1.3 0.0 4.0\n", encoding="ascii")
+    (data / "fov.ini").write_text("[fov]\nouter = 1.0\n", encoding="ascii")
+    (data / "fov.txt").write_text("pracing-fov 1\nhorizontal 0.5\n", encoding="ascii")
+    os.utime(data / "fov.txt", (1, 1))  # .ini е по-нов: .txt само се трие
+    h = Harness(tmp_path)
+    f = h.frame([RIGHT, LEFT])
+    assert f["colors"] == [(0, 0, 255, 255), CLEAR]  # позата и цветът на ключа от старите файлове
+    assert h.quit() == 0
+    assert not list(data.glob("*.txt"))
+    assert (data / "layer.ini").read_text(encoding="ascii") == "[layer]\nmsaa = 1\nedge = 0\nkey = 0 0 255\nhide_hands = 1\n"
+    assert (data / "seat.ini").read_text(encoding="ascii") == "[seat]\nposition = 0.10000 1.30000 0.00000\nyaw = 4.000\n"
+    assert (data / "fov.ini").read_text(encoding="ascii") == "[fov]\nouter = 1.0\n"
+    log = (data / "layer.log").read_text(encoding="utf-8")
+    assert "settings: wheel_pose.txt -> wheel_pose.ini" in log and "settings: fov.txt removed" in log
+
+
 def test_silhouette_hands_like_quest(setup):
     h, data = setup
-    hands.save(hands.HandStyle(mode="silhouette"), data / "hands.txt")  # плътност отвътре 0.3
+    hands.save(hands.HandStyle(mode="silhouette"), data / "hands.ini")  # плътност отвътре 0.3
     h.sleep(700)
     h.hand("right", HAND_C)
     idx = h.joint("right", IDX_DISTAL)
@@ -484,14 +525,14 @@ def app_views(h):
 
 def test_fov_crop_game_renders_less_with_black_border(setup):
     h, data = setup
-    # без fov.txt: играта получава пълното поле и резолюция, рамка няма
+    # без fov.ini: играта получава пълното поле и резолюция, рамка няма
     size, fov = app_views(h)
     assert size == (512, 512) and fov[1] == pytest.approx(math.pi / 4, abs=1e-5)
     assert h.frame([at_tangent(0.85, 0.2)])["colors"] == [CLEAR]
     h.quit()
 
-    # Studio пише fov.txt; важи от следващото пускане на играта (резолюцията се избира при старта)
-    fov_mod.save(fov_mod.FovCrop(outer=0.75, inner=0.75, up=0.70, down=0.70), data / "fov.txt")
+    # Studio пише fov.ini; важи от следващото пускане на играта (резолюцията се избира при старта)
+    fov_mod.save(fov_mod.FovCrop(outer=0.75, inner=0.75, up=0.70, down=0.70), data / "fov.ini")
     h = Harness(data.parent)
     size, fov = app_views(h)
     assert size == (384, 358)  # 512 * 0.75 и 512 * 0.70: същата плътност на пикселите
@@ -504,9 +545,9 @@ def test_fov_crop_game_renders_less_with_black_border(setup):
     assert h.quit() == 0
     log = (data / "layer.log").read_text(encoding="utf-8")
     assert "fov crop: game gets 75% out / 75% in, 70% up" in log and "game resolution 384x358 instead of 512x512" in log
-    # fov_state.txt за Studio: runtime-ът дава пълното, ние 75/70 %, играта рисува каквото ѝ дадохме -> никой друг
+    # fov_state.ini за Studio: runtime-ът дава пълното, ние 75/70 %, играта рисува каквото ѝ дадохме -> никой друг
     from pracing_mr import fov_check
-    st = fov_check.load_state(data / "fov_state.txt")
+    st = fov_check.load_state(data / "fov_state.ini")
     assert math.tan(st["runtime"][1]) == pytest.approx(1.0, abs=1e-4)
     assert math.tan(st["given"][1]) == pytest.approx(0.75, abs=1e-4) and st["game"] == st["given"]
     assert fov_check.who_cut(st, full=st["runtime"], toolkit=[]) == []
@@ -515,8 +556,8 @@ def test_fov_crop_game_renders_less_with_black_border(setup):
 def crop_setup(tmp_path, **env):
     data = tmp_path / "PRacing-MR"
     wheel_mesh.write_obj(hand_mesh("right"), data / "wheel.obj")
-    placement.save(placement.WheelPlacement(0.0, 1.2, Z, 0.0, 0.0), data / "wheel_pose.txt")
-    fov_mod.save(fov_mod.FovCrop(outer=0.75, inner=0.75, up=0.70, down=0.70), data / "fov.txt")
+    placement.save(placement.WheelPlacement(0.0, 1.2, Z, 0.0, 0.0), data / "wheel_pose.ini")
+    fov_mod.save(fov_mod.FovCrop(outer=0.75, inner=0.75, up=0.70, down=0.70), data / "fov.ini")
     return data, Harness(tmp_path, **env)
 
 
@@ -547,6 +588,70 @@ def test_fov_crop_composites_game_into_our_layer(tmp_path):
     assert "512x512 per eye" in log  # нашият слой: пълната резолюция на очите
 
 
+def test_d3d12_game_gets_the_wheel_and_the_composite(tmp_path):
+    # 16.12: AC EVO е D3D12 (само XR_KHR_D3D12_enable) и слоят оставаше пасивен. Сега рисува през D3D11On12 върху
+    # устройството и опашката на играта. Стендът като D3D12 игра: воланът в ключа, картината на играта (D3D12
+    # ресурс) композирана на мястото си, и процесът излиза (обвивките на картините ѝ се пускат със сесията; преди
+    # това стендът засядаше при изхода). Всички тестове тук минават и с HARNESS_D3D12=1 (пуснато на 16.12).
+    data, h = crop_setup(tmp_path, HARNESS_D3D12="1")
+    assert app_views(h)[0] == (384, 358)
+    assert h.cmd("appimage 0 1 0") == "ok"
+    f = h.frame([at_tangent(0.6, 0.5), at_tangent(0.85, 0.2), RIGHT])
+    assert f["ours"] and f["layers"] == 1
+    assert f["colors"] == [GREEN, BLACK, KEY]
+    assert h.cmd("appimage 1 0 0") == "ok"
+    assert h.frame([at_tangent(0.6, 0.5)])["colors"] == [RED]
+    assert h.quit() == 0
+    log = (data / "layer.log").read_text(encoding="utf-8")
+    assert "graphics: D3D12" in log and "D3D12 session: drawing through D3D11On12" in log
+
+
+def test_fov_crop_set_in_the_overlay_previews_saves_and_applies_after_restart(tmp_path):
+    # 17.12 (потребителят): полето се нагласява от overlay-а (таб View) с преглед: докато табът е отворен, слоят
+    # рисува черно на новите граници; Save пише fov.ini; играта получава новото поле чак при следващия старт.
+    # Тук: горе 0.70 -> 0.40 (15 натискания по 0.02). Точките са встрани от панела (той е около центъра).
+    from pracing_mr import bindings
+    data, h = crop_setup(tmp_path)
+    assert app_views(h)[0] == (384, 358)
+    bit = {n: 1 << bindings.NAMES.index(n)
+           for n in ("overlay", "menu_up", "menu_down", "menu_left", "menu_right", "menu_select")}
+    block = h.studio
+    top, mid, bottom = at_tangent(0.6, 0.5), at_tangent(0.6, 0.35), at_tangent(0.6, -0.5)
+    try:
+        write_angle(block, 0.0, mask=1)
+        h.sleep(1100)
+        assert h.cmd("appimage 0 1 0") == "ok"
+        assert h.frame([top, mid, bottom])["colors"] == [GREEN, GREEN, GREEN]
+        _press(h, block, bit["overlay"])
+        _press(h, block, bit["menu_up"])     # табовете
+        _press(h, block, bit["menu_right"])  # Hands
+        _press(h, block, bit["menu_right"])  # View
+        for _ in range(3):
+            _press(h, block, bit["menu_down"])  # Outer, Inner, Top
+        for _ in range(15):
+            _press(h, block, bit["menu_left"])
+        assert h.frame([top, mid, bottom])["colors"] == [BLACK, GREEN, GREEN]  # прегледът
+        assert fov_mod.load(data / "fov.ini").up == pytest.approx(0.70)  # без Save файлът е същият
+        for _ in range(3):
+            _press(h, block, bit["menu_down"])  # Bottom, резолюцията, Save
+        _press(h, block, bit["menu_select"])
+        saved = fov_mod.load(data / "fov.ini")
+        assert saved.up == pytest.approx(0.40) and saved.down == pytest.approx(0.70)
+        assert saved.outer == pytest.approx(0.75) and saved.inner == pytest.approx(0.75)
+        _press(h, block, bit["overlay"])  # затворен: без преглед, играта още е със старото поле
+        assert h.frame([top, mid, bottom])["colors"] == [GREEN, GREEN, GREEN]
+    finally:
+        block.close()
+    assert h.quit() == 0
+    log = (data / "layer.log").read_text(encoding="utf-8")
+    # резолюцията в прегледа: височината (0.40 + 0.70) / 2 от 512 = 282
+    assert "fov preview: outer 0.750 inner 0.750 up 0.400 down 0.700 -> 384x282 per eye" in log
+    assert "fov saved: outer 0.750 inner 0.750 up 0.400 down 0.700 (applies after the game restarts)" in log
+    h2 = Harness(tmp_path)  # „рестарт на играта“
+    assert app_views(h2)[0] == (384, 282)
+    assert h2.quit() == 0
+
+
 def test_fov_crop_without_composite_sends_game_layer(tmp_path):
     data, h = crop_setup(tmp_path, PRACING_NO_COMPOSITE="1")
     app_views(h)
@@ -559,8 +664,8 @@ def test_fov_crop_without_composite_sends_game_layer(tmp_path):
 def test_layer_msaa_off_and_cost_log(tmp_path):
     data = tmp_path / "PRacing-MR"
     wheel_mesh.write_obj(hand_mesh("right"), data / "wheel.obj")
-    placement.save(placement.WheelPlacement(0.0, 1.2, Z, 0.0, 0.0), data / "wheel_pose.txt")
-    (data / "layer.txt").write_text("pracing-layer 1\nscale 0.50\nmsaa 1\n", encoding="ascii")  # стар файл
+    placement.save(placement.WheelPlacement(0.0, 1.2, Z, 0.0, 0.0), data / "wheel_pose.ini")
+    (data / "layer.ini").write_text("[layer]\nscale = 0.50\nmsaa = 1\n", encoding="ascii")  # стар файл
     h = Harness(tmp_path)
     for _ in range(5):
         f = h.frame([RIGHT, LEFT, CENTER])
@@ -605,7 +710,7 @@ def test_studio_shows_and_hides_hands_separately(setup):
 def test_runtime_without_hand_tracking_keeps_wheel(tmp_path):
     data = tmp_path / "PRacing-MR"
     wheel_mesh.write_obj(hand_mesh("right"), data / "wheel.obj")
-    placement.save(placement.WheelPlacement(0.0, 1.2, Z, 0.0, 0.0), data / "wheel_pose.txt")
+    placement.save(placement.WheelPlacement(0.0, 1.2, Z, 0.0, 0.0), data / "wheel_pose.ini")
     h = Harness(tmp_path, HARNESS_NO_HAND_EXT="1")
     h.hand("right", HAND_C)
     f = h.frame([RIGHT, HAND_C])
@@ -628,7 +733,7 @@ def test_hands_can_be_disabled_by_environment(tmp_path):
 
 def test_studio_buttons_drive_layer_actions(setup):
     # Бутон от волана/бутон бокса: Studio праща бита на действието в споделената памет, слоят го изпълнява
-    # (клавишите от bindings.txt не могат да се натиснат от теста; пътят след „натиснато“ е общ)
+    # (клавишите от bindings.ini не могат да се натиснат от теста; пътят след „натиснато“ е общ)
     from pracing_mr import bindings
     h, data = setup
     toggle = 1 << bindings.NAMES.index("wheel_toggle")
@@ -660,15 +765,15 @@ def test_bindings_file_is_loaded_and_bad_file_kept_out(tmp_path):
     from pracing_mr import bindings
     data = tmp_path / "PRacing-MR"
     keys = dict(bindings.DEFAULTS, pause="F9")
-    bindings.save(keys, data / "bindings.txt")
+    bindings.save(keys, data / "bindings.ini")
     h = Harness(tmp_path)
     h.frame([CENTER])
-    (data / "bindings.txt").write_text("pracing-bindings 1\npause ctrl+Nope\n", encoding="ascii")
+    (data / "bindings.ini").write_text("[bindings]\npause = ctrl+Nope\n", encoding="ascii")
     h.sleep(700)
     h.frame([CENTER])
     assert h.quit() == 0
     log = (data / "layer.log").read_text(encoding="utf-8")
-    assert "bindings loaded" in log and "bindings.txt is invalid: keeping previous keys" in log
+    assert "bindings loaded" in log and "bindings.ini is invalid: keeping previous keys" in log
 
 
 def test_wheel_out_of_view_sends_no_layer(tmp_path):
@@ -676,11 +781,11 @@ def test_wheel_out_of_view_sends_no_layer(tmp_path):
     # празен цял кадър); щом пак е отпред, се рисува
     data = tmp_path / "PRacing-MR"
     wheel_mesh.write_obj(hand_mesh("right"), data / "wheel.obj")
-    placement.save(placement.WheelPlacement(0.0, 1.2, 0.5, 0.0, 0.0), data / "wheel_pose.txt")
+    placement.save(placement.WheelPlacement(0.0, 1.2, 0.5, 0.0, 0.0), data / "wheel_pose.ini")
     h = Harness(tmp_path)
     f = h.frame([])
     assert not f["ours"] and f["layers"] == 1
-    placement.save(placement.WheelPlacement(0.0, 1.2, Z, 0.0, 0.0), data / "wheel_pose.txt")
+    placement.save(placement.WheelPlacement(0.0, 1.2, Z, 0.0, 0.0), data / "wheel_pose.ini")
     h.sleep(700)
     f = h.frame()
     assert f["ours"] and lit(f) == ["right"]
@@ -689,13 +794,13 @@ def test_wheel_out_of_view_sends_no_layer(tmp_path):
 
 
 def test_border_color_changes_live(tmp_path):
-    # Цветът на рамката от Studio (fov.txt border) се сменя, без да се рестартира играта
+    # Цветът на рамката от Studio (fov.ini border) се сменя, без да се рестартира играта
     data, h = crop_setup(tmp_path)
     app_views(h)
     assert h.cmd("appimage 0 1 0") == "ok"
     outside = at_tangent(0.85, 0.2)
     assert h.frame([outside])["colors"] == [BLACK]
-    fov_mod.save(fov_mod.FovCrop(outer=0.75, inner=0.75, up=0.70, down=0.70, border=(255, 0, 0)), data / "fov.txt")
+    fov_mod.save(fov_mod.FovCrop(outer=0.75, inner=0.75, up=0.70, down=0.70, border=(255, 0, 0)), data / "fov.ini")
     h.sleep(700)
     assert h.frame([outside, at_tangent(0.6, 0.5)])["colors"] == [RED, GREEN]
     assert h.quit() == 0
@@ -706,8 +811,8 @@ def test_border_covers_wheel_like_a_helmet(tmp_path):
     # Рамката е най-отгоре: воланът, който влезе в нея, не се вижда (като ръба на каска)
     data = tmp_path / "PRacing-MR"
     wheel_mesh.write_obj(hand_mesh("right"), data / "wheel.obj")
-    placement.save(placement.WheelPlacement(0.0, 1.2, Z, 0.0, 0.0), data / "wheel_pose.txt")
-    fov_mod.save(fov_mod.FovCrop(outer=0.2, inner=0.2, up=0.7, down=0.7, border=(255, 0, 0)), data / "fov.txt")
+    placement.save(placement.WheelPlacement(0.0, 1.2, Z, 0.0, 0.0), data / "wheel_pose.ini")
+    fov_mod.save(fov_mod.FovCrop(outer=0.2, inner=0.2, up=0.7, down=0.7, border=(255, 0, 0)), data / "fov.ini")
     h = Harness(tmp_path)
     app_views(h)
     assert h.cmd("appimage 0 1 0") == "ok"
@@ -773,8 +878,8 @@ def test_helmet_on_top_with_see_through_opening(setup):
 def test_helmet_window_crops_each_side_and_learns_display_fov(tmp_path):
     data = tmp_path / "PRacing-MR"
     wheel_mesh.write_obj(hand_mesh("right"), data / "wheel.obj")
-    placement.save(placement.WheelPlacement(0.0, 1.2, Z, 0.0, 0.0), data / "wheel_pose.txt")
-    fov_mod.save(fov_mod.FovCrop(window=(0.6, 0.6, 0.5, 0.4)), data / "fov.txt")
+    placement.save(placement.WheelPlacement(0.0, 1.2, Z, 0.0, 0.0), data / "wheel_pose.ini")
+    fov_mod.save(fov_mod.FovCrop(window=(0.6, 0.6, 0.5, 0.4)), data / "fov.ini")
     h = Harness(tmp_path)
     size, fov = app_views(h)
     # първо пускане: полето на очите още не се знае -> полето се реже, резолюцията не
@@ -782,7 +887,7 @@ def test_helmet_window_crops_each_side_and_learns_display_fov(tmp_path):
     assert [round(math.tan(a), 4) for a in fov] == [-0.6, 0.6, 0.5, -0.4]
     h.frame([CENTER])
     assert h.quit() == 0
-    assert (data / "display_fov.txt").exists()
+    assert (data / "display_fov.ini").exists()
     h = Harness(tmp_path)
     size, _ = app_views(h)
     assert size == (307, 230)  # 512 * 1.2/2 и 512 * 0.9/2: същата плътност на пикселите
@@ -807,7 +912,7 @@ def test_studio_sees_game_running_and_can_read_log(tmp_path, monkeypatch):
 def test_vertical_crop_asymmetric(tmp_path):
     # Нагоре и надолу поотделно (като отвора на каската): ръбът е точно на всеки от тях
     data = tmp_path / "PRacing-MR"
-    fov_mod.save(fov_mod.FovCrop(up=0.5, down=0.8), data / "fov.txt")
+    fov_mod.save(fov_mod.FovCrop(up=0.5, down=0.8), data / "fov.ini")
     h = Harness(tmp_path)
     size, fov = app_views(h)
     assert math.tan(fov[2]) == pytest.approx(0.5, abs=1e-5) and math.tan(fov[3]) == pytest.approx(-0.8, abs=1e-5)
@@ -824,14 +929,14 @@ def test_vertical_crop_asymmetric(tmp_path):
     fov_mod.FovCrop(outer=0.5, inner=0.5, up=0.8, down=0.7, window=(0.9, 0.3, 0.6, 0.9)),
 ])
 def test_studio_predicts_game_resolution_like_the_layer(tmp_path, crop):
-    # Studio показва колко пиксела ще рисува играта: същата сметка като слоя, от display_fov.txt, който пише слоят
+    # Studio показва колко пиксела ще рисува играта: същата сметка като слоя, от display_fov.ini, който пише слоят
     data = tmp_path / "PRacing-MR"
-    fov_mod.save(crop, data / "fov.txt")
+    fov_mod.save(crop, data / "fov.ini")
     h = Harness(tmp_path)
     app_views(h)
     h.frame([CENTER])  # слоят научава полето на очите и резолюцията
     assert h.quit() == 0
-    display = fov_mod.load_display(data / "display_fov.txt")
+    display = fov_mod.load_display(data / "display_fov.ini")
     assert display is not None and (display.width, display.height) == (512, 512)
     h = Harness(tmp_path)
     size, _ = app_views(h)
@@ -966,7 +1071,7 @@ def test_composite_has_no_horizontal_seam(tmp_path, dh):
 def test_hand_hold_off_disappears_at_once(setup):
     # hold_ms 0 в Studio: както преди v0.9.8, изгубената ръка изчезва веднага
     h, data = setup
-    hands.save(hands.HandStyle(hold_ms=0), data / "hands.txt")
+    hands.save(hands.HandStyle(hold_ms=0), data / "hands.ini")
     h.sleep(700)
     h.hand("right", HAND_C)
     assert h.frame([HAND_C])["colors"] == [KEY]
@@ -978,11 +1083,11 @@ def test_hand_hold_off_disappears_at_once(setup):
 
 def test_fov_crop_outer_inner_separately(tmp_path):
     """27.11: навън и навътре поотделно. Лявото око: навън (вляво) 50 %, навътре (вдясно) цялото -> ширината
-    пада по сбора на тангентите (0.5 + 1) / 2 = 0.75; Studio вижда в fov_state.txt какво сме дали."""
+    пада по сбора на тангентите (0.5 + 1) / 2 = 0.75; Studio вижда в fov_state.ini какво сме дали."""
     data = tmp_path / "PRacing-MR"
     wheel_mesh.write_obj(hand_mesh("right"), data / "wheel.obj")
-    placement.save(placement.WheelPlacement(0.0, 1.2, Z, 0.0, 0.0), data / "wheel_pose.txt")
-    fov_mod.save(fov_mod.FovCrop(outer=0.5, inner=1.0), data / "fov.txt")
+    placement.save(placement.WheelPlacement(0.0, 1.2, Z, 0.0, 0.0), data / "wheel_pose.ini")
+    fov_mod.save(fov_mod.FovCrop(outer=0.5, inner=1.0), data / "fov.ini")
     h = Harness(tmp_path)
     size, fov = app_views(h)
     assert math.tan(fov[0]) == pytest.approx(-0.5, abs=1e-5) and math.tan(fov[1]) == pytest.approx(1.0, abs=1e-5)
@@ -990,7 +1095,7 @@ def test_fov_crop_outer_inner_separately(tmp_path):
     h.frame([CENTER])
     assert h.quit() == 0
     from pracing_mr import fov_check
-    st = fov_check.load_state(data / "fov_state.txt")
+    st = fov_check.load_state(data / "fov_state.ini")
     assert math.tan(st["given"][0]) == pytest.approx(-0.5, abs=1e-4) and st["game"] == st["given"]
 
 
@@ -1000,8 +1105,8 @@ def test_without_studio_only_fov_crop(tmp_path):
     Studio тръгне -> всичко както е зададено; Studio спре (над 3 s) -> пак само полето."""
     data = tmp_path / "PRacing-MR"
     wheel_mesh.write_obj(hand_mesh("right"), data / "wheel.obj")
-    placement.save(placement.WheelPlacement(0.0, 1.2, Z, 0.0, 0.0), data / "wheel_pose.txt")
-    fov_mod.save(fov_mod.FovCrop(outer=0.75, inner=0.75, up=0.70, down=0.70), data / "fov.txt")
+    placement.save(placement.WheelPlacement(0.0, 1.2, Z, 0.0, 0.0), data / "wheel_pose.ini")
+    fov_mod.save(fov_mod.FovCrop(outer=0.75, inner=0.75, up=0.70, down=0.70), data / "fov.ini")
     write_helmet(data, width_deg=30, up_deg=20, down_deg=25)
     h = Harness(tmp_path, studio=False)
     app_views(h)                       # първи кадър: сесията и swapchain-ите на играта
@@ -1030,19 +1135,19 @@ def test_without_studio_only_fov_crop(tmp_path):
     assert "studio not running: wheel, hands and helmet off (fov crop stays)" in log
 
 
-QUEST3_LEFT = (-0.942478, 0.698132, 0.767945, -0.959931)     # display_fov.txt на потребителя (VD, Quest 3)
+QUEST3_LEFT = (-0.942478, 0.698132, 0.767945, -0.959931)     # display_fov.ini на потребителя (VD, Quest 3)
 
 
 def test_fov_crop_on_quest3_asymmetric_display(tmp_path, crop=(0.74, 0.76, 0.76, 0.64)):
     """05.12 (потребителят: „точката на въртене е зад очите ми“ с намаленото поле): стендът досега беше само със
     симетрично поле ±45°. С несиметричното поле на Quest 3 (лявото око: 54° навън, 40° навътре) и неговите проценти
-    (fov.txt: outer 0.74, inner 0.76, up 0.76, down 0.64): картината на играта трябва да е точно там, където
+    (fov.ini: outer 0.74, inner 0.76, up 0.76, down 0.64): картината на играта трябва да е точно там, където
     играта я е рисувала: ръбовете на всяка страна и средата ѝ (по x и по y) на тангентите от полето на играта."""
     data = tmp_path / "PRacing-MR"
     wheel_mesh.write_obj(hand_mesh("right"), data / "wheel.obj")
-    placement.save(placement.WheelPlacement(0.0, 1.2, Z, 0.0, 0.0), data / "wheel_pose.txt")
+    placement.save(placement.WheelPlacement(0.0, 1.2, Z, 0.0, 0.0), data / "wheel_pose.ini")
     out, inn, up, down = crop
-    fov_mod.save(fov_mod.FovCrop(outer=out, inner=inn, up=up, down=down), data / "fov.txt")
+    fov_mod.save(fov_mod.FovCrop(outer=out, inner=inn, up=up, down=down), data / "fov.ini")
     h = Harness(tmp_path, HARNESS_FOV=",".join(str(v) for v in QUEST3_LEFT))
     _, fov = app_views(h)
     L, R, U, D = (math.tan(v) for v in QUEST3_LEFT)
@@ -1079,15 +1184,15 @@ def _gaze(h) -> dict:
 
 def test_gaze_emulation(tmp_path):
     """09.12 (потребителят): Quest 3 няма очи, iRacing (foveated) рисува остро в средата -> таванът остър, воланът
-    не. Слоят подава поглед през XR_EXT_eye_gaze_interaction: главата, наведена с `pitch` (gaze.txt).
+    не. Слоят подава поглед през XR_EXT_eye_gaze_interaction: главата, наведена с `pitch` (gaze.ini).
     Стендът: главата е в (0, 1.2, 0), завъртяна наляво с 30°; runtime-ът няма очи (невалиден поглед)."""
     data = tmp_path / "PRacing-MR"
     data.mkdir(parents=True)
-    gaze_mod.save(gaze_mod.Gaze(True, -15), data / "gaze.txt")       # както го пише Studio
+    gaze_mod.save(gaze_mod.Gaze(True, -15), data / "gaze.ini")       # както го пише Studio
     h = Harness(tmp_path, studio=False, HARNESS_GAZE_EXT="1")
     g = _gaze(h)
     # потребителят сменя наклона в Studio по време на игра -> важи без рестарт (слоят гледа файла на 0.5 s)
-    gaze_mod.save(gaze_mod.Gaze(True, 10), data / "gaze.txt")
+    gaze_mod.save(gaze_mod.Gaze(True, 10), data / "gaze.ini")
     h.sleep(600)
     h.frame()
     up = _gaze(h)
@@ -1106,13 +1211,13 @@ def test_gaze_emulation(tmp_path):
 
 
 def test_gaze_off_passes_through(tmp_path):
-    """Без gaze.txt (или игра без разширението): нищо не се пипа, играта вижда това, което дава runtime-ът."""
+    """Без gaze.ini (или игра без разширението): нищо не се пипа, играта вижда това, което дава runtime-ът."""
     h = Harness(tmp_path, studio=False, HARNESS_GAZE_EXT="1")       # без файл
     g = _gaze(h)
     h.quit()
     assert (g["sys"], g["active"], int(g["flags"], 16)) == ("0", "0", 0)
     data = tmp_path / "PRacing-MR"
-    (data / "gaze.txt").write_text("pracing-gaze 1\non 1\npitch -15\n")
+    (data / "gaze.ini").write_text("[gaze]\non = 1\npitch = -15\n")
     h = Harness(tmp_path, studio=False)                              # играта не иска разширението
     g = _gaze(h)
     h.quit()
@@ -1149,7 +1254,7 @@ def test_hands_can_be_given_to_the_game(tmp_path):
     # hide_hands 0: играта получава всичко, и ставите, и жеста като контролер
     data = tmp_path / "PRacing-MR"
     data.mkdir()
-    (data / "layer.txt").write_text("pracing-layer 1\nhide_hands 0\n", encoding="ascii")
+    (data / "layer.ini").write_text("[layer]\nhide_hands = 0\n", encoding="ascii")
     h = Harness(tmp_path)
     assert h.cmd("appinput touch") == "appinput attach=0 sets=1 touch_bindings=2"
     _ctrl(h, "right", 0.2, 1.0, -0.4, trigger=1)
@@ -1170,7 +1275,7 @@ def test_wheel_stays_in_the_room_when_vd_resets_the_space(setup):
     h.frame([])
     h.frame([])
     assert h.quit() == 0
-    p = placement.load(data / "wheel_pose.txt")
+    p = placement.load(data / "wheel_pose.ini")
     c, s_ = math.cos(math.radians(30)), math.sin(math.radians(30))
     # старото място (0, 1.2, Z), завъртяно на 30° около вертикалата и изместено -> новите координати
     assert (p.x, p.y, p.z) == pytest.approx((Z * s_ + 0.1, 1.2 - 0.238, Z * c), abs=1e-3)
@@ -1184,24 +1289,24 @@ def test_space_jump_before_the_event_counts_too(setup):
     h.frame([])
     h.cmd("recenter 0 -0.2 0 0 0")
     h.frame([])                                   # скокът: чака събитие
-    assert placement.load(data / "wheel_pose.txt").y == pytest.approx(1.2)
+    assert placement.load(data / "wheel_pose.ini").y == pytest.approx(1.2)
     h.cmd("spaceevent")
     h.frame([])
     assert h.quit() == 0
-    assert placement.load(data / "wheel_pose.txt").y == pytest.approx(1.0, abs=1e-3)
+    assert placement.load(data / "wheel_pose.ini").y == pytest.approx(1.0, abs=1e-3)
 
 
 def test_space_reset_moves_the_saved_pose_too(setup):
     # 15.12: Save в overlay-а пази позата в координатите на STAGE; след нулиране Load трябва да върне волана на
     # същото място в стаята, т.е. записаната поза се мести със същото (тук: 0.2 м надолу).
     h, data = setup
-    (data / "wheel_pose_saved.txt").write_text(placement.format_placement(
+    (data / "wheel_pose_saved.ini").write_text(placement.format_placement(
         placement.WheelPlacement(x=0.3, y=1.1, z=-0.5)), encoding="utf-8")
     h.frame([])
     h.cmd("recenter 0 -0.2 0 0 1")
     h.frame([])
     assert h.quit() == 0
-    saved = placement.load(data / "wheel_pose_saved.txt")
+    saved = placement.load(data / "wheel_pose_saved.ini")
     assert (saved.x, saved.y, saved.z) == pytest.approx((0.3, 0.9, -0.5), abs=1e-3)
 
 
@@ -1213,7 +1318,7 @@ def test_head_jump_without_space_event_does_not_move_the_wheel(setup):
     for _ in range(3):
         h.frame([])
     assert h.quit() == 0
-    p = placement.load(data / "wheel_pose.txt")
+    p = placement.load(data / "wheel_pose.ini")
     assert (p.x, p.y, p.z, p.yaw_deg) == pytest.approx((0.0, 1.2, Z, 0.0))
     assert "wheel follows" not in (data / "layer.log").read_text(encoding="utf-8")
 
@@ -1237,16 +1342,16 @@ def test_recenter_brings_the_wheel_back_to_the_seat(setup):
         write_angle(block, 0.0, mask=1)
         h.sleep(1100)  # слоят търси паметта веднъж в секунда
         _press(h, block, rc)
-        assert (data / "seat.txt").exists()
-        assert placement.load(data / "wheel_pose.txt").y == pytest.approx(1.2)   # първото: само запомня
+        assert (data / "seat.ini").exists()
+        assert placement.load(data / "wheel_pose.ini").y == pytest.approx(1.2)   # първото: само запомня
         assert h.cmd("recenter 0.1 -0.238 0 30 0") == "ok"   # разместване без събитие: слоят не го следва
         h.frame([])
-        assert placement.load(data / "wheel_pose.txt").y == pytest.approx(1.2)
+        assert placement.load(data / "wheel_pose.ini").y == pytest.approx(1.2)
         _press(h, block, rc)
     finally:
         block.close()
     assert h.quit() == 0
-    p = placement.load(data / "wheel_pose.txt")
+    p = placement.load(data / "wheel_pose.ini")
     c, s_ = math.cos(math.radians(30)), math.sin(math.radians(30))
     # старото място (0, 1.2, Z), завъртяно на 30° около вертикалата и изместено -> новите координати
     assert (p.x, p.y, p.z) == pytest.approx((Z * s_ + 0.1, 1.2 - 0.238, Z * c), abs=1e-3)
@@ -1256,12 +1361,12 @@ def test_recenter_brings_the_wheel_back_to_the_seat(setup):
 
 
 def test_headset_recenter_event_does_not_recenter_to_the_seat(setup):
-    # 10.12 събитие от очилата + recenter_auto 1 (по подразбиране в layer.txt) водеше волана при седалката.
-    # 11.12: вече не; старият layer.txt не пречи. 15.12: воланът следва нулирането (остава в стаята), но не отива
+    # 10.12 събитие от очилата + recenter_auto 1 (по подразбиране в layer.ini) водеше волана при седалката.
+    # 11.12: вече не; старият layer.ini не пречи. 15.12: воланът следва нулирането (остава в стаята), но не отива
     # при седалката: позата е тази от test_wheel_stays_in_the_room_when_vd_resets_the_space.
     from pracing_mr import bindings
     h, data = setup
-    (data / "layer.txt").write_text("pracing-layer 1\nrecenter_auto 1\n", encoding="utf-8")
+    (data / "layer.ini").write_text("[layer]\nrecenter_auto = 1\n", encoding="utf-8")
     block = h.studio
     try:
         write_angle(block, 0.0, mask=1)
@@ -1276,7 +1381,7 @@ def test_headset_recenter_event_does_not_recenter_to_the_seat(setup):
     finally:
         block.close()
     assert h.quit() == 0
-    p = placement.load(data / "wheel_pose.txt")
+    p = placement.load(data / "wheel_pose.ini")
     c, s_ = math.cos(math.radians(30)), math.sin(math.radians(30))
     assert (p.x, p.y, p.z) == pytest.approx((Z * s_ + 0.1, 1.2 - 0.238, Z * c), abs=1e-3)
     log = (data / "layer.log").read_text(encoding="utf-8")
@@ -1284,14 +1389,14 @@ def test_headset_recenter_event_does_not_recenter_to_the_seat(setup):
 
 
 def test_overlay_closes_itself_when_no_key_is_pressed(tmp_path):
-    # 15.12 (потребителят): overlay-ът да се затваря сам, ако не цъкаш нищо. overlay.txt: timeout 5 (най-малкото);
-    # клавиш отлага затварянето, после панелът изчезва от картината и в лога е причината. overlay.txt се чете при
+    # 15.12 (потребителят): overlay-ът да се затваря сам, ако не цъкаш нищо. overlay.ini: timeout 5 (най-малкото);
+    # клавиш отлага затварянето, после панелът изчезва от картината и в лога е причината. overlay.ini се чете при
     # създаването на сесията, затова е записан преди стенда (не през setup).
     from pracing_mr import bindings
     data = tmp_path / "PRacing-MR"
     wheel_mesh.write_obj(hand_mesh("right"), data / "wheel.obj")
-    placement.save(placement.WheelPlacement(0.0, 1.2, Z, 0.0, 0.0), data / "wheel_pose.txt")
-    (data / "overlay.txt").write_text("pracing-overlay 1\ntimeout 5\n", encoding="utf-8")
+    placement.save(placement.WheelPlacement(0.0, 1.2, Z, 0.0, 0.0), data / "wheel_pose.ini")
+    (data / "overlay.ini").write_text("[overlay]\ntimeout = 5\n", encoding="utf-8")
     h = Harness(tmp_path)
     bit = {n: 1 << bindings.NAMES.index(n) for n in ("overlay", "menu_down")}
     block = h.studio
@@ -1331,7 +1436,7 @@ def test_overlay_moves_the_wheel_and_is_drawn_on_top(setup):
         f = h.frame([inside, outside, RIGHT])
         assert f["colors"][:2] == [CLEAR, CLEAR] and f["colors"][2] == KEY
         _press(h, block, bit["menu_right"])  # затворен: стрелките не правят нищо
-        assert placement.load(data / "wheel_pose.txt").x == pytest.approx(0.0)
+        assert placement.load(data / "wheel_pose.ini").x == pytest.approx(0.0)
         _press(h, block, bit["overlay"])
         panel, out_c, below, wheel = h.frame([inside, outside, at_tangent(0.0, -0.25), RIGHT])["colors"]
         # 15.12: полупрозрачен: alpha ~ 0.85 * 255 (смесено с прозрачния фон)
@@ -1341,41 +1446,42 @@ def test_overlay_moves_the_wheel_and_is_drawn_on_top(setup):
         assert wheel != KEY and wheel[3] == 255
         _press(h, block, bit["menu_down"])   # Show the wheel -> Left / right
         _press(h, block, bit["menu_right"])
-        assert placement.load(data / "wheel_pose.txt").x == pytest.approx(0.005, abs=1e-5)
+        assert placement.load(data / "wheel_pose.ini").x == pytest.approx(0.005, abs=1e-5)
         for _ in range(5):                   # -> Model size
             _press(h, block, bit["menu_down"])
         _press(h, block, bit["menu_left"])
-        assert placement.load(data / "wheel_pose.txt").scale == pytest.approx(0.99)
+        assert placement.load(data / "wheel_pose.ini").scale == pytest.approx(0.99)
         # 15.12: Save -> местене -> Load връща записаното (Ctrl+Enter натиска бутона)
         _press(h, block, bit["menu_down"])   # Save this position
         _press(h, block, bit["menu_select"])
-        saved = placement.load(data / "wheel_pose_saved.txt")
+        saved = placement.load(data / "wheel_pose_saved.ini")
         assert saved.x == pytest.approx(0.005, abs=1e-5) and saved.scale == pytest.approx(0.99)
         for _ in range(6):                   # Save -> Model size -> ... -> Left / right
             _press(h, block, bit["menu_up"])
         _press(h, block, bit["menu_right"])
-        assert placement.load(data / "wheel_pose.txt").x == pytest.approx(0.010, abs=1e-5)
+        assert placement.load(data / "wheel_pose.ini").x == pytest.approx(0.010, abs=1e-5)
         for _ in range(7):                   # Left / right -> ... -> Last saved position
             _press(h, block, bit["menu_down"])
         _press(h, block, bit["menu_select"])
-        assert placement.load(data / "wheel_pose.txt").x == pytest.approx(0.005, abs=1e-5)
+        assert placement.load(data / "wheel_pose.ini").x == pytest.approx(0.005, abs=1e-5)
         _press(h, block, bit["menu_down"])   # Recenter
         _press(h, block, bit["menu_down"])   # Start position: Reset
         _press(h, block, bit["menu_select"])
-        _press(h, block, bit["menu_down"])   # табовете: надясно -> Hands -> Panel
+        _press(h, block, bit["menu_down"])   # табовете: надясно -> Hands -> View (17.12) -> Panel
+        _press(h, block, bit["menu_right"])
         _press(h, block, bit["menu_right"])
         _press(h, block, bit["menu_right"])
         for _ in range(3):                   # -> Distance
             _press(h, block, bit["menu_down"])
         _press(h, block, bit["menu_right"])
-        assert "distance 1.30" in (data / "overlay.txt").read_text(encoding="ascii")
+        assert "distance = 1.30" in (data / "overlay.ini").read_text(encoding="ascii")
         _press(h, block, bit["overlay"])     # затваря
         f = h.frame([inside])
         assert f["colors"] == [CLEAR]
     finally:
         block.close()
     assert h.quit() == 0
-    p = placement.load(data / "wheel_pose.txt")
+    p = placement.load(data / "wheel_pose.ini")
     assert (p.x, p.y, p.z) == pytest.approx((0.0, 0.95, -0.6), abs=1e-3)  # пред главата: 0.6 м напред, 0.25 надолу
     assert p.scale == pytest.approx(0.99)  # мащабът е на модела: остава
     log = (data / "layer.log").read_text(encoding="utf-8")

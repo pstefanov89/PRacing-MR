@@ -46,7 +46,7 @@ if(WIN32)
   # Фалшив OpenXR runtime, който зарежда истинския DLL на слоя (studio/tests/test_layer_harness.py).
   add_executable(layer_harness tests/layer_harness.cpp)
   target_include_directories(layer_harness PRIVATE ${openxr_sdk_SOURCE_DIR}/include)
-  target_link_libraries(layer_harness PRIVATE pracing_core d3d11)
+  target_link_libraries(layer_harness PRIVATE pracing_core d3d11 d3d12 dxgi)
   add_dependencies(layer_harness ${LAYER_NAME})
 
   # Манифестът стои до DLL-а; library_path в него е относителен.

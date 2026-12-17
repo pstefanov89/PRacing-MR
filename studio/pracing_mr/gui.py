@@ -18,8 +18,8 @@ from PySide6.QtWidgets import (QAbstractSpinBox, QApplication, QButtonGroup, QCh
                                QMainWindow, QProgressBar, QPushButton, QScrollArea, QSlider, QSpinBox, QStackedWidget,
                                QVBoxLayout, QWidget)
 
-from . import (__version__, game_state, hands, joystick, layer_install, layer_order, layer_quality, model_history,
-               model_import, placement, settings, shm, theme, updates, wheel_mesh)
+from . import (__version__, bindings, game_state, hands, joystick, layer_install, layer_order, layer_quality,
+               migrate, model_history, model_import, placement, settings, shm, theme, updates, wheel_mesh)
 from .bindings_tab import BindingsTab
 from .cockpit import CockpitPage, ObjectPanel, OBJECTS, section, soon_panel
 from .engine import Engine
@@ -29,9 +29,37 @@ from .settings import StudioSettings
 
 KEY_COLOR = QColor(128, 0, 128)
 # 14.12: местенето е само от overlay-а в играта (бутоните и клавишите за местене са махнати)
-OVERLAY_HINT = ("Adjust the wheel in the game: Ctrl+F12 opens the overlay, Ctrl+arrows choose and change "
-                "(Shift for finer steps). The keys, and buttons on the wheel or a button box, are set on the Controls "
-                "page.")
+# 17.12: клавишите в текста са от bindings.ini (бъг: сменен на Ctrl+F8, а тук пишеше Ctrl+F12)
+def combo_text(combo: str) -> str:
+    return "(no key)" if combo == "none" else combo.replace("ctrl+", "Ctrl+").replace("alt+", "Alt+")
+
+
+def key_text(keys: dict, action: str) -> str:
+    return combo_text(keys.get(action) or bindings.DEFAULTS[action])
+
+
+def arrows_text(keys: dict) -> str:
+    """„Ctrl+arrows“, ако стрелките на overlay-а са с един и същ модификатор; иначе всяка поотделно."""
+    names = ("menu_up", "menu_down", "menu_left", "menu_right")
+    combos = [keys.get(n, bindings.DEFAULTS[n]) for n in names]
+    prefixes = {c.rsplit("+", 1)[0] if "+" in c else "" for c in combos}
+    if [c.rsplit("+", 1)[-1] for c in combos] == ["Up", "Down", "Left", "Right"] and len(prefixes) == 1:
+        p = prefixes.pop()
+        return combo_text(p + "+arrows") if p else "the arrows"
+    return " / ".join(key_text(keys, n) for n in names)
+
+
+def overlay_hint(keys: dict) -> str:
+    return (f"Adjust the wheel in the game: {key_text(keys, 'overlay')} opens the overlay, {arrows_text(keys)} "
+            "choose and change (Shift for finer steps). The keys, and buttons on the wheel or a button box, are set "
+            "on the Controls page.")
+
+
+def recenter_hint(keys: dict) -> str:
+    return (f"Put the model on your wheel with the overlay in the game ({key_text(keys, 'overlay')}). After that, "
+            "recenter the headset (hold the Meta button) from your driving position, the same as for the game: the "
+            "wheel moves with the cockpit and stays in place, also after the headset was taken off. "
+            f"Recenter (wheel back to your seat): {key_text(keys, 'recenter')}.")
 SMOOTH_MAX_MM = 4.0   # 11.12: 100 % изглаждане; над ~3-4 мм крайният модел не се променя (опростяването на 3 мм)
 NO_POSE = "No position yet: start the game and the model is put in front of you; then adjust it in the overlay."
 
@@ -582,9 +610,6 @@ class MainWindow(QMainWindow):
         row.addWidget(self.source_combo, 1)
         row.addWidget(refresh)
         src.body.addWidget(field("Device", row))
-        self.sim_pause_check = QCheckBox("Pause the simulation (wheel stays straight)")
-        self.sim_pause_check.toggled.connect(self.on_sim_pause_changed)
-        src.body.addWidget(self.sim_pause_check)
         self.axis_combo = QComboBox()
         self.axis_combo.addItems(joystick.AXES)
         self.axis_combo.currentTextChanged.connect(self.on_axis_changed)
@@ -619,7 +644,7 @@ class MainWindow(QMainWindow):
         self.hands_check.toggled.connect(self.on_hands_visible_changed)
         vis.body.addWidget(self.hands_check)
         vis.body.addWidget(theme.hint("From the headset's hand tracking. Same as the switch on the hands tile."))
-        # 12.12: ръцете като устройство за играта (layer.txt hide_hands, layer game_hands.h)
+        # 12.12: ръцете като устройство за играта (layer.ini hide_hands, layer game_hands.h)
         self.hide_hands_check = QCheckBox("Hide the hands from the game")
         self.hide_hands_check.toggled.connect(self.on_hide_hands_changed)
         vis.body.addWidget(self.hide_hands_check)
@@ -636,14 +661,20 @@ class MainWindow(QMainWindow):
         self.hands_margin_spin.valueChanged.connect(self.on_hands_margin_changed)
         self.hands_hold_spin = QSpinBox(minimum=0, maximum=hands.MAX_HOLD_MS, singleStep=50, suffix=" ms")
         self.hands_hold_spin.valueChanged.connect(self.on_hands_style_changed)
+        # 16.12: дължина на пръстите (изрезката стърчеше пред истинските пръсти); и в overlay-а
+        self.hands_finger_spin = QDoubleSpinBox(minimum=hands.MIN_FINGER_MM, maximum=hands.MAX_FINGER_MM,
+                                                singleStep=1.0, decimals=1, suffix=" mm")
+        self.hands_finger_spin.valueChanged.connect(self.on_hands_style_changed)
         grid = QGridLayout()
         grid.setHorizontalSpacing(14)
         grid.addWidget(field("Margin around the hands", self.hands_margin_spin), 0, 0)
         grid.addWidget(field("Hold when a hand is lost", self.hands_hold_spin), 0, 1)
+        grid.addWidget(field("Finger length", self.hands_finger_spin), 1, 0)
         box.body.addLayout(grid)
         box.body.addWidget(theme.hint("A bigger margin covers the lag in fast moves but joins the fingers. With gloves "
                                       "the headset loses the hand for a moment: the hand stays in place this long "
-                                      "instead of blinking. With gloves also use a bigger margin (6–10 mm)."))
+                                      "instead of blinking. With gloves also use a bigger margin (6–10 mm). "
+                                      "Finger length below 0 shortens the fingertips if they reach past your fingers."))
 
         look = theme.Card("Silhouette look")
         self.hands_color = hands.HandStyle().color
@@ -671,40 +702,34 @@ class MainWindow(QMainWindow):
         self.devices = joystick.list_devices(self.engine.api)
         self._loading = True
         self.source_combo.clear()
-        self.source_combo.addItem("Simulation (no wheel)", ("sim", -1, ""))
         for d in self.devices:
-            self.source_combo.addItem(f"{d.name}  [#{d.id + 1}]", ("joy", d.id, d.name))
+            self.source_combo.addItem(f"{d.name}  [#{d.id + 1}]", (d.id, d.name))
         st = self.cfg.steering
-        idx = 0
-        if st.source == "joy":
-            dev = joystick.find_device(self.devices, st.device_name, st.device_id)
-            if dev:
-                idx = 1 + self.devices.index(dev)
-            elif st.device_name:
-                self.source_combo.addItem(f"{st.device_name} (not connected)", ("joy", st.device_id, st.device_name))
-                idx = self.source_combo.count() - 1
+        idx = -1
+        dev = joystick.find_device(self.devices, st.device_name, st.device_id)
+        if dev:
+            idx = self.devices.index(dev)
+        elif st.device_name:
+            self.source_combo.addItem(f"{st.device_name} (not connected)", (st.device_id, st.device_name))
+            idx = self.source_combo.count() - 1
+        elif self.devices:
+            # 16.12: без симулацията: без избрано устройство се взема първото (обикновено е базата)
+            idx = 0
+            st.device_id, st.device_name = self.devices[0].id, self.devices[0].name
+        else:
+            self.source_combo.addItem("No wheel found (connect it and press Refresh)", None)
+            idx = 0
         self.source_combo.setCurrentIndex(idx)
-        self.sim_pause_check.setChecked(st.sim_paused)
-        self.sim_pause_check.setEnabled(st.source == "sim")
         self._loading = False
         self.engine.reconfigure()
 
     def on_source_changed(self, _i) -> None:
         if self._loading or self.source_combo.currentData() is None:
             return
-        kind, dev_id, name = self.source_combo.currentData()
         st = self.cfg.steering
-        st.source = kind
-        if kind == "joy":
-            st.device_id, st.device_name = dev_id, name
-        self.sim_pause_check.setEnabled(kind == "sim")
+        st.device_id, st.device_name = self.source_combo.currentData()
         self.engine.reconfigure()
         self.changed()
-
-    def on_sim_pause_changed(self, on: bool) -> None:
-        if not self._loading:
-            self.cfg.steering.sim_paused = on
-            self.changed()
 
     def on_axis_changed(self, axis: str) -> None:
         if self._loading:
@@ -717,7 +742,7 @@ class MainWindow(QMainWindow):
         if self._loading:
             return
         self.cfg.steering.lock_deg = float(self.lock_spin.value())
-        self.engine.reconfigure()  # симулацията зависи от lock_deg
+        self.engine.reconfigure()
         self.changed()
 
     def on_visible_changed(self, on: bool) -> None:
@@ -754,7 +779,8 @@ class MainWindow(QMainWindow):
         return hands.HandStyle(margin_mm=float(self.hands_margin_spin.value()),
                                mode=self.hands_mode_combo.currentData(), color=tuple(self.hands_color),
                                opacity=self.hands_opacity_spin.value() / 100.0,
-                               hold_ms=self.hands_hold_spin.value())
+                               hold_ms=self.hands_hold_spin.value(),
+                               finger_mm=float(self.hands_finger_spin.value()))
 
     def _hands_file_mtime(self):
         try:
@@ -763,7 +789,7 @@ class MainWindow(QMainWindow):
             return None
 
     def _load_hands_widgets(self) -> None:
-        """hands.txt -> полетата (10.12: и когато слоят го смени с клавишите в играта; иначе следващата промяна
+        """hands.ini -> полетата (10.12: и когато слоят го смени с клавишите в играта; иначе следващата промяна
         в Studio връщаше старите стойности)."""
         was = self._loading
         self._loading = True
@@ -772,6 +798,7 @@ class MainWindow(QMainWindow):
         self.hands_mode_combo.setCurrentIndex(max(0, self.hands_mode_combo.findData(hs.mode)))
         self.hands_opacity_spin.setValue(round(hs.opacity * 100))
         self.hands_hold_spin.setValue(hs.hold_ms)
+        self.hands_finger_spin.setValue(hs.finger_mm)
         self.set_hands_color(hs.color)
         virtual = hs.mode != "passthrough"
         self.hands_color_button.setEnabled(virtual)
@@ -780,7 +807,7 @@ class MainWindow(QMainWindow):
         self._loading = was
 
     def on_hands_style_changed(self, *_args) -> None:
-        """Всички настройки на ръцете отиват заедно в hands.txt (слоят го следи)."""
+        """Всички настройки на ръцете отиват заедно в hands.ini (слоят го следи)."""
         virtual = self.hands_mode_combo.currentData() != "passthrough"
         self.hands_color_button.setEnabled(virtual)
         self.hands_opacity_spin.setEnabled(virtual)
@@ -1179,16 +1206,23 @@ class MainWindow(QMainWindow):
         self.pose_label.setWordWrap(True)
         self.pose_label.setStyleSheet('font-family: "JetBrains Mono", Consolas, monospace;')
         box.body.addWidget(self.pose_label)
-        box.body.addWidget(theme.hint(OVERLAY_HINT))
+        self.overlay_hint_label = theme.hint("")
+        box.body.addWidget(self.overlay_hint_label)
 
         # 10.12: рецентриране като в играта (layer seat.h); 11.12: рецентрирането на очилата (Meta) мести волана
         # заедно с кокпита, слоят не го компенсира
         rc = theme.Card("Recenter")
-        rc.body.addWidget(theme.hint(
-            "Put the model on your wheel with the overlay in the game (Ctrl+F12). After that, recenter the headset "
-            "(hold the Meta button) from your driving position, the same as for the game: the wheel moves with the cockpit and stays in place, also "
-            "after the headset was taken off."))
+        self.recenter_hint_label = theme.hint("")
+        rc.body.addWidget(self.recenter_hint_label)
+        self.refresh_key_hints()
         return section(rc, box)
+
+    def refresh_key_hints(self) -> None:
+        """Текстовете с клавиши: от bindings.ini (вика се и от Controls при смяна)."""
+        keys = bindings.load(settings.bindings_path())
+        if hasattr(self, "overlay_hint_label"):
+            self.overlay_hint_label.setText(overlay_hint(keys))
+            self.recenter_hint_label.setText(recenter_hint(keys))
 
     def reload_pose(self) -> None:
         path = settings.wheel_pose_path()
@@ -1266,6 +1300,8 @@ class MainWindow(QMainWindow):
             mtime = None
         if mtime != self._pose_mtime:
             self.reload_pose()  # слоят е преместил модела (клавиши в играта)
+        if self.fov_tab.file_stamp() != getattr(self.fov_tab, "_fov_stamp", None):
+            self.fov_tab.sync_from_file()  # 17.12: полето е записано от overlay-а в играта
         if self._hands_file_mtime() != self._hands_mtime:
             self._load_hands_widgets()  # слоят е сменил ръцете (клавиши в играта)
 
@@ -1304,6 +1340,7 @@ def main(argv: list[str] | None = None) -> int:
     if len(args) > 1 and args[1] == "--layer-install":   # exe като администратор (layer_install.run_elevated)
         return layer_install.main(args[2:])
     _hold_app_mutex()
+    migrate.migrate(settings.data_dir())   # 17.12: старите .txt -> .ini (преди новия слой да стигне до играта)
     app = QApplication(args)
     theme.apply(app)
     win = MainWindow()

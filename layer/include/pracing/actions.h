@@ -1,13 +1,13 @@
 // Действия на слоя в играта и клавишите им. Клавишите се четат от слоя (GetAsyncKeyState, работят и без Studio);
 // бутоните от волана/бутон бокса ги чете Studio и праща кои действия са натиснати в ShmBlock::actions (бит = индекс).
-// Файл %LOCALAPPDATA%\PRacing-MR\bindings.txt (пише го Studio; слоят го презарежда сам):
-//   pracing-bindings 1
-//   wheel_toggle ctrl+alt+M
-//   move_left ctrl+alt+Left
-//   pause none                 (без клавиш; бутонът от Studio пак работи)
+// Файл %LOCALAPPDATA%\PRacing-MR\bindings.ini (пише го Studio; слоят го презарежда сам):
+//   [bindings]
+//   wheel_toggle = ctrl+alt+M
+//   pause = none               (без клавиш; бутонът от Studio пак работи)
 // Липсващо действие = клавишът по подразбиране. Shift не е част от клавиша: държан, прави стъпките по-фини.
 // Без OpenXR/D3D зависимост: тества се в test_layer.cpp. Огледало: studio/pracing_mr/bindings.py.
 #pragma once
+#include "pracing/ini.h"
 #include <cctype>
 #include <cstdint>
 #include <cstdlib>
@@ -22,8 +22,9 @@ enum Action {
   // при отворен overlay. Битовете в ShmBlock::actions са по този ред (Studio и слоят са от една версия).
   kActOverlay, kActMenuUp, kActMenuDown, kActMenuLeft, kActMenuRight,
   kActMenuSelect,  // 15.12: натиска бутона на реда (Save, Load, Recenter, ...)
-  kActReload, kActHandsToggle, kActHandsMarginLess, kActHandsMarginMore, kActHandsMode,
-  kActPause, kActBorder,
+  // 16.12: махнати reload, hands_margin_less/more, hands_mode (запасът и видът на ръцете са в overlay-а) и border
+  // (черната рамка е автоматична: само където играта рисува по-тясно поле)
+  kActHandsToggle, kActPause,
   kActRecenter,  // 10.12: воланът при седалката (seat.h)
   kActionCount
 };
@@ -53,10 +54,8 @@ inline const ActionInfo* ActionTable() {
       {"overlay", {true, false, vk::kF1 + 11}},     {"menu_up", {true, false, vk::kUp}},
       {"menu_down", {true, false, vk::kDown}},      {"menu_left", {true, false, vk::kLeft}},
       {"menu_right", {true, false, vk::kRight}},     {"menu_select", {true, false, vk::kReturn}},
-      {"reload", {true, true, 'R'}},                 {"hands_toggle", {true, true, 'H'}},
-      {"hands_margin_less", {true, true, vk::kOem4}}, {"hands_margin_more", {true, true, vk::kOem6}},
-      {"hands_mode", {true, true, 'V'}},             {"pause", {true, true, 'P'}},
-      {"border", {true, true, 'B'}},               {"recenter", {true, true, vk::kSpace}},
+      {"hands_toggle", {true, true, 'H'}},          {"pause", {true, true, 'P'}},
+      {"recenter", {true, true, vk::kSpace}},
   };
   return t;
 }
@@ -137,17 +136,16 @@ struct Bindings {
 };
 
 inline std::string FormatBindings(const Bindings& b) {
-  std::string s = "pracing-bindings 1\n";
+  std::string s;
   for (int i = 0; i < kActionCount; ++i) s += std::string(ActionTable()[i].name) + " " + FormatCombo(b.keys[i]) + "\n";
-  return s;
+  return IniText("bindings", s);
 }
 
 // Непознатите действия се пропускат (по-нов Studio); счупен клавиш = невалиден файл (out не се пипа).
 inline bool ParseBindings(const std::string& text, Bindings* out) {
-  std::istringstream in(text);
-  std::string magic, name, combo;
-  int version = 0;
-  if (!(in >> magic >> version) || magic != "pracing-bindings" || version != 1) return false;
+  std::string lines, name, combo;
+  if (!IniLines(text, "bindings", &lines)) return false;
+  std::istringstream in(lines);
   Bindings b;  // липсващите остават по подразбиране
   while (in >> name) {
     if (!(in >> combo)) return false;

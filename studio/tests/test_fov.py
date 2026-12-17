@@ -1,11 +1,11 @@
-"""fov.txt: същият текст като FovCrop в C++ (golden файлът се чете и от test_layer.cpp)."""
+"""fov.ini: същият текст като FovCrop в C++ (golden файлът се чете и от test_layer.cpp)."""
 from pathlib import Path
 
 import pytest
 
 from pracing_mr import fov
 
-GOLDEN = Path(__file__).resolve().parents[2] / "tests_golden" / "fov_v1.txt"
+GOLDEN = Path(__file__).resolve().parents[2] / "tests_golden" / "fov.ini"
 
 
 def test_golden_roundtrip():
@@ -21,30 +21,31 @@ def test_golden_roundtrip():
 
 
 def test_clamp_unknown_and_default():
-    c = fov.parse_crop("pracing-fov 1\nhorizontal 0.1\nvertical 7\nfuture 1\n")
-    assert c.outer == c.inner == fov.MIN_CROP and c.up == c.down == 1.0  # стар horizontal / vertical: и двете
+    # 17.12: старите horizontal/vertical вече не се четат тук (migrate.py ги превръща в outer/inner/up/down)
+    c = fov.parse_crop("[fov]\nouter = 0.1\nup = 7\nhorizontal = 0.5\nfuture = 1\n")
+    assert c.outer == fov.MIN_CROP and c.inner == 1.0 and c.up == c.down == 1.0
     assert not fov.FovCrop().active
 
 
-@pytest.mark.parametrize("bad", ["", "pracing-fov 2\nhorizontal 0.6\n", "pracing-fov 1\nhorizontal x\n",
-                                 "pracing-fov 1\nhorizontal\n"])
+@pytest.mark.parametrize("bad", ["", "[other]\nouter = 0.6\n", "[fov]\nouter = x\n",
+                                 "[fov]\nouter\n", "outer = 0.6\n", "pracing-fov 1\nouter 0.6\n"])
 def test_rejects_bad(bad):
     with pytest.raises(ValueError):
         fov.parse_crop(bad)
 
 
 def test_save_load(tmp_path):
-    p = tmp_path / "x" / "fov.txt"
+    p = tmp_path / "x" / "fov.ini"
     assert fov.load(p) is None
     fov.save(fov.FovCrop(0.8, 0.95, 0.9, 0.6), p)
     assert fov.load(p) == fov.FovCrop(0.8, 0.95, 0.9, 0.6)
 
 
 def test_border_color_and_old_file():
-    assert fov.parse_crop("pracing-fov 1\nhorizontal 0.8\n").border == (0, 0, 0)  # стар файл: черно
-    assert fov.parse_crop("pracing-fov 1\nborder 300 -1 7\n").border == (255, 0, 7)
+    assert fov.parse_crop("[fov]\nouter = 0.8\n").border == (0, 0, 0)  # без border: черно
+    assert fov.parse_crop("[fov]\nborder = 300 -1 7\n").border == (255, 0, 7)
     with pytest.raises(ValueError):
-        fov.parse_crop("pracing-fov 1\nborder 1 2\n")
+        fov.parse_crop("[fov]\nborder = 1 2\n")
 
 
 def test_outer_inner_per_eye():

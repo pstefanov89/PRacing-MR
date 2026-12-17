@@ -1,8 +1,8 @@
 """Дали полето на играта вече е отрязано от друга програма (тогава в Studio не се реже още веднъж).
 
-Слоят пише fov_state.txt (fov_crop.h FormatFovState): лявото око, три пъти, ъгли в радиани (ляво, дясно, горе, долу):
+Слоят пише fov_state.ini (fov_crop.h FormatFovState): лявото око, три пъти, ъгли в радиани (ляво, дясно, горе, долу):
   runtime = какво дава runtime-ът: по-малко от пълното поле на очилата = Virtual Desktop (FOV Tangent);
-  given   = какво дадохме ние на играта (нашето рязане от fov.txt);
+  given   = какво дадохме ние на играта (нашето рязане от fov.ini);
   game    = какво реално рисува играта: по-малко от given = слой над нас (напр. OpenXR Toolkit) или самата игра.
 """
 from __future__ import annotations
@@ -11,22 +11,23 @@ import math
 from pathlib import Path
 
 from . import settings
+from .ini import ini_lines
 
-# Пълното поле на Quest 3 през VDXR (лявото око; display_fov.txt, 27.11): 54° навън, 40° навътре, 44° горе, 55° долу
+# Пълното поле на Quest 3 през VDXR (лявото око; display_fov.ini, 27.11): 54° навън, 40° навътре, 44° горе, 55° долу
 QUEST3_LEFT = (-0.942478, 0.698132, 0.767945, -0.959931)
 TOL = 0.97          # по-малко от 97 % от тангентите = отрязано
 
 
 def state_path() -> Path:
-    return settings.data_dir() / "fov_state.txt"
+    return settings.data_dir() / "fov_state.ini"
 
 
 def parse_state(text: str) -> dict | None:
-    p = text.split()
-    if len(p) < 17 or p[:2] != ["pracing-fovstate", "1"] or (p[2], p[7], p[12]) != ("runtime", "given", "game"):
-        return None
     try:
-        return {k: tuple(float(v) for v in p[i + 1:i + 5]) for k, i in (("runtime", 2), ("given", 7), ("game", 12))}
+        p = ini_lines(text, "fov_state").split()
+        if len(p) < 15 or (p[0], p[5], p[10]) != ("runtime", "given", "game"):
+            return None
+        return {k: tuple(float(v) for v in p[i + 1:i + 5]) for k, i in (("runtime", 0), ("given", 5), ("game", 10))}
     except ValueError:
         return None
 

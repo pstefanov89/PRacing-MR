@@ -7,7 +7,6 @@ API-то се подава отвън, за да се тества без хар
 from __future__ import annotations
 
 import ctypes
-import math
 import sys
 from ctypes import wintypes
 from dataclasses import dataclass
@@ -145,19 +144,3 @@ class JoystickSource:
         if info is None:
             return None
         return {a: float(getattr(info, f"dw{a}pos")) for a in AXES}
-
-
-class SimulatedSource:
-    """Волан без хардуер: синусоида ±amplitude с период period_s, в същия формат като истинска ос."""
-
-    range = (0, 65535)
-
-    def __init__(self, lock_deg: float = 900.0, amplitude_deg: float = 90.0, period_s: float = 4.0):
-        self.lock_deg = lock_deg
-        self.amplitude_deg = amplitude_deg
-        self.period_s = period_s
-
-    def raw_at(self, t: float) -> float:
-        deg = self.amplitude_deg * math.sin(2 * math.pi * t / self.period_s)
-        lo, hi = self.range
-        return (lo + hi) / 2 + deg / self.lock_deg * (hi - lo)

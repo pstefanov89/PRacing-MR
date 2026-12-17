@@ -5,8 +5,8 @@ import math
 from pracing_mr import fov_check as fc
 
 # същият текст като в test_layer.cpp (FormatFovState)
-LAYER_TEXT = ("pracing-fovstate 1\nruntime -0.900000 0.700000 0.750000 -0.950000\ngiven -0.800000 0.600000 0.700000 "
-              "-0.900000\ngame -0.800000 0.600000 0.700000 -0.900000\n")
+LAYER_TEXT = ("[fov_state]\nruntime = -0.900000 0.700000 0.750000 -0.950000\ngiven = -0.800000 0.600000 0.700000 "
+              "-0.900000\ngame = -0.800000 0.600000 0.700000 -0.900000\n")
 
 
 def state(runtime, given=None, game=None):
@@ -21,7 +21,7 @@ def scaled(f, k):
 def test_parse_matches_layer_format():
     s = fc.parse_state(LAYER_TEXT)
     assert s["runtime"] == (-0.9, 0.7, 0.75, -0.95) and s["game"] == s["given"]
-    assert fc.parse_state("pracing-display 1\nleft 1 2 3 4") is None
+    assert fc.parse_state("[display]\nleft = 1 2 3 4") is None
 
 
 def test_nobody_else_cut_only_ours():

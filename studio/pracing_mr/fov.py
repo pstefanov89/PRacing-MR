@@ -1,10 +1,10 @@
 """Намалено поле на играта (огледало на FovCrop в layer/include/pracing/fov_crop.h).
 
-Слоят казва на играта, че полето (тангентите) е horizontal / vertical пъти по-малко и резолюцията също: играта
+Слоят казва на играта, че полето (тангентите) е outer/inner/up/down пъти по-малко и резолюцията също: играта
 рендира по-малко (пести GPU), а слоят рисува черна рамка около картината ѝ. Замества FOV Tangent във Virtual
 Desktop, който при цветен ключ показва камерата в ивицата извън полето („by design“). Във VD тангентите -> 100%.
 
-Файлът %LOCALAPPDATA%\\PRacing-MR\\fov.txt се чете от слоя при старта на играта (резолюцията се избира тогава).
+Файлът %LOCALAPPDATA%\\PRacing-MR\\fov.ini се чете от слоя при старта на играта (резолюцията се избира тогава).
 """
 from __future__ import annotations
 
@@ -13,15 +13,16 @@ import math
 from dataclasses import dataclass
 from pathlib import Path
 
-HEADER = "pracing-fov"
-VERSION = 1
+from .ini import ini_lines, ini_text
+
+SECTION = "fov"
 MIN_CROP = 0.2  # до 20% от тангента (и под 50%, по желание)
 
 
 @dataclass
 class FovCrop:
     # 27.11 (потребителят): хоризонталът е на две, като вертикала: навън (към ухото) и навътре (към носа, там се
-    # застъпват двете очи). Старият файл с „horizontal“ се чете като еднакво и двете.
+    # застъпват двете очи).
     outer: float = 1.0
     inner: float = 1.0
     up: float = 1.0    # нагоре и надолу поотделно (несиметрично, като каската)
@@ -43,18 +44,14 @@ def format_crop(c: FovCrop) -> str:
     r, g, b = c.border
     wl, wr, wu, wd = c.window
     # 3 знака: процентите в Studio са с един знак (37.5 % от половината = 0.750; 28.11)
-    return (f"{HEADER} {VERSION}\nouter {c.outer:.3f}\ninner {c.inner:.3f}\nup {c.up:.3f}\ndown {c.down:.3f}\n"
-            f"border {r} {g} {b}\nwindow {wl:.3f} {wr:.3f} {wu:.3f} {wd:.3f}\n")
+    return ini_text(SECTION, f"outer {c.outer:.3f}\ninner {c.inner:.3f}\nup {c.up:.3f}\ndown {c.down:.3f}\n"
+                             f"border {r} {g} {b}\nwindow {wl:.3f} {wr:.3f} {wu:.3f} {wd:.3f}\n")
 
 
 def parse_crop(text: str) -> FovCrop:
     """Ред по ред, като в C++ (border има три стойности)."""
-    lines = text.splitlines()
-    head = lines[0].split() if lines else []
-    if len(head) < 2 or head[0] != HEADER or head[1] != str(VERSION):
-        raise ValueError("not a pracing-fov v1 file")
     c = FovCrop()
-    for line in lines[1:]:
+    for line in ini_lines(text, SECTION).splitlines():
         parts = line.split()
         if not parts:
             continue
@@ -72,14 +69,10 @@ def parse_crop(text: str) -> FovCrop:
         if not values:
             raise ValueError(f"missing value for {key}")
         v = min(max(float(values[0]), MIN_CROP), 1.0)
-        if key == "horizontal":  # стар файл (до 27.11): еднакво навън и навътре
-            c.outer = c.inner = v
-        elif key == "outer":
+        if key == "outer":
             c.outer = v
         elif key == "inner":
             c.inner = v
-        elif key == "vertical":  # стар файл (до v0.9.2): еднакво нагоре и надолу
-            c.up = c.down = v
         elif key == "up":
             c.up = v
         elif key == "down":
@@ -106,20 +99,20 @@ def save(c: FovCrop, path: str | Path) -> None:
 
 @dataclass
 class DisplayFov:
-    """display_fov.txt, пише го слоят: полето на очите (радиани: ляво, дясно, горе, долу) и пълната резолюция."""
+    """display_fov.ini ([display]), пише го слоят: полето на очите (радиани: ляво, дясно, горе, долу) и пълната резолюция."""
     eyes: tuple  # ((l, r, u, d), (l, r, u, d))
     width: int = 0
     height: int = 0
 
 
 def parse_display(text: str) -> DisplayFov:
-    parts = text.split()
-    if len(parts) < 12 or parts[0] != "pracing-display" or parts[1] != "1" or parts[2] != "left" or parts[7] != "right":
-        raise ValueError("not a pracing-display v1 file")
-    eyes = (tuple(float(v) for v in parts[3:7]), tuple(float(v) for v in parts[8:12]))
+    parts = ini_lines(text, "display").split()
+    if len(parts) < 10 or parts[0] != "left" or parts[5] != "right":
+        raise ValueError("display_fov: left and right expected")
+    eyes = (tuple(float(v) for v in parts[1:5]), tuple(float(v) for v in parts[6:10]))
     w = h = 0
-    if len(parts) >= 15 and parts[12] == "size":
-        w, h = int(parts[13]), int(parts[14])
+    if len(parts) >= 13 and parts[10] == "size":
+        w, h = int(parts[11]), int(parts[12])
     return DisplayFov(eyes, w, h)
 
 
