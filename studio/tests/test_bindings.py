@@ -1,17 +1,17 @@
-"""Клавиши (bindings.txt, общ golden с C++) и бутони от волана/бутон бокса -> битове в споделената памет."""
+"""Клавиши (bindings.ini, общ golden с C++) и бутони от волана/бутон бокса -> битове в споделената памет."""
 import re
 from pathlib import Path
 
 import pytest
 
-from pracing_mr import bindings, joystick, shm
+from pracing_mr import bindings, joystick, migrate, shm
 from pracing_mr.bindings import ButtonBinding
 from pracing_mr.engine import Engine
 from pracing_mr.settings import StudioSettings
 from test_joystick import FakeApi
 
 ROOT = Path(__file__).resolve().parents[2]
-GOLDEN = ROOT / "tests_golden" / "bindings_v1.txt"
+GOLDEN = ROOT / "tests_golden" / "bindings.ini"
 
 
 def test_golden_roundtrip():
@@ -24,10 +24,11 @@ def test_golden_roundtrip():
 
 
 def test_old_file_with_removed_actions_still_loads():
-    # 14.12: махнати са move_*/tilt_*/yaw_* и wheel_place (overlay-ът ги замества); стар bindings.txt с тях се чете,
-    # махнатите се пропускат, новите са по подразбиране
-    keys = bindings.parse_bindings("pracing-bindings 1\nwheel_place ctrl+alt+C\nmove_left ctrl+alt+Left\n"
-                                   "reload ctrl+R\nhands_mode ctrl+alt+V\nborder ctrl+alt+B\npause ctrl+P\n")
+    # 14.12: махнати са move_*/tilt_*/yaw_* и wheel_place (overlay-ът ги замества); стар файл с тях се чете,
+    # махнатите се пропускат, новите са по подразбиране. 17.12: старият файл е .txt, минава през migrate.
+    keys = bindings.parse_bindings(migrate.convert_legacy(
+        "pracing-bindings 1\nwheel_place ctrl+alt+C\nmove_left ctrl+alt+Left\n"
+        "reload ctrl+R\nhands_mode ctrl+alt+V\nborder ctrl+alt+B\npause ctrl+P\n"))
     # 16.12: и reload, hands_mode, border се пропускат; запазените (pause) си остават
     assert keys["pause"] == "ctrl+P" and "wheel_place" not in keys and "move_left" not in keys
     assert not {"reload", "hands_mode", "border", "hands_margin_less"} & set(keys)
@@ -62,7 +63,7 @@ def test_normalize_rejects(bad):
 
 def test_missing_file_gives_defaults_and_unknown_action_ignored(tmp_path):
     assert bindings.load(tmp_path / "none.txt") == bindings.DEFAULTS
-    keys = bindings.parse_bindings("pracing-bindings 1\nfuture_action ctrl+Q\npause none\n")
+    keys = bindings.parse_bindings("[bindings]\nfuture_action = ctrl+Q\npause = none\n")
     assert keys["pause"] == "none" and "future_action" not in keys and keys["wheel_toggle"] == "ctrl+alt+M"
 
 

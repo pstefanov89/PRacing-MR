@@ -8,6 +8,7 @@
 //     страна поотделно (полето на Quest е несиметрично: към носа е по-тясно).
 // Без OpenXR/D3D зависимост: тества се в test_layer.cpp. Огледало на настройките: studio/pracing_mr/fov.py.
 #pragma once
+#include "pracing/ini.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -65,33 +66,31 @@ inline uint32_t CropSize(uint32_t size, float k, uint32_t max_size) {
   return static_cast<uint32_t>(std::min<long>(v, static_cast<long>(max_size)));
 }
 
-// Файл %LOCALAPPDATA%\PRacing-MR\fov.txt (пише го Studio; полето се чете при старта на играта, цветът на живо):
-//   pracing-fov 1
-//   outer 0.75                         (навън; старото „horizontal“ = навън и навътре)
-//   inner 0.90                         (навътре)
-//   up 0.70
-//   down 0.55
-//   border 0 0 0                       (цвят на рамката, R G B)
-//   window 0.000 0.000 0.000 0.000     (прозорец в тангенти: ляво, дясно, горе, долу; 0 = без)
+// Файл %LOCALAPPDATA%\PRacing-MR\fov.ini (пише го Studio или overlay-ът; полето се чете при старта на играта,
+// цветът на живо):
+//   [fov]
+//   outer = 0.75                         (навън)
+//   inner = 0.90                         (навътре)
+//   up = 0.70
+//   down = 0.55
+//   border = 0 0 0                       (цвят на рамката, R G B)
+//   window = 0.000 0.000 0.000 0.000     (прозорец в тангенти: ляво, дясно, горе, долу; 0 = без)
 inline std::string FormatFovCrop(const FovCrop& c) {
   char buf[220];
   std::snprintf(buf, sizeof(buf),
-                "pracing-fov 1\nouter %.3f\ninner %.3f\nup %.3f\ndown %.3f\nborder %d %d %d\nwindow %.3f %.3f %.3f "
+                "outer %.3f\ninner %.3f\nup %.3f\ndown %.3f\nborder %d %d %d\nwindow %.3f %.3f %.3f "
                 "%.3f\n",
                 c.outer, c.inner, c.up, c.down, c.border[0], c.border[1], c.border[2], c.window[0], c.window[1],
                 c.window[2], c.window[3]);
-  return buf;
+  return IniText("fov", buf);
 }
 
 // Ред по ред (border и window имат по няколко стойности). Непознатите ключове се пропускат; счупена стойност =
 // невалиден файл (out не се пипа).
 inline bool ParseFovCrop(const std::string& text, FovCrop* out) {
-  std::istringstream in(text);
-  std::string line, magic;
-  int version = 0;
-  if (!std::getline(in, line)) return false;
-  std::istringstream head(line);
-  if (!(head >> magic >> version) || magic != "pracing-fov" || version != 1) return false;
+  std::string lines, line;
+  if (!IniLines(text, "fov", &lines)) return false;
+  std::istringstream in(lines);
   FovCrop c = *out;
   while (std::getline(in, line)) {
     std::istringstream l(line);
@@ -112,10 +111,8 @@ inline bool ParseFovCrop(const std::string& text, FovCrop* out) {
     float v = 0;
     if (!(l >> v)) return false;
     v = std::clamp(v, kMinFovCrop, 1.0f);
-    if (key == "horizontal") c.outer = c.inner = v;  // стар файл (до 27.11): еднакво навън и навътре
     if (key == "outer") c.outer = v;
     if (key == "inner") c.inner = v;
-    if (key == "vertical") c.up = c.down = v;  // стар файл (до v0.9.2): еднакво нагоре и надолу
     if (key == "up") c.up = v;
     if (key == "down") c.down = v;
   }
@@ -124,7 +121,7 @@ inline bool ParseFovCrop(const std::string& text, FovCrop* out) {
 }
 
 // Полето на очите от предишното пускане: резолюцията се избира, преди runtime-ът да каже полето.
-// Файл %LOCALAPPDATA%\PRacing-MR\display_fov.txt, пише го слоят; ъглите са в радиани (като XrFovf), плюс
+// Файл %LOCALAPPDATA%\PRacing-MR\display_fov.ini ([display]), пише го слоят; ъглите са в радиани (като XrFovf), плюс
 // пълната резолюция на око (Studio показва от нея колко пиксела ще рисува играта).
 struct DisplayFov {
   Fov eyes[2] = {};
@@ -135,17 +132,16 @@ struct DisplayFov {
 inline std::string FormatDisplayFov(const DisplayFov& d) {
   char buf[260];
   std::snprintf(buf, sizeof(buf),
-                "pracing-display 1\nleft %.6f %.6f %.6f %.6f\nright %.6f %.6f %.6f %.6f\nsize %u %u\n",
+                "left %.6f %.6f %.6f %.6f\nright %.6f %.6f %.6f %.6f\nsize %u %u\n",
                 d.eyes[0].left, d.eyes[0].right, d.eyes[0].up, d.eyes[0].down, d.eyes[1].left, d.eyes[1].right,
                 d.eyes[1].up, d.eyes[1].down, d.width, d.height);
-  return buf;
+  return IniText("display", buf);
 }
 
 inline bool ParseDisplayFov(const std::string& text, DisplayFov* out) {
-  std::istringstream in(text);
-  std::string magic, eye, key;
-  int version = 0;
-  if (!(in >> magic >> version) || magic != "pracing-display" || version != 1) return false;
+  std::string lines, eye, key;
+  if (!IniLines(text, "display", &lines)) return false;
+  std::istringstream in(lines);
   DisplayFov d;
   for (int i = 0; i < 2; ++i) {
     Fov& f = d.eyes[i];
@@ -162,7 +158,7 @@ inline bool ParseDisplayFov(const std::string& text, DisplayFov* out) {
 
 // Кой е рязал полето (за Studio): лявото око, три пъти. runtime = какво дава runtime-ът (Virtual Desktop реже тук,
 // FOV Tangent); given = какво дадохме ние на играта (нашето рязане); game = какво реално рисува играта (слой над нас
-// или самата игра режат тук). Файл fov_state.txt, пише го слоят при промяна; чете го Studio (fov_check.py).
+// или самата игра режат тук). Файл fov_state.ini ([fov_state]), пише го слоят при промяна; чете го Studio (fov_check.py).
 struct FovState {
   Fov runtime, given, game;
 };
@@ -175,11 +171,11 @@ inline bool SameFov(const Fov& a, const Fov& b, float eps = 1e-4f) {
 inline std::string FormatFovState(const FovState& s) {
   char buf[300];
   std::snprintf(buf, sizeof(buf),
-                "pracing-fovstate 1\nruntime %.6f %.6f %.6f %.6f\ngiven %.6f %.6f %.6f %.6f\ngame %.6f %.6f %.6f "
+                "runtime %.6f %.6f %.6f %.6f\ngiven %.6f %.6f %.6f %.6f\ngame %.6f %.6f %.6f "
                 "%.6f\n",
                 s.runtime.left, s.runtime.right, s.runtime.up, s.runtime.down, s.given.left, s.given.right,
                 s.given.up, s.given.down, s.game.left, s.game.right, s.game.up, s.game.down);
-  return buf;
+  return IniText("fov_state", buf);
 }
 
 }  // namespace pracing

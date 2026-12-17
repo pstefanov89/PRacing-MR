@@ -1,7 +1,7 @@
 """Раздел „Поле“ на Studio: колко от полето рисува играта, рамката около него и острата зона (foveated).
 
 Всяка страна е половина от полето (50 = цялата). Показва колко пиксела ще рисува играта (от полето и резолюцията на
-очилата, които слоят запомня) и картинка на очилата. Пише fov.txt (полето: след рестарт на играта; цветът: веднага).
+очилата, които слоят запомня) и картинка на очилата. Пише fov.ini (полето: след рестарт на играта; цветът: веднага).
 10.12: каската е махната (до тогава беше в този раздел).
 """
 from __future__ import annotations
@@ -28,7 +28,7 @@ def crop_from_percent(out: float, inn: float, top: float, bottom: float) -> tupl
 
 def side_degrees(display, out: float, inn: float, top: float, bottom: float) -> dict:
     """Реалните градуси на всяка страна (лявото око): {"out": (сега, пълно), ...}. Пълното е от очилата
-    (display_fov.txt), иначе Quest 3."""
+    (display_fov.ini), иначе Quest 3."""
     l, r, u, d = display.eyes[0] if display else fov_check.QUEST3_LEFT
     full = {"out": -l, "in": r, "top": u, "bottom": -d}
     k = {"out": out / 50.0, "in": inn / 50.0, "top": top / 50.0, "bottom": bottom / 50.0}
@@ -159,7 +159,7 @@ class FovTab(QWidget):
         self._extra_at += 1
 
     # 27.11 (потребителят): само в Studio и само когато има драма: при отваряне на раздела или при опит за рязане,
-    # ако полето вече е отрязано другаде (fov_state.txt от последното пускане на играта)
+    # ако полето вече е отрязано другаде (fov_state.ini от последното пускане на играта)
     def refresh_other_cut(self, show: bool = True) -> None:
         text = fov_check.message(fov_check.load_state())
         self.other_cut.setText(text)
@@ -179,7 +179,7 @@ class FovTab(QWidget):
         s = self.win.cfg.fov_settings()
         crop = fov.load(settings.fov_path()) or fov.FovCrop()
         if not self.win.cfg.fov and (crop.outer < 1 or crop.inner < 1 or crop.up < 1 or crop.down < 1):
-            # само fov.txt от по-стара версия: процентите оттам
+            # само fov.ini от по-стара версия: процентите оттам
             s.crop_out, s.crop_in = round(crop.outer * 50, 1), round(crop.inner * 50, 1)
             s.crop_top, s.crop_bottom = round(crop.up * 50, 1), round(crop.down * 50, 1)
         s.color = tuple(crop.border)       # цветът на рамката е този, който слоят ползва
@@ -195,14 +195,14 @@ class FovTab(QWidget):
 
     @staticmethod
     def file_stamp():
-        """Съдържанието на fov.txt (малък файл; времето на файла не стига: два записа в един момент го пазят)."""
+        """Съдържанието на fov.ini (малък файл; времето на файла не стига: два записа в един момент го пазят)."""
         try:
             return settings.fov_path().read_bytes()
         except OSError:
             return None
 
     def sync_from_file(self) -> bool:
-        """17.12: fov.txt е сменен отвън (Save в overlay-а на играта): процентите оттам, без нов запис.
+        """17.12: fov.ini е сменен отвън (Save в overlay-а на играта): процентите оттам, без нов запис.
         Иначе следващата промяна в Studio връщаше старото поле."""
         self._fov_stamp = self.file_stamp()
         crop = fov.load(settings.fov_path())
@@ -348,7 +348,7 @@ class FovTab(QWidget):
                 tuple(round(w, 3) for w in crop.window))
 
     def apply(self) -> bool:
-        """Пише fov.txt (и маха останала каска от стара версия)."""
+        """Пише fov.ini (и маха останала каска от стара версия)."""
         s = self.current()
         self.win.cfg.fov = asdict(s)
         self.win.changed()

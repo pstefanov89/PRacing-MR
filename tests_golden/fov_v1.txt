@@ -1,7 +1,0 @@
-pracing-fov 1
-outer 0.750
-inner 0.900
-up 0.700
-down 0.550
-border 40 90 200
-window 0.900 0.800 0.700 0.600

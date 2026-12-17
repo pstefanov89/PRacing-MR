@@ -19,7 +19,7 @@ from PySide6.QtWidgets import (QAbstractSpinBox, QApplication, QButtonGroup, QCh
                                QVBoxLayout, QWidget)
 
 from . import (__version__, bindings, game_state, hands, joystick, layer_install, layer_order, layer_quality,
-               model_history, model_import, placement, settings, shm, theme, updates, wheel_mesh)
+               migrate, model_history, model_import, placement, settings, shm, theme, updates, wheel_mesh)
 from .bindings_tab import BindingsTab
 from .cockpit import CockpitPage, ObjectPanel, OBJECTS, section, soon_panel
 from .engine import Engine
@@ -29,7 +29,7 @@ from .settings import StudioSettings
 
 KEY_COLOR = QColor(128, 0, 128)
 # 14.12: местенето е само от overlay-а в играта (бутоните и клавишите за местене са махнати)
-# 17.12: клавишите в текста са от bindings.txt (бъг: сменен на Ctrl+F8, а тук пишеше Ctrl+F12)
+# 17.12: клавишите в текста са от bindings.ini (бъг: сменен на Ctrl+F8, а тук пишеше Ctrl+F12)
 def combo_text(combo: str) -> str:
     return "(no key)" if combo == "none" else combo.replace("ctrl+", "Ctrl+").replace("alt+", "Alt+")
 
@@ -644,7 +644,7 @@ class MainWindow(QMainWindow):
         self.hands_check.toggled.connect(self.on_hands_visible_changed)
         vis.body.addWidget(self.hands_check)
         vis.body.addWidget(theme.hint("From the headset's hand tracking. Same as the switch on the hands tile."))
-        # 12.12: ръцете като устройство за играта (layer.txt hide_hands, layer game_hands.h)
+        # 12.12: ръцете като устройство за играта (layer.ini hide_hands, layer game_hands.h)
         self.hide_hands_check = QCheckBox("Hide the hands from the game")
         self.hide_hands_check.toggled.connect(self.on_hide_hands_changed)
         vis.body.addWidget(self.hide_hands_check)
@@ -789,7 +789,7 @@ class MainWindow(QMainWindow):
             return None
 
     def _load_hands_widgets(self) -> None:
-        """hands.txt -> полетата (10.12: и когато слоят го смени с клавишите в играта; иначе следващата промяна
+        """hands.ini -> полетата (10.12: и когато слоят го смени с клавишите в играта; иначе следващата промяна
         в Studio връщаше старите стойности)."""
         was = self._loading
         self._loading = True
@@ -807,7 +807,7 @@ class MainWindow(QMainWindow):
         self._loading = was
 
     def on_hands_style_changed(self, *_args) -> None:
-        """Всички настройки на ръцете отиват заедно в hands.txt (слоят го следи)."""
+        """Всички настройки на ръцете отиват заедно в hands.ini (слоят го следи)."""
         virtual = self.hands_mode_combo.currentData() != "passthrough"
         self.hands_color_button.setEnabled(virtual)
         self.hands_opacity_spin.setEnabled(virtual)
@@ -1218,7 +1218,7 @@ class MainWindow(QMainWindow):
         return section(rc, box)
 
     def refresh_key_hints(self) -> None:
-        """Текстовете с клавиши: от bindings.txt (вика се и от Controls при смяна)."""
+        """Текстовете с клавиши: от bindings.ini (вика се и от Controls при смяна)."""
         keys = bindings.load(settings.bindings_path())
         if hasattr(self, "overlay_hint_label"):
             self.overlay_hint_label.setText(overlay_hint(keys))
@@ -1340,6 +1340,7 @@ def main(argv: list[str] | None = None) -> int:
     if len(args) > 1 and args[1] == "--layer-install":   # exe като администратор (layer_install.run_elevated)
         return layer_install.main(args[2:])
     _hold_app_mutex()
+    migrate.migrate(settings.data_dir())   # 17.12: старите .txt -> .ini (преди новия слой да стигне до играта)
     app = QApplication(args)
     theme.apply(app)
     win = MainWindow()

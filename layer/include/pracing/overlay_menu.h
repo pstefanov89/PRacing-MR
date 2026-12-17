@@ -1,17 +1,18 @@
 // 14.12: overlay в играта: настройка на волана и ръцете от мястото за каране, с очилата на главата.
 // 15.12: „Model height“ махнато (не помагаше: ръбът на волана пасваше, разликите бяха при главината); вместо него
 // мащаб на целия модел (рязане по дълбочина: не, потребителят иска бързото закрепване да се вижда). Таб Panel: къде е
-// панелът (беше твърде близо и тъмен): разстояние (стерео), място, размер, непрозрачност; overlay.txt.
+// панелът (беше твърде близо и тъмен): разстояние (стерео), място, размер, непрозрачност; overlay.ini.
 // 15.12 (потребителят): Save / Load last saved за позата на волана; Recenter (като бутона от волана) остава;
 // Reset (обратно в началната позиция) само тук, не на клавиш. Ctrl+Enter натиска бутона на реда.
-// Отваря се с действие (Ctrl+F12 по подразбиране, bindings.txt); Ctrl+стрелки: нагоре/надолу избира ред,
+// Отваря се с действие (Ctrl+F12 по подразбиране, bindings.ini); Ctrl+стрелки: нагоре/надолу избира ред,
 // наляво/надясно сменя стойността (Shift: по-фино) или натиска бутона на реда. Най-горният ред са табовете
 // (Wheel, Hands; по-късно и другите обекти от Studio -> Cockpit). Само логиката и текстът на редовете: рисува се
 // в слоя (overlay_draw), тук е без OpenXR/D3D/Windows зависимост и се тества в test_layer.cpp.
-// 17.12 (потребителят): таб View: намаленото поле (fov.txt, като в Studio: 50 % = цялата половина) с преглед
+// 17.12 (потребителят): таб View: намаленото поле (fov.ini, като в Studio: 50 % = цялата половина) с преглед
 // (слоят рисува черно на новите граници, докато табът е отворен), резолюцията, която играта ще рисува, Save
-// (пише fov.txt; важи след рестарт на играта, резолюцията се избира при старта) и Undo (обратно към текущото).
+// (пише fov.ini; важи след рестарт на играта, резолюцията се избира при старта) и Undo (обратно към текущото).
 #pragma once
+#include "pracing/ini.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -53,18 +54,17 @@ inline PanelPlace ClampPanel(PanelPlace p) {
   return p;
 }
 
-// overlay.txt (%LOCALAPPDATA%\PRacing-MR): пише се от overlay-а; липсващ ред = по подразбиране
+// overlay.ini ([overlay], %LOCALAPPDATA%\PRacing-MR): пише се от overlay-а; липсващ ред = по подразбиране
 inline std::string FormatPanelPlace(const PanelPlace& p) {
   char b[240];
-  std::snprintf(b, sizeof(b), "pracing-overlay 1\nx %.3f\ny %.3f\ndistance %.2f\nsize %.3f\nopacity %.2f\ntimeout %.0f\n",
+  std::snprintf(b, sizeof(b), "x %.3f\ny %.3f\ndistance %.2f\nsize %.3f\nopacity %.2f\ntimeout %.0f\n",
                 p.x, p.y, p.distance_m, p.size, p.opacity, p.timeout_s);
-  return b;
+  return IniText("overlay", b);
 }
 inline bool ParsePanelPlace(const std::string& text, PanelPlace* out) {
-  std::istringstream in(text);
-  std::string magic, key;
-  int version = 0;
-  if (!(in >> magic >> version) || magic != "pracing-overlay" || version != 1) return false;
+  std::string lines, key;
+  if (!IniLines(text, "overlay", &lines)) return false;
+  std::istringstream in(lines);
   PanelPlace p;
   float v = 0;
   while (in >> key >> v) {
@@ -103,7 +103,7 @@ struct OverlayTarget {
   PanelPlace* panel = nullptr;
   bool has_saved = false;  // има записана поза (Save): Load я връща
   // 17.12: таб View. fov_edit = прегледът (мени се тук), fov_running = с което играта е тръгнала, fov_file = какво
-  // пише в fov.txt. Резолюцията на око (ширина, височина; 0 = още не се знае) я смята слоят.
+  // пише в fov.ini. Резолюцията на око (ширина, височина; 0 = още не се знае) я смята слоят.
   FovCrop* fov_edit = nullptr;
   const FovCrop* fov_running = nullptr;
   const FovCrop* fov_file = nullptr;
@@ -136,7 +136,7 @@ enum OverlayChange : unsigned {
   kOvSave = 64,       // „Save“: текущата поза -> записаната
   kOvLoad = 128,      // „Load last saved“: записаната поза -> текущата
   kOvFov = 256,       // прегледът на полето е сменен (още не е записан)
-  kOvFovSave = 512,   // „Save“ в таб View: прегледът -> fov.txt (важи след рестарт)
+  kOvFovSave = 512,   // „Save“ в таб View: прегледът -> fov.ini (важи след рестарт)
 };
 
 enum class OvRow {

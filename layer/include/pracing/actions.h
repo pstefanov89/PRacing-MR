@@ -1,13 +1,13 @@
 // Действия на слоя в играта и клавишите им. Клавишите се четат от слоя (GetAsyncKeyState, работят и без Studio);
 // бутоните от волана/бутон бокса ги чете Studio и праща кои действия са натиснати в ShmBlock::actions (бит = индекс).
-// Файл %LOCALAPPDATA%\PRacing-MR\bindings.txt (пише го Studio; слоят го презарежда сам):
-//   pracing-bindings 1
-//   wheel_toggle ctrl+alt+M
-//   move_left ctrl+alt+Left
-//   pause none                 (без клавиш; бутонът от Studio пак работи)
+// Файл %LOCALAPPDATA%\PRacing-MR\bindings.ini (пише го Studio; слоят го презарежда сам):
+//   [bindings]
+//   wheel_toggle = ctrl+alt+M
+//   pause = none               (без клавиш; бутонът от Studio пак работи)
 // Липсващо действие = клавишът по подразбиране. Shift не е част от клавиша: държан, прави стъпките по-фини.
 // Без OpenXR/D3D зависимост: тества се в test_layer.cpp. Огледало: studio/pracing_mr/bindings.py.
 #pragma once
+#include "pracing/ini.h"
 #include <cctype>
 #include <cstdint>
 #include <cstdlib>
@@ -136,17 +136,16 @@ struct Bindings {
 };
 
 inline std::string FormatBindings(const Bindings& b) {
-  std::string s = "pracing-bindings 1\n";
+  std::string s;
   for (int i = 0; i < kActionCount; ++i) s += std::string(ActionTable()[i].name) + " " + FormatCombo(b.keys[i]) + "\n";
-  return s;
+  return IniText("bindings", s);
 }
 
 // Непознатите действия се пропускат (по-нов Studio); счупен клавиш = невалиден файл (out не се пипа).
 inline bool ParseBindings(const std::string& text, Bindings* out) {
-  std::istringstream in(text);
-  std::string magic, name, combo;
-  int version = 0;
-  if (!(in >> magic >> version) || magic != "pracing-bindings" || version != 1) return false;
+  std::string lines, name, combo;
+  if (!IniLines(text, "bindings", &lines)) return false;
+  std::istringstream in(lines);
   Bindings b;  // липсващите остават по подразбиране
   while (in >> name) {
     if (!(in >> combo)) return false;

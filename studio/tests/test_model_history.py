@@ -3,7 +3,7 @@ from pracing_mr.model_history import ModelFiles
 
 
 def files(tmp_path, obj="A", pose="pa"):
-    f = ModelFiles(tmp_path / "wheel.obj", tmp_path / "wheel_pose.txt")
+    f = ModelFiles(tmp_path / "wheel.obj", tmp_path / "wheel_pose.ini")
     if obj is not None:
         f.obj.write_text(obj)
     if pose is not None:
@@ -13,8 +13,8 @@ def files(tmp_path, obj="A", pose="pa"):
 
 def test_names_live_next_to_the_real_files(tmp_path):
     f = files(tmp_path)
-    assert (f.new_obj.name, f.new_pose.name) == ("wheel_new.obj", "wheel_new_pose.txt")
-    assert (f.prev_obj.name, f.prev_pose.name) == ("wheel_prev.obj", "wheel_prev_pose.txt")
+    assert (f.new_obj.name, f.new_pose.name) == ("wheel_new.obj", "wheel_new_pose.ini")
+    assert (f.prev_obj.name, f.prev_pose.name) == ("wheel_prev.obj", "wheel_prev_pose.ini")
 
 
 def test_scan_proposal_apply_then_back_and_forth(tmp_path):

@@ -50,4 +50,4 @@ def test_shm_name_matches_cpp_header():
 def test_paths_under_localappdata(monkeypatch, tmp_path):
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
     assert settings.wheel_obj_path() == tmp_path / "PRacing-MR" / "wheel.obj"
-    assert settings.wheel_pose_path().name == "wheel_pose.txt"
+    assert settings.wheel_pose_path().name == "wheel_pose.ini"

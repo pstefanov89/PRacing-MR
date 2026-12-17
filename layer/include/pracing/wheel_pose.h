@@ -1,6 +1,12 @@
 // Поза на волана в пространството на слоя (STAGE): позиция + yaw + наклон (pitch).
-// Пази се в текстов файл, за да остане след рестарт на играта.
+// Пази се във wheel_pose.ini (и wheel_pose_saved.ini, „Save“ в overlay-а), за да остане след рестарт на играта:
+//   [wheel_pose]
+//   position = x y z       (метри)
+//   yaw = 4.917            (градуси)
+//   pitch = -6.179
+//   scale = 0.97           (само ако не е 1)
 #pragma once
+#include "pracing/ini.h"
 #include <cmath>
 #include <cstdio>
 #include <sstream>
@@ -69,35 +75,33 @@ inline void MoveWheel(WheelPlacement& w, float right, float up, float toward) {
   w.p.y += up;
 }
 
-// Мащабът (6-то число) се пише само ако не е 1: файлът без него е като преди.
+// Мащабът се пише само ако не е 1.
 inline std::string FormatPlacement(const WheelPlacement& w) {
   char buf[160];
-  if (std::fabs(w.scale - 1.0f) < 1e-6f)
-    std::snprintf(buf, sizeof(buf), "pracing-wheel-pose 1\n%.5f %.5f %.5f %.3f %.3f\n", w.p.x, w.p.y, w.p.z,
-                  w.yaw_deg, w.pitch_deg);
-  else
-    std::snprintf(buf, sizeof(buf), "pracing-wheel-pose 1\n%.5f %.5f %.5f %.3f %.3f %.4f\n", w.p.x, w.p.y, w.p.z,
-                  w.yaw_deg, w.pitch_deg, w.scale);
-  return buf;
+  int n = std::snprintf(buf, sizeof(buf), "position %.5f %.5f %.5f\nyaw %.3f\npitch %.3f\n", w.p.x, w.p.y, w.p.z,
+                        w.yaw_deg, w.pitch_deg);
+  if (std::fabs(w.scale - 1.0f) >= 1e-6f && n > 0 && n < static_cast<int>(sizeof(buf)))
+    std::snprintf(buf + n, sizeof(buf) - n, "scale %.4f\n", w.scale);
+  return IniText("wheel_pose", buf);
 }
 
 inline bool ParsePlacement(const std::string& text, WheelPlacement* out) {
   WheelPlacement w;
-  std::istringstream in(text);
-  std::string tag;
-  int version = 0;
-  if (!(in >> tag >> version >> w.p.x >> w.p.y >> w.p.z >> w.yaw_deg >> w.pitch_deg) ||
-      tag != "pracing-wheel-pose" || version != 1)
-    return false;
-  float v = 0;
-  if (in >> v) {
-    if (!(v >= 0.5f && v <= 2.0f)) return false;
-    w.scale = v;
-  } else if (!in.eof()) {
-    return false;
+  std::string lines, key;
+  if (!IniLines(text, "wheel_pose", &lines)) return false;
+  std::istringstream in(lines);
+  bool pos = false, yaw = false, pitch = false;
+  while (in >> key) {
+    if (key == "position") pos = static_cast<bool>(in >> w.p.x >> w.p.y >> w.p.z);
+    else if (key == "yaw") yaw = static_cast<bool>(in >> w.yaw_deg);
+    else if (key == "pitch") pitch = static_cast<bool>(in >> w.pitch_deg);
+    else if (key == "scale") {
+      if (!(in >> w.scale) || !(w.scale >= 0.5f && w.scale <= 2.0f)) return false;
+    }
+    else { std::string rest; std::getline(in, rest); continue; }  // непознат ключ
+    if (!in) return false;
   }
-  std::string rest;
-  if (in.clear(), in >> rest) return false;  // 7-мо число или боклук
+  if (!pos || !yaw || !pitch) return false;
   *out = w;
   return true;
 }

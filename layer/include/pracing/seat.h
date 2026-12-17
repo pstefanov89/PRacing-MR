@@ -2,11 +2,13 @@
 // без наклон) като „седалката“; всяко наместване на волана после е спрямо нея. Следващото рецентриране от същото
 // място (главата пак в позиция за каране) мести волана със същото изместване, с което се е преместила главата:
 // ако пространството на очилата се е разместило (свалени очила), воланът идва точно върху истинския.
-// Файл %LOCALAPPDATA%\PRacing-MR\seat.txt:
-//   pracing-seat 1
-//   x y z yaw          (метри и градуси, в STAGE като wheel_pose.txt)
+// Файл %LOCALAPPDATA%\PRacing-MR\seat.ini (метри и градуси, в STAGE като wheel_pose.ini):
+//   [seat]
+//   position = x y z
+//   yaw = 4.05
 // Без OpenXR/D3D зависимост: тества се в test_layer.cpp.
 #pragma once
+#include "pracing/ini.h"
 #include <cmath>
 #include <cstdio>
 #include <sstream>
@@ -49,17 +51,23 @@ inline SeatFrame ShiftSeat(const Pose& shift, const SeatFrame& s) { return SeatF
 
 inline std::string FormatSeat(const SeatFrame& s) {
   char buf[96];
-  std::snprintf(buf, sizeof(buf), "pracing-seat 1\n%.5f %.5f %.5f %.3f\n", s.p.x, s.p.y, s.p.z, s.yaw_deg);
-  return buf;
+  std::snprintf(buf, sizeof(buf), "position %.5f %.5f %.5f\nyaw %.3f\n", s.p.x, s.p.y, s.p.z, s.yaw_deg);
+  return IniText("seat", buf);
 }
 
 inline bool ParseSeat(const std::string& text, SeatFrame* out) {
   SeatFrame s;
-  std::istringstream in(text);
-  std::string tag;
-  int version = 0;
-  if (!(in >> tag >> version >> s.p.x >> s.p.y >> s.p.z >> s.yaw_deg) || tag != "pracing-seat" || version != 1)
-    return false;
+  std::string lines, key;
+  if (!IniLines(text, "seat", &lines)) return false;
+  std::istringstream in(lines);
+  bool pos = false, yaw = false;
+  while (in >> key) {
+    if (key == "position") pos = static_cast<bool>(in >> s.p.x >> s.p.y >> s.p.z);
+    else if (key == "yaw") yaw = static_cast<bool>(in >> s.yaw_deg);
+    else { std::string rest; std::getline(in, rest); continue; }  // непознат ключ
+    if (!in) return false;
+  }
+  if (!pos || !yaw) return false;
   *out = s;
   return true;
 }

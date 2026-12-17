@@ -5,6 +5,7 @@
 // ползва същия меш като маска. AppendHand може да даде и нормали (за осветяване; осветените ръце от v0.4 са махнати).
 // Без OpenXR/D3D зависимост: тества се в test_layer.cpp. Индексите са като XrHandJointEXT.
 #pragma once
+#include "pracing/ini.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -63,31 +64,28 @@ constexpr float kMinHandOpacity = 0.1f, kMaxHandOpacity = 0.7f;
 constexpr float kMinHandMarginM = -0.010f, kMaxHandMarginM = 0.030f, kMinHandRadiusM = 0.002f;
 inline const char* HandModeName(int m) { return m == kHandSilhouette ? "silhouette" : "passthrough"; }
 
-// Файл %LOCALAPPDATA%\PRacing-MR\hands.txt (пише го Studio или клавишите в играта), ред по ред:
-//   pracing-hands 1
-//   margin_mm 4.0
-//   mode passthrough        (или silhouette; старото virtual (v0.4, осветен меш, махнат) се чете като silhouette)
-//   color 210 214 222
-//   opacity 0.30
-//   hold_ms 300
-//   finger_mm -4.0          (16.12; без него 0)
+// Файл %LOCALAPPDATA%\PRacing-MR\hands.ini (пише го Studio или overlay-ът в играта):
+//   [hands]
+//   margin_mm = 4.0
+//   mode = passthrough        (или silhouette)
+//   color = 210 214 222
+//   opacity = 0.30
+//   hold_ms = 300
+//   finger_mm = -4.0
 inline std::string FormatHandStyle(const HandStyle& s) {
   char buf[220];
   std::snprintf(buf, sizeof(buf),
-                "pracing-hands 1\nmargin_mm %.1f\nmode %s\ncolor %d %d %d\nopacity %.2f\nhold_ms %d\nfinger_mm %.1f\n",
+                "margin_mm %.1f\nmode %s\ncolor %d %d %d\nopacity %.2f\nhold_ms %d\nfinger_mm %.1f\n",
                 s.margin_m * 1000.0f, HandModeName(s.mode), s.color[0], s.color[1], s.color[2], s.opacity,
                 s.hold_ms, s.finger_m * 1000.0f + 0.0f);
-  return buf;
+  return IniText("hands", buf);
 }
 
 // Непознатите ключове се пропускат; липсваща или счупена стойност = целият файл е невалиден (out не се пипа).
 inline bool ParseHandStyle(const std::string& text, HandStyle* out) {
-  std::istringstream in(text);
-  std::string line, magic;
-  int version = 0;
-  if (!std::getline(in, line)) return false;
-  std::istringstream head(line);
-  if (!(head >> magic >> version) || magic != "pracing-hands" || version != 1) return false;
+  std::string lines, line;
+  if (!IniLines(text, "hands", &lines)) return false;
+  std::istringstream in(lines);
   HandStyle s = *out;
   while (std::getline(in, line)) {
     std::istringstream l(line);
@@ -97,7 +95,7 @@ inline bool ParseHandStyle(const std::string& text, HandStyle* out) {
       std::string m;
       if (!(l >> m)) return false;
       if (m == "passthrough") s.mode = kHandPassthrough;
-      else if (m == "silhouette" || m == "virtual") s.mode = kHandSilhouette;
+      else if (m == "silhouette") s.mode = kHandSilhouette;
       else return false;
     } else if (key == "color") {
       int c[3];

@@ -30,7 +30,7 @@ pracing-mesh --width-mm 300 --depth-mm 40 --margin-mm 3
 | Ctrl+Alt+R | презарежда `wheel.obj` (след нов `pracing-mesh`, без рестарт на играта) |
 | Ctrl+Alt+A | антиалиасинг вкл./изкл. |
 
-Ctrl+Shift+F9/F10 са заети от nextlevelfps. Позата се пази в `%LOCALAPPDATA%\PRacing-MR\wheel_pose.txt` и се зарежда
+Ctrl+Shift+F9/F10 са заети от nextlevelfps. Позата се пази в `%LOCALAPPDATA%\PRacing-MR\wheel_pose.ini` и се зарежда
 при следващо пускане. Лог: `%LOCALAPPDATA%\PRacing-MR\layer.log` (нов при всяко пускане на игра).
 
 ## Билд (нужен е C++ workload във VS Build Tools)

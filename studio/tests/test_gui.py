@@ -225,7 +225,7 @@ def test_mouse_wheel_does_not_change_unfocused_fields(window):
 
 
 def test_hands_follow_the_layer_keys(window):
-    # 10.12: слоят сменя hands.txt (клавишите в играта); Studio го показва и не го връща при следваща промяна
+    # 10.12: слоят сменя hands.ini (клавишите в играта); Studio го показва и не го връща при следваща промяна
     import os
     from pracing_mr import hands
     window.hands_margin_spin.setValue(2.0)
@@ -285,7 +285,7 @@ def test_bindings_tab_keys_and_buttons(window):
     assert set(tab.key_buttons) == set(bindings.NAMES) - bindings.HIDDEN
     assert list(tab.key_buttons) == ["wheel_toggle", "overlay", "hands_toggle", "pause", "recenter"]
     assert not settings.bindings_path().exists()  # само отварянето не пише
-    # клавиш: пише bindings.txt, който слоят чете
+    # клавиш: пише bindings.ini, който слоят чете
     tab.set_key("pause", "F9")
     assert bindings.load(settings.bindings_path())["pause"] == "F9"
     assert tab.key_buttons["pause"].text() == "F9"
@@ -347,7 +347,7 @@ def test_fov_tab_halves(window):
 
 
 def test_fov_saved_in_the_game_overlay_shows_up_in_studio(window):
-    # 17.12: Save в таб View на overlay-а пише fov.txt; Studio го хваща в slow_tick() (без нов запис), иначе следващата
+    # 17.12: Save в таб View на overlay-а пише fov.ini; Studio го хваща в slow_tick() (без нов запис), иначе следващата
     # промяна в Studio връщаше старото поле
     from pracing_mr import fov
     tab = window.fov_tab
@@ -391,16 +391,16 @@ def test_restart_banner_only_while_game_runs(window, monkeypatch):
 
 
 def test_view_tab_shows_game_resolution(window):
-    # Колко пиксела ще рисува играта: от полето и резолюцията на очилата, които слоят запомня (display_fov.txt)
+    # Колко пиксела ще рисува играта: от полето и резолюцията на очилата, които слоят запомня (display_fov.ini)
     from pracing_mr import fov
     tab = window.fov_tab
     tab.spins["out"].setValue(30)
     tab.spins["in"].setValue(45)
-    assert "start the game" in tab.resolution.text()  # още няма display_fov.txt
+    assert "start the game" in tab.resolution.text()  # още няма display_fov.ini
     settings.display_fov_path().parent.mkdir(parents=True, exist_ok=True)
     settings.display_fov_path().write_text(
-        "pracing-display 1\nleft -0.942478 0.698132 0.767945 -0.959931\n"
-        "right -0.698132 0.942478 0.767945 -0.959931\nsize 3072 3264\n", encoding="ascii")
+        "[display]\nleft = -0.942478 0.698132 0.767945 -0.959931\n"
+        "right = -0.698132 0.942478 0.767945 -0.959931\nsize = 3072 3264\n", encoding="ascii")
     tab.spins["top"].setValue(35)
     display = fov.load_display(settings.display_fov_path())
     w, h = fov.game_resolution(display, fov.FovCrop(0.6, 0.9, 0.7, 1.0))
@@ -408,7 +408,7 @@ def test_view_tab_shows_game_resolution(window):
 
 
 def test_fov_profile_recommended_writes_fov(window, tmp_path):
-    """Профил „Quest 3 (препоръчан)“ от списъка -> полетата и fov.txt (хоризонтално цялото, само отгоре/отдолу)."""
+    """Профил „Quest 3 (препоръчан)“ от списъка -> полетата и fov.ini (хоризонтално цялото, само отгоре/отдолу)."""
     from pracing_mr import fov
     from pracing_mr.fov_profiles import RECOMMENDED
     tab = window.fov_tab
@@ -490,7 +490,7 @@ def test_logo_icon_and_layer_card_without_status_text(window):
 
 def test_recenter_card_has_no_headset_option(window):
     """11.12: отметката „Also when the headset recenters“ (recenter_auto, 10.12) е махната: слоят вече не мести
-    волана при рецентриране на очилата. Отварянето не пише layer.txt; действието recenter остава (14.12: wheel_place,
+    волана при рецентриране на очилата. Отварянето не пише layer.ini; действието recenter остава (14.12: wheel_place,
     поставянето по ръцете, е махнато)."""
     from pracing_mr import bindings
     assert not hasattr(window, "recenter_auto_check") and not settings.layer_quality_path().exists()
@@ -499,7 +499,7 @@ def test_recenter_card_has_no_headset_option(window):
 
 
 def test_hide_hands_writes_layer_txt(window):
-    """12.12: „Hide the hands from the game“ (layer.txt hide_hands); по подразбиране вкл., отварянето не пише,
+    """12.12: „Hide the hands from the game“ (layer.ini hide_hands); по подразбиране вкл., отварянето не пише,
     другото във файла се пази."""
     from pracing_mr import layer_quality
     assert window.hide_hands_check.isChecked() and not settings.layer_quality_path().exists()
@@ -694,7 +694,7 @@ def test_export_without_a_model(window, tmp_path):
 
 def test_key_hints_follow_the_controls(tmp_path, monkeypatch):
     # 17.12 (бъг от потребителя): overlay-ът е сменен на Ctrl+F8, а в Cockpit -> Position пишеше Ctrl+F12.
-    # Текстовете се четат от bindings.txt при старта и се сменят веднага от Controls; „Reset all keys“ ги връща.
+    # Текстовете се четат от bindings.ini при старта и се сменят веднага от Controls; „Reset all keys“ ги връща.
     from pracing_mr import bindings
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
     keys = dict(bindings.DEFAULTS, overlay="ctrl+F8", recenter="ctrl+N")

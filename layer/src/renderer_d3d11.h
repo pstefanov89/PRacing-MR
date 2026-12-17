@@ -74,11 +74,11 @@ class D3D11Renderer {
   // по пропорцията на картината), непрозрачност 0..1. Викa се преди Render на всяко око (стерео).
   void SetPanelPlace(float center_x, float center_y, float half_width, float opacity);
   bool HasPanel() const { return panel_srv_ != nullptr && panel_ps_ != nullptr; }
-  // Цвят на рамката около картината на играта (fov.txt border); по подразбиране черно.
+  // Цвят на рамката около картината на играта (fov.ini border); по подразбиране черно.
   void SetBorderColor(const int rgb[3]) {
     for (int i = 0; i < 3; ++i) border_rgb_[i] = rgb[i];
   }
-  // Черна ивица (в цвета на рамката) от толкова пиксела точно извън ключа; 0 = без (layer.txt edge).
+  // Черна ивица (в цвета на рамката) от толкова пиксела точно извън ключа; 0 = без (layer.ini edge).
   void SetKeyEdge(float px) { key_edge_px_ = px; }
   // MSAA (1, 2 или 4): преди SetTargets. 1 = без антиалиасинг.
   void SetWantedSamples(UINT samples) { wanted_samples_ = samples; }

@@ -1,7 +1,0 @@
-pracing-hands 1
-margin_mm 6.5
-mode silhouette
-color 40 42 48
-opacity 0.55
-hold_ms 450
-finger_mm -4.5
