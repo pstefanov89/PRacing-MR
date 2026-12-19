@@ -264,7 +264,7 @@ class MainWindow(QMainWindow):
         self._update = None          # updates.Release от фоновата проверка (показва го slow_tick)
         if check_updates:
             kw = {"fetch": update_fetch} if update_fetch else {}
-            self.update_thread = updates.check_async(__version__, self._on_update, **kw)
+            self.update_thread = updates.check_async(__version__, self._on_update, beta=self.cfg.beta, **kw)
 
     # ---------- рамката: меню, горна лента ----------
 
@@ -427,12 +427,17 @@ class MainWindow(QMainWindow):
         r = self._update
         if r is not None and self.update_button.isHidden():
             self.update_button.setText(f"Update to {r.version}")
-            self.update_button.setToolTip(updates.SITE)
+            self.update_button.setToolTip(self.update_url(r))
             self.update_button.show()
+
+    @staticmethod
+    def update_url(r) -> str:
+        """Стабилните се свалят от сайта; бетата (19.12) - от релийза в GitHub (на сайта я няма)."""
+        return r.url if r.beta else updates.SITE
 
     def on_update_clicked(self) -> None:
         if self._update is not None:
-            QDesktopServices.openUrl(QUrl(updates.SITE))   # сваля се от сайта
+            QDesktopServices.openUrl(QUrl(self.update_url(self._update)))
 
     def on_optimize(self, elevate=None) -> bool:
         kw = {"elevate": elevate} if elevate else {}
@@ -554,6 +559,13 @@ class MainWindow(QMainWindow):
         row.addWidget(self.check_update_button)
         row.addWidget(self.update_result, 1)
         hero.body.addLayout(row)
+        # 19.12 (потребителят): бета програма - новите неща по-рано, за да се изпробват
+        self.beta_check = QCheckBox("Join the beta program")
+        self.beta_check.setChecked(self.cfg.beta)
+        self.beta_check.toggled.connect(self.on_beta_toggled)
+        hero.body.addWidget(self.beta_check)
+        hero.body.addWidget(theme.hint("Get new features before everyone else. They may still have problems: "
+                                       "please report them."))
 
         app = theme.Card("What it does")
         app.body.addWidget(theme.hint(
@@ -587,18 +599,28 @@ class MainWindow(QMainWindow):
         self.update_result.setText("Checking...")
         QApplication.processEvents()
         kw = {"fetch": fetch} if fetch else {}
-        status, rel = updates.check_now(__version__, **kw)
+        status, rel = updates.check_now(__version__, beta=self.cfg.beta, **kw)
         self.check_update_button.setEnabled(True)
         if status == "new":
             self._update = rel
+            self.update_button.hide()   # бутонът горе: с текущия (бета или не)
             self.show_update()
+            where = "download the beta" if rel.beta else "download from pracinglab.com"
             self.update_result.setText(f'Version {rel.version} is out: <a style="color: {theme.ACCENT}" '
-                                       f'href="{updates.SITE}">download from pracinglab.com</a>')
+                                       f'href="{self.update_url(rel)}">{where}</a>')
         elif status == "latest":
             self.update_result.setText("You have the latest version.")
         else:
             self.update_result.setText("Could not check (no internet?). Try again later.")
         return status
+
+    def on_beta_toggled(self, on: bool, fetch=None) -> None:
+        """Записва се веднага; проверката тръгва пак (с бетата или без нея)."""
+        self.cfg.beta = bool(on)
+        self.save_settings()
+        self._update = None
+        self.update_button.hide()
+        self.on_check_updates(fetch)
 
     def _build_wheel_input(self) -> QWidget:
         src = theme.Card("Input device")

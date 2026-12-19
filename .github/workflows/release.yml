@@ -154,6 +154,9 @@ jobs:
           # download-artifact v5: един артефакт се разархивира направо в out/ (v4 - в out/<име>/)
           mapfile -t FILES < <(find out -type f)
           ls -l "${FILES[@]}"
+          # 19.12: VERSION с тире (0.15.0-beta.1) = бета: pre-release, вижда се само в бета програмата на Studio
+          PRE=()
+          case "$V" in *-*) PRE=(--prerelease) ;; esac
           gh release create "v$V" "${FILES[@]}" --repo "${{ github.repository }}" \
-            --target "${{ needs.version.outputs.sha }}" \
+            --target "${{ needs.version.outputs.sha }}" "${PRE[@]}" \
             --title "PRacing MR v$V" --generate-notes

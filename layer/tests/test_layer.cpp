@@ -769,6 +769,16 @@ int main(int argc, char** argv) {
       pd.q = {0, std::sin(0.2618f), 0, std::cos(0.2618f)};  // 30° около вертикалата
       CHECK(sw.Update(pd, &dp, &dr));
       NEAR(dr, 30.0f, 0.05f);
+      // 18.12: с времето на кадрите: 10 см за 11 ms е скок, 19 см за 290 ms (зареждане в AC EVO) не е
+      SpaceWatch st;
+      Pose h0{{0, 0, 0, 1}, {0.10f, 1.20f, -0.11f}}, h1 = h0, h2;
+      CHECK(!st.Update(h0, &dp, &dr, 100.000));
+      h1.p.z += 0.10f;
+      CHECK(st.Update(h1, &dp, &dr, 100.011));
+      h2 = h1;
+      h2.p.z += 0.19f;
+      CHECK(!st.Update(h2, &dp, &dr, 100.301) && dp > 0.18f);
+      CHECK(!st.Update(h2, &dp, &dr, 100.312));                // следващият кадър: наравно с последната поза
     }
     // 09.12 (AC: свалени/сложени очила): STAGE се мести; воланът се мести със същото изместване, за да остане на
     // мястото си в стаята. Изместването е скокът на главата (истинската глава за кадър не мърда).
@@ -808,6 +818,15 @@ int main(int argc, char** argv) {
       NEAR(ap.p.x, 0.1f, 1e-4);
       NEAR(ap.p.y, -0.238f, 1e-4);
       NEAR(ap.p.z, 0.05f, 1e-4);
+      // 18.12 (лог от AC EVO + OFXR): главата на (5.78, 16.54, -10.99) и обратно (19.6 м), второто 0.85 s преди
+      // събитието; тогава се взимаше само връщането и воланът отиваше на 20 м. Сега и двете се отказват.
+      RecenterFollow rf3;
+      Pose real{{0, 0, 0, 1}, {0.0f, 1.1f, -0.3f}}, bogus{QuatAxisAngle({0, 1, 0}, 2.2f), {5.78f, 16.54f, -10.99f}};
+      CHECK(!rf3.OnJump(32.225, SpaceShift(real, bogus), &ap));
+      CHECK(!rf3.OnJump(33.057, SpaceShift(bogus, real), &ap));
+      CHECK(!rf3.OnEvent(33.908, &ap));                                // нищо за прилагане
+      CHECK(!rf3.OnJump(33.910, SpaceShift(real, bogus), &ap));        // и в прозореца след събитието: не
+      CHECK(rf3.OnJump(33.950, shift, &ap) && std::fabs(ap.p.y + 0.238f) < 1e-4);   // истинското: да
     }
     // кой е рязал полето: формата, който чете Studio (fov_check.py, тест test_fov_check.py със същия текст)
     FovState fs{Fov{-0.9f, 0.7f, 0.75f, -0.95f}, Fov{-0.8f, 0.6f, 0.7f, -0.9f}, Fov{-0.8f, 0.6f, 0.7f, -0.9f}};

@@ -77,6 +77,13 @@ Studio must be running while you drive: it sends the wheel angle to the game.
 The hands' look, margin and finger length are in the overlay (tab **Hands**). The keys can be changed, or put on
 wheel buttons, in Studio under **Controls** (the overlay's arrows and Ctrl+Enter are fixed).
 
+## Beta program
+
+In Studio, **About -> Join the beta program** shows beta versions in the update check as well. They bring new
+features before everyone else and may still have problems: please [report them](https://github.com/pstefanov89/PRacing-MR/issues)
+with your `layer.log`. Betas download from the release page on GitHub. Leave the program at any time: you stay on
+your version until the next regular one comes out.
+
 ## If something is off
 
 The layer writes what it does to `%LOCALAPPDATA%\PRacing-MR\layer.log`. Please attach this file when you
@@ -106,7 +113,8 @@ game. If you change the shared memory layout in
 `python studio/tests/test_shm.py --regen`.
 
 Build the Windows app with `packaging\build_studio.ps1` (details in [docs/STUDIO.md](docs/STUDIO.md)). The version
-is in `VERSION` and `studio/pracing_mr/__init__.py`: raise both together.
+is in `VERSION` and `studio/pracing_mr/__init__.py`: raise both together. A version with a dash (`0.15.0-beta.1`)
+is released as a GitHub pre-release, which only the beta program sees.
 
 ## Code signing policy
 
@@ -123,7 +131,7 @@ signed. Free code signing provided by [SignPath.io](https://about.signpath.io/),
 
 **Privacy:** this program does not send any information to other networked systems unless the user asks for it,
 with one exception: at start, Studio asks GitHub for the latest release number to tell you about an update (a plain
-request to `api.github.com`, nothing about you or your PC is sent). The OpenXR layer makes no network connections.
+request to `api.github.com`, nothing about you or your PC is sent; in the beta program, for the latest releases). The OpenXR layer makes no network connections.
 
 ## License
 

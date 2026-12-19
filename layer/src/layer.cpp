@@ -1510,12 +1510,14 @@ void WatchSpaces(Session& s, XrTime time) {
     const XrSpaceLocationFlags need = XR_SPACE_LOCATION_POSITION_VALID_BIT | XR_SPACE_LOCATION_ORIENTATION_VALID_BIT;
     if ((loc.locationFlags & need) != need) return;
     float dp = 0, dr = 0;
-    if (w.Update(ToPose(loc.pose), &dp, &dr)) {
+    if (w.Update(ToPose(loc.pose), &dp, &dr, static_cast<double>(time) * 1e-9)) {
       Log("space jump: %s moved %.0f mm, %.1f deg in one frame (now %.3f %.3f %.3f)", name, dp * 1000, dr,
           loc.pose.position.x, loc.pose.position.y, loc.pose.position.z);
-      Pose shift;
-      if (&w == &s.head_watch && s.recenter.OnJump(NowSeconds(), SpaceShift(w.prev, w.last), &shift))
-        FollowSpaceShift(s, shift);
+      if (&w != &s.head_watch) return;
+      Pose shift, jump = SpaceShift(w.prev, w.last);
+      if (s.recenter.OnJump(NowSeconds(), jump, &shift)) FollowSpaceShift(s, shift);
+      else if (!s.recenter.Plausible(jump)) Log("space jump ignored: wrong head pose (over %.0f m)",
+                                                              s.recenter.max_shift_m);
     }
   };
   watch(s.view_space, s.space, s.head_watch, "head in anchor space");
