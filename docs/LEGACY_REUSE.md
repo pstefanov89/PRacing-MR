@@ -27,5 +27,5 @@ requirements.txt, settings.ini, Tabs/SteeringTab.py, Tabs/BindingsTab.py, Tabs/M
 ## Предложено почистване (не е направено, чака потвърждение)
 
 1. `git mv` на старите файлове в `legacy/`, за да остане историята и да не пречат.
-2. Нова структура по PROJECT.md: `layer/`, `studio/`, `scanner/`, `assets/`, `tests/`.
+2. Нова структура: `layer/`, `studio/`, `scanner/`, `assets/`, `tests/`.
 3. `dist/` и `__pycache__/` са в .gitignore, не се качват. `nuitka-crash-report.xml` може да се изтрие.
