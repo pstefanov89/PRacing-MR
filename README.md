@@ -92,8 +92,11 @@ your version until the next regular one comes out.
 
 ## If something is off
 
-The layer writes what it does to `%LOCALAPPDATA%\PRacing-MR\layer.log`. Please attach this file when you
-[report a problem](https://github.com/pstefanov89/PRacing-MR/issues).
+In Studio, **About -> Report a problem**: describe what happened and send. Studio attaches the layer logs
+(`%LOCALAPPDATA%\PRacing-MR\layer.log`), your PRacing MR settings and your PC details, each one only if you leave its
+box ticked; **Show what will be sent** shows all of it first. Your Windows user name is removed from the logs. Reports
+go to a private place that only the developer sees. You can also open an
+[issue on GitHub](https://github.com/pstefanov89/PRacing-MR/issues) (that one is public).
 
 ## For developers
 
@@ -135,8 +138,15 @@ signed. Free code signing provided by [SignPath.io](https://about.signpath.io/),
 - Only this project's own files are signed. Third-party files that ship with Studio (Python, Qt and the like) keep
   their own signatures or none.
 
-**Privacy:** this program does not send any information to other networked systems unless the user asks for it,
-with one exception: at start, Studio asks GitHub for the latest release number to tell you about an update (a plain
+**Privacy:** this program does not send any information to other networked systems unless the user asks for it
+or agrees to it:
+- **Report a problem** sends what the form shows, only when you click Send, to `pracinglab.com` (stored privately).
+- **Anonymous usage data**, only if you say yes (Studio asks once; About turns it off at any time): once a day, a
+  random installation number, the Studio version, your PC (Windows, CPU, GPU, RAM, OpenXR runtime, headset), the
+  games the layer ran in and the main PRacing MR settings. No name, no paths, no contact; your IP address is not
+  stored. **What is sent** in Studio shows the exact data.
+
+Besides that, one exception: at start, Studio asks GitHub for the latest release number to tell you about an update (a plain
 request to `api.github.com`, nothing about you or your PC is sent; in the beta program, for the latest releases).
 When you click **Update**, Studio downloads the installer of that release from this repository's GitHub releases,
 checks its size and SHA-256, runs it and starts again on the new version. The OpenXR layer makes no network connections.

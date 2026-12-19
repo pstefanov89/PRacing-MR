@@ -153,6 +153,11 @@ class StudioSettings:
     fov: dict = field(default_factory=dict)
     # 19.12: бета програмата (About): предварителните версии при проверката и нещата, които още са само в бетата
     beta: bool = False
+    # 19.12: анонимни данни (telemetry.py): None = още не е питан, True/False = отговорът; номерът на инсталацията е
+    # случаен (не е свързан с човека), датата е на последното пращане (веднъж на ден)
+    telemetry: bool | None = None
+    install_id: str = ""
+    telemetry_sent: str = ""
 
     def fov_settings(self):
         from .fov_profiles import from_dict
@@ -188,7 +193,9 @@ class StudioSettings:
                    hands_visible=bool(d.get("hands_visible", True)),
                    buttons=dict(d.get("buttons") or {}) if isinstance(d.get("buttons"), dict) else {},
                    fov=dict(fov) if isinstance(fov, dict) else {},
-                   beta=d.get("beta") is True)
+                   beta=d.get("beta") is True,
+                   telemetry=d.get("telemetry") if isinstance(d.get("telemetry"), bool) else None,
+                   install_id=str(d.get("install_id") or ""), telemetry_sent=str(d.get("telemetry_sent") or ""))
 
     def save(self, path: str | Path | None = None) -> None:
         path = Path(path) if path else data_dir() / "studio.json"
