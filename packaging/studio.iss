@@ -51,6 +51,9 @@ WizardImageFile=wizard\side_100.bmp,wizard\side_200.bmp
 WizardSmallImageFile=wizard\small_100.bmp,wizard\small_200.bmp
 LicenseFile=..\LICENSE
 CloseApplications=yes
+; 19.12: no language question; Windows display language picks it (Bulgarian -> bg, anything else -> en, the first)
+ShowLanguageDialog=no
+LanguageDetectionMethod=uilanguage
 
 [Languages]
 Name: "en"; MessagesFile: "compiler:Default.isl"
