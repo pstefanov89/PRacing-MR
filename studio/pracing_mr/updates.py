@@ -20,7 +20,7 @@ from pathlib import Path
 
 REPO = "pstefanov89/PRacing-MR"
 # 11.12 (потребителят): свалянето е от сайта (той препраща към релийза в GitHub); GitHub само проверява за версия
-SITE = "https://www.pracinglab.com/"
+SITE = "https://pracinglab.com/en/pracing-mr/"  # 20.12: страницата на PRacing MR (EN, както Studio)
 # 19.12: бета програмата (About): и предварителните релийзи (таг v0.15.0-beta.1, "pre-release" в GitHub).
 # 20.12: списъкът и без бета програмата (newer() маха предварителните): бележките на всички пропуснати версии
 API_ALL = f"https://api.github.com/repos/{REPO}/releases?per_page=20"
