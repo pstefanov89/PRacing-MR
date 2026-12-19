@@ -27,3 +27,7 @@ photos/
 
 # локални настройки на редактора
 .vscode/
+
+# project notes (local only, 19.12)
+CLAUDE.md
+PROJECT.md
