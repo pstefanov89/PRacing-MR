@@ -141,18 +141,25 @@ signed. Free code signing provided by [SignPath.io](https://about.signpath.io/),
 - Only this project's own files are signed. Third-party files that ship with Studio (Python, Qt and the like) keep
   their own signatures or none.
 
-**Privacy:** this program does not send any information to other networked systems unless the user asks for it
-or agrees to it:
-- **Report a problem** sends what the form shows, only when you click Send, to `pracinglab.com` (stored privately).
-- **Anonymous usage data**, only if you say yes (Studio asks once; About turns it off at any time): once a day, a
-  random installation number, the Studio version, your PC (Windows, CPU, GPU, RAM, OpenXR runtime, headset), the
-  games the layer ran in and the main PRacing MR settings. No name, no paths, no contact; your IP address is not
-  stored. **What is sent** in Studio shows the exact data.
+**Privacy:** this program does not transfer any information to other networked systems unless the user asks for it
+or agrees to it. The full privacy policy is [below](#privacy); the installer shows it too.
 
-Besides that, one exception: at start, Studio asks GitHub for the latest release number to tell you about an update (a plain
-request to `api.github.com`, nothing about you or your PC is sent; in the beta program, for the latest releases).
-When you click **Update**, Studio downloads the installer of that release from this repository's GitHub releases,
-checks its size and SHA-256, runs it and starts again on the new version. The OpenXR layer makes no network connections.
+## Privacy
+
+PRacing MR sends nothing about you unless you allow it or ask for it. The installer shows this on its **Privacy**
+page, with a box for each choice; both can be changed any time in Studio, **About**.
+
+- **Report a problem** sends what the form shows, only when you click Send, to `pracinglab.com` (stored privately).
+- **Anonymous usage data**, only if you say yes (in the installer, or Studio asks once; About turns it off at any
+  time): once a day, a random installation number, the Studio version, your PC (Windows, CPU, GPU, RAM, OpenXR
+  runtime, headset), the games the layer ran in and the main PRacing MR settings. No name, no paths, no contact; your
+  IP address is not stored. **What is sent** in Studio shows the exact data.
+- **Update check** (on unless you turn it off: installer or About, "Check for updates when Studio starts"): at start,
+  Studio asks GitHub for the latest release number (a plain request to `api.github.com`, nothing about you or your PC
+  is sent; in the beta program, for the latest releases). **Check for updates** in About works either way.
+- When you click **Update**, Studio downloads the installer of that release from this repository's GitHub releases,
+  checks its size and SHA-256, runs it and starts again on the new version.
+- The OpenXR layer makes no network connections.
 
 ## License
 
