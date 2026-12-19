@@ -77,6 +77,12 @@ Studio must be running while you drive: it sends the wheel angle to the game.
 The hands' look, margin and finger length are in the overlay (tab **Hands**). The keys can be changed, or put on
 wheel buttons, in Studio under **Controls** (the overlay's arrows and Ctrl+Enter are fixed).
 
+## Updates
+
+Studio tells you when a new version is out. Click **Update to ...**: it downloads the new version with a progress bar,
+installs it (Windows asks for permission) and starts again. Your settings and wheel model stay. The portable version
+opens the download page instead.
+
 ## Beta program
 
 In Studio, **About -> Join the beta program** shows beta versions in the update check as well. They bring new
@@ -131,7 +137,9 @@ signed. Free code signing provided by [SignPath.io](https://about.signpath.io/),
 
 **Privacy:** this program does not send any information to other networked systems unless the user asks for it,
 with one exception: at start, Studio asks GitHub for the latest release number to tell you about an update (a plain
-request to `api.github.com`, nothing about you or your PC is sent; in the beta program, for the latest releases). The OpenXR layer makes no network connections.
+request to `api.github.com`, nothing about you or your PC is sent; in the beta program, for the latest releases).
+When you click **Update**, Studio downloads the installer of that release from this repository's GitHub releases,
+checks its size and SHA-256, runs it and starts again on the new version. The OpenXR layer makes no network connections.
 
 ## License
 
