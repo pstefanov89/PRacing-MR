@@ -79,6 +79,9 @@ jobs:
       - name: Inno Setup
         run: choco install innosetup --no-progress -y
       - name: Studio exe (with the layer next to it)
+        env:
+          # 19.12: signs bug reports and usage data (studio/pracing_mr/report.py); the site checks it (REPORT_KEY)
+          PRACING_REPORT_KEY: ${{ secrets.PRACING_REPORT_KEY }}
         run: powershell -ExecutionPolicy Bypass -File packaging\build_studio.ps1 -SkipLayer -Stage app
       - name: Upload for signing (exe + DLL)
         id: unsigned_app

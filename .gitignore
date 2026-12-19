@@ -31,3 +31,6 @@ photos/
 # project notes (local only, 19.12)
 CLAUDE.md
 PROJECT.md
+
+# 19.12: report signing key, written by packaging/build_studio.ps1 for the release build only
+studio/pracing_mr/_build_key.py

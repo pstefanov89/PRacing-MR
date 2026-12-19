@@ -46,6 +46,14 @@ $exclude = @("cv2", "PIL", "matplotlib", "pandas", "IPython", "tkinter", "pytest
              "requests", "httpx", "embreex", "mapbox_earcut", "scipy.datasets", "skimage.data")
 $consoleMode = if ($Console) { "force" } else { "disable" }
 $excludeArgs = $exclude | ForEach-Object { "--nofollow-import-to=$_" }
+# 19.12: the key that signs bug reports and usage data (report.py) goes into the exe only, never into the repo.
+# CI: secret PRACING_REPORT_KEY. Without it the build works, but that Studio cannot send reports.
+$keyFile = Join-Path $root "studio\pracing_mr\_build_key.py"
+if ($env:PRACING_REPORT_KEY) {
+    Set-Content -Encoding ascii -Path $keyFile -Value ('KEY = "' + $env:PRACING_REPORT_KEY.Trim() + '"')
+} else {
+    Write-Warning "PRACING_REPORT_KEY is not set: this Studio will not be able to send reports"
+}
 Push-Location (Join-Path $root "studio")
 try {
     & $Python -m nuitka --standalone --assume-yes-for-downloads --msvc=latest `
@@ -62,7 +70,10 @@ try {
         --output-dir=$nuitkaOut --output-filename=PRacingStudio.exe `
         pracing_studio.py
     if ($LASTEXITCODE -ne 0) { throw "nuitka failed" }
-} finally { Pop-Location }
+} finally {
+    Pop-Location
+    if (Test-Path $keyFile) { Remove-Item -Force $keyFile }
+}
 Move-Item (Join-Path $nuitkaOut "pracing_studio.dist") $app
 
 # 3. the layer next to the exe (Studio "Inject" copies it from here)

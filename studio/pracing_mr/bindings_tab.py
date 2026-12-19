@@ -115,6 +115,8 @@ class BindingsTab(QWidget):
             g.addWidget(clear, row, 3)
             self.key_buttons[name] = kb
             self.pad_buttons[name] = pb
+        # 19.12: празен ред отдолу поема височината; иначе редовете се разтягаха и падаха в дъното на страницата
+        g.setRowStretch(len(shown) + 1, 1)
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setWidget(grid_host)

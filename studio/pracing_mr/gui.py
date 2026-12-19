@@ -21,7 +21,8 @@ from PySide6.QtWidgets import (QAbstractSpinBox, QApplication, QButtonGroup, QCh
                                QVBoxLayout, QWidget)
 
 from . import (__version__, bindings, game_state, hands, joystick, layer_install, layer_order, layer_quality,
-               migrate, model_history, model_import, placement, settings, shm, theme, updates, wheel_mesh)
+               migrate, model_history, model_import, placement, settings, shm, telemetry, theme, updates, wheel_mesh)
+from .report_dialog import PreviewDialog, ReportDialog
 from .bindings_tab import BindingsTab
 from .cockpit import CockpitPage, ObjectPanel, OBJECTS, section, soon_panel
 from .engine import Engine
@@ -230,6 +231,7 @@ class MainWindow(QMainWindow):
         ml.setContentsMargins(0, 0, 0, 0)
         ml.setSpacing(0)
         ml.addWidget(self._build_header())
+        ml.addWidget(self._build_consent_bar())
         ml.addWidget(self.restart_banner)
         ml.addWidget(self.stack, 1)
         central = QWidget()
@@ -272,6 +274,8 @@ class MainWindow(QMainWindow):
         if check_updates:
             kw = {"fetch": update_fetch} if update_fetch else {}
             self.update_thread = updates.check_async(__version__, self._on_update, beta=self.cfg.beta, **kw)
+            # 19.12: анонимните данни, ако е разрешено (веднъж на ден); датата се записва с настройките
+            self.telemetry_thread = telemetry.send_if_due(self.cfg, __version__, save=lambda: None)
 
     # ---------- рамката: меню, горна лента ----------
 
@@ -637,7 +641,11 @@ class MainWindow(QMainWindow):
         self.check_update_button.clicked.connect(self.on_check_updates)
         self.update_result = theme.hint("")
         self.update_result.setOpenExternalLinks(True)
+        # 19.12: доклад за бъг от Studio (report_dialog.py): форма + логовете, към частно място на сайта
+        self.report_button = theme.button("Report a problem")
+        self.report_button.clicked.connect(self.on_report_problem)
         row.addWidget(self.check_update_button)
+        row.addWidget(self.report_button)
         row.addWidget(self.update_result, 1)
         hero.body.addLayout(row)
         # 19.12 (потребителят): бета програма - новите неща по-рано, за да се изпробват
@@ -647,6 +655,18 @@ class MainWindow(QMainWindow):
         hero.body.addWidget(self.beta_check)
         hero.body.addWidget(theme.hint("Get new features before everyone else. They may still have problems: "
                                        "please report them."))
+        self.telemetry_check = QCheckBox("Share anonymous usage data")
+        self.telemetry_check.setChecked(self.cfg.telemetry is True)
+        self.telemetry_check.toggled.connect(self.on_telemetry_toggled)
+        trow = QHBoxLayout()
+        trow.addWidget(self.telemetry_check)
+        what = theme.button("What is sent")
+        what.clicked.connect(self.on_telemetry_preview)
+        trow.addWidget(what)
+        trow.addStretch(1)
+        hero.body.addLayout(trow)
+        hero.body.addWidget(theme.hint("Your PC, games and PRacing MR settings, once a day, without your name. "
+                                       "It shows what to test and improve."))
 
         app = theme.Card("What it does")
         app.body.addWidget(theme.hint(
@@ -668,7 +688,7 @@ class MainWindow(QMainWindow):
         # 11.12 (потребителят): GitHub да не се набива на очи
         url = f"https://github.com/{updates.REPO}"
         gh = QLabel(f'<a style="color: {theme.MUTED}" href="{url}">Source code</a> &nbsp;·&nbsp; '
-                    f'<a style="color: {theme.MUTED}" href="{url}/issues">Report a problem</a>')
+                    f'<a style="color: {theme.MUTED}" href="{url}/issues">Issues on GitHub</a>')
         gh.setStyleSheet("font-size: 12px;")
         gh.setOpenExternalLinks(True)
         me.body.addWidget(gh)
@@ -694,6 +714,61 @@ class MainWindow(QMainWindow):
         else:
             self.update_result.setText("Could not check (no internet?). Try again later.")
         return status
+
+    # ---------- 19.12: доклад за бъг, анонимни данни ----------
+
+    def _build_consent_bar(self) -> QWidget:
+        """Един ред при първото пускане: съгласие за анонимните данни (без избран отговор; GDPR)."""
+        bar = QFrame()
+        bar.setObjectName("consentBar")
+        row = QHBoxLayout(bar)
+        row.setContentsMargins(28, 8, 28, 8)
+        # 19.12 (потребителят): само два бутона; „Yes“ оранжев, „No“ незабележим; какво се праща - връзка в текста
+        ask = QLabel("Help make PRacing MR better: share anonymous data about your PC, games and settings? "
+                     f'<a style="color: {theme.MUTED}" href="#what">What is sent</a>')
+        ask.linkActivated.connect(lambda _link: self.on_telemetry_preview())
+        row.addWidget(ask, 1)
+        for text, kind, slot in (("No", "ghost", lambda: self.set_telemetry(False)),
+                                 ("Yes", "accent", lambda: self.set_telemetry(True))):
+            b = theme.button(text, kind)
+            b.clicked.connect(slot)
+            row.addWidget(b)
+        bar.setVisible(self.cfg.telemetry is None)
+        self.consent_bar = bar
+        return bar
+
+    def set_telemetry(self, on: bool) -> None:
+        self.cfg.telemetry = bool(on)
+        if on and not self.cfg.install_id:
+            self.cfg.install_id = telemetry.new_install_id()
+        self.consent_bar.hide()
+        self.telemetry_check.blockSignals(True)
+        self.telemetry_check.setChecked(bool(on))
+        self.telemetry_check.blockSignals(False)
+        self.save_settings()
+        if on and settings.FROZEN:
+            self.telemetry_thread = telemetry.send_if_due(self.cfg, __version__, save=lambda: None)
+
+    def on_telemetry_toggled(self, on: bool) -> None:
+        self.set_telemetry(on)
+
+    def telemetry_preview_body(self) -> dict:
+        cfg = self.cfg
+        if not cfg.install_id:   # прегледът е и преди „да“: с примерен номер
+            import copy
+            cfg = copy.copy(cfg)
+            cfg.install_id = "(a random number, made when you say yes)"
+        return telemetry.payload(cfg, __version__)
+
+    def on_telemetry_preview(self) -> PreviewDialog:
+        dlg = PreviewDialog(self, "Anonymous usage data: what is sent", self.telemetry_preview_body())
+        dlg.show()
+        return dlg
+
+    def on_report_problem(self) -> ReportDialog:
+        dlg = ReportDialog(self, __version__)
+        dlg.show()
+        return dlg
 
     def on_beta_toggled(self, on: bool, fetch=None) -> None:
         """Записва се веднага; проверката тръгва пак (с бетата или без нея)."""
