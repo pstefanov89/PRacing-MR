@@ -1,14 +1,19 @@
 """Проверка за нова версия (10.12): последният релийз в GitHub срещу __version__.
 
-Само проверява и казва (един ред в Studio, бутон към страницата на релийза); нищо не се сваля само. Във фонова
-нишка при старта; без интернет или при грешка - тихо нищо (Studio не чака и не пада).
+Проверява във фонова нишка при старта; без интернет или при грешка - тихо нищо (Studio не чака и не пада).
+19.12 (потребителят): инсталираното Studio се обновява само - бутонът сваля инсталатора от релийза (с напредък,
+проверка на размера и SHA-256 от GitHub), пуска го тихо и Studio се затваря; инсталаторът го пуска отново.
+Портабъл и от кода: бутонът отваря страницата за сваляне.
 """
 from __future__ import annotations
 
+import hashlib
 import json
+import sys
 import threading
 import urllib.request
 from dataclasses import dataclass
+from pathlib import Path
 
 REPO = "pstefanov89/PRacing-MR"
 # 11.12 (потребителят): свалянето е от сайта (той препраща към релийза в GitHub); GitHub само проверява за версия
@@ -17,6 +22,14 @@ API = f"https://api.github.com/repos/{REPO}/releases/latest"
 # 19.12: бета програмата (About): и предварителните релийзи (таг v0.15.0-beta.1, "pre-release" в GitHub)
 API_ALL = f"https://api.github.com/repos/{REPO}/releases?per_page=20"
 TIMEOUT_S = 5.0
+# само оттук (релийзите на нашето репо; GitHub пренасочва към своя сървър за файлове)
+DOWNLOAD_PREFIX = f"https://github.com/{REPO}/releases/download/"
+# packaging/studio.iss: с него инсталаторът пуска Studio след тихото обновяване
+RESTART_PARAM = "/PRACINGRESTART=1"
+
+
+class UpdateError(Exception):
+    pass
 
 
 @dataclass
@@ -24,6 +37,9 @@ class Release:
     version: str
     url: str
     beta: bool = False   # предварителен: сваля се от страницата на релийза в GitHub (сайтът дава само стабилните)
+    installer_url: str = ""     # PRacingStudio-<версия>-setup.exe от релийза ("" = няма: само страницата)
+    installer_size: int = 0
+    installer_sha256: str = ""  # от GitHub ("digest"); "" = не е дадено, проверява се само размерът
 
 
 def parse_version(text: str) -> tuple[int, ...] | None:
@@ -64,8 +80,25 @@ def newer(release: dict, current: str, beta: bool = False) -> Release | None:
     new, cur = version_key(tag), version_key(current)
     if new is None or cur is None or new <= cur:
         return None
-    return Release(tag.lstrip("vV"), str(release.get("html_url", f"https://github.com/{REPO}/releases")),
-                   bool(release.get("prerelease")))
+    version = tag.lstrip("vV")
+    return Release(version, str(release.get("html_url", f"https://github.com/{REPO}/releases")),
+                   bool(release.get("prerelease")), *installer_asset(release, version))
+
+
+def installer_asset(release: dict, version: str) -> tuple[str, int, str]:
+    """Инсталаторът сред файловете на релийза: (адрес, размер, sha256) или ("", 0, "")."""
+    want = f"PRacingStudio-{version}-setup.exe"
+    for a in release.get("assets") or []:
+        if not isinstance(a, dict) or a.get("name") != want:
+            continue
+        url = str(a.get("browser_download_url", ""))
+        size = a.get("size")
+        if not url.startswith(DOWNLOAD_PREFIX) or not isinstance(size, int) or size <= 0:
+            return "", 0, ""
+        digest = str(a.get("digest") or "")
+        sha = digest[7:].lower() if digest.lower().startswith("sha256:") else ""
+        return url, size, sha
+    return "", 0, ""
 
 
 def newest(releases, current: str, beta: bool = False) -> Release | None:
@@ -106,3 +139,59 @@ def check_async(current: str, on_result, fetch=None, beta: bool = False) -> thre
     t = threading.Thread(target=run, name="pracing-update-check", daemon=True)
     t.start()
     return t
+
+
+def can_self_update() -> bool:
+    """Само инсталираното (Inno Setup оставя unins000.exe до exe-то); портабъл и от кода - не."""
+    from . import settings
+    return settings.FROZEN and (settings.app_dir() / "unins000.exe").exists()
+
+
+def download(rel: Release, dest_dir: Path, on_progress=None, cancelled=None, opener=None,
+             chunk: int = 256 * 1024) -> Path:
+    """Сваля инсталатора в dest_dir; on_progress(свалено, общо); cancelled() -> True спира. Грешен размер или
+    SHA-256: UpdateError и файлът се трие."""
+    if not rel.installer_url.startswith(DOWNLOAD_PREFIX) or rel.installer_size <= 0:
+        raise UpdateError("no installer in this release")
+    dest_dir = Path(dest_dir)
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    final = dest_dir / f"PRacingStudio-{rel.version}-setup.exe"
+    part = final.with_name(final.name + ".part")
+    req = urllib.request.Request(rel.installer_url, headers={"User-Agent": "PRacingStudio"})
+    sha, done = hashlib.sha256(), 0
+    try:
+        with (opener or urllib.request.urlopen)(req, timeout=30) as r, open(part, "wb") as f:
+            while True:
+                if cancelled and cancelled():
+                    raise UpdateError("cancelled")
+                block = r.read(chunk)
+                if not block:
+                    break
+                done += len(block)
+                if done > rel.installer_size:
+                    raise UpdateError("the download is bigger than the release says")
+                sha.update(block)
+                f.write(block)
+                if on_progress:
+                    on_progress(done, rel.installer_size)
+        if done != rel.installer_size:
+            raise UpdateError("the download is incomplete")
+        if rel.installer_sha256 and sha.hexdigest() != rel.installer_sha256:
+            raise UpdateError("the download is damaged (SHA-256 does not match)")
+        part.replace(final)
+        return final
+    except BaseException:
+        part.unlink(missing_ok=True)
+        raise
+
+
+def run_installer(path: Path, shell_execute=None) -> bool:
+    """Пуска инсталатора тихо (прозорецът му с напредъка се вижда; иска UAC). False = не тръгна (отказан UAC)."""
+    params = f"/SILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS /NORESTARTAPPLICATIONS {RESTART_PARAM}"
+    if shell_execute is None:
+        if sys.platform != "win32":
+            return False
+        import ctypes
+        shell_execute = ctypes.windll.shell32.ShellExecuteW
+    # ShellExecute, не CreateProcess: инсталаторът иска администратор (CreateProcess връща грешка 740)
+    return int(shell_execute(None, "open", str(path), params, None, 1)) > 32

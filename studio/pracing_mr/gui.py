@@ -8,6 +8,8 @@ Position, Visibility; cockpit.py), View (полето и качеството), 
 from __future__ import annotations
 
 import sys
+import tempfile
+import threading
 from pathlib import Path
 
 import numpy as np
@@ -15,7 +17,7 @@ from PySide6.QtCore import QEvent, QObject, QPointF, QSize, Qt, QTimer, QUrl
 from PySide6.QtGui import QColor, QDesktopServices, QPainter, QPen, QPolygonF
 from PySide6.QtWidgets import (QAbstractSpinBox, QApplication, QButtonGroup, QCheckBox, QColorDialog, QComboBox,
                                QDoubleSpinBox, QFileDialog, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit,
-                               QMainWindow, QProgressBar, QPushButton, QScrollArea, QSlider, QSpinBox, QStackedWidget,
+                               QMainWindow, QProgressBar, QProgressDialog, QPushButton, QScrollArea, QSlider, QSpinBox, QStackedWidget,
                                QVBoxLayout, QWidget)
 
 from . import (__version__, bindings, game_state, hands, joystick, layer_install, layer_order, layer_quality,
@@ -262,6 +264,11 @@ class MainWindow(QMainWindow):
         self.save_timer = QTimer(self, singleShot=True, interval=500)
         self.save_timer.timeout.connect(self.save_settings)
         self._update = None          # updates.Release от фоновата проверка (показва го slow_tick)
+        # 19.12: самообновяването (тестовете ги подменят)
+        self._can_self_update = updates.can_self_update
+        self._download = updates.download
+        self._run_installer = updates.run_installer
+        self._self_update = None     # (прозорецът, състоянието, нишката) докато сваля
         if check_updates:
             kw = {"fetch": update_fetch} if update_fetch else {}
             self.update_thread = updates.check_async(__version__, self._on_update, beta=self.cfg.beta, **kw)
@@ -436,8 +443,82 @@ class MainWindow(QMainWindow):
         return r.url if r.beta else updates.SITE
 
     def on_update_clicked(self) -> None:
-        if self._update is not None:
-            QDesktopServices.openUrl(QUrl(self.update_url(self._update)))
+        r = self._update
+        if r is None:
+            return
+        if r.installer_url and self._can_self_update():
+            self.start_self_update(r)
+        else:   # портабъл, от кода или релийз без инсталатор: страницата за сваляне
+            QDesktopServices.openUrl(QUrl(self.update_url(r)))
+
+    def start_self_update(self, r) -> dict:
+        """19.12: сваля инсталатора с напредък (фонова нишка, таймерът обновява прозореца), после го пуска и Studio
+        се затваря; инсталаторът пуска Studio отново."""
+        dlg = QProgressDialog(f"Downloading PRacing MR Studio {r.version}", "Cancel", 0, 1000, self)
+        dlg.setWindowTitle("Update")
+        dlg.setMinimumWidth(460)
+        dlg.setWindowModality(Qt.WindowModal)
+        dlg.setMinimumDuration(0)
+        dlg.setAutoClose(False)
+        dlg.setAutoReset(False)
+        state = {"done": 0, "total": r.installer_size, "path": None, "error": None, "cancel": False,
+                 "finished": False}
+        dlg.canceled.connect(lambda: state.update(cancel=True))
+
+        def run():
+            try:
+                state["path"] = self._download(r, Path(tempfile.gettempdir()) / "PRacing-MR-update",
+                                               on_progress=lambda d, t: state.update(done=d, total=t),
+                                               cancelled=lambda: state["cancel"])
+            except Exception as e:  # noqa: BLE001 - мрежа, диск, проверка: казва се на човека
+                state["error"] = str(e) or type(e).__name__
+            state["finished"] = True
+
+        timer = QTimer(self, interval=100)
+
+        def poll():
+            total = max(1, state["total"])
+            dlg.setValue(min(1000, state["done"] * 1000 // total))
+            dlg.setLabelText(f"Downloading PRacing MR Studio {r.version}: "
+                             f"{state['done'] / 1e6:.0f} of {total / 1e6:.0f} MB")
+            if state["finished"]:
+                timer.stop()
+                self.finish_self_update(r, dlg, state)
+        timer.timeout.connect(poll)
+        thread = threading.Thread(target=run, name="pracing-update-download", daemon=True)
+        self._self_update = (dlg, state, thread)
+        thread.start()
+        timer.start()
+        dlg.show()
+        return state
+
+    def finish_self_update(self, r, dlg, state) -> bool:
+        """Свалено: пуска инсталатора и затваря Studio (True). Грешка или отказ: казва и Studio си остава."""
+        self._self_update = None
+        cancelled = state["cancel"]   # преди close(): затварянето на QProgressDialog също пуска canceled
+        if state["error"] or not state["path"]:
+            dlg.close()
+            if not cancelled:
+                self.update_button.setToolTip(f"Last try failed: {state['error']}")
+                msg = (f"The update could not be downloaded ({state['error']}). "
+                             f"Try again, or download it from the release page.")
+                self.update_result.setText(msg)
+                self.statusBar().showMessage(msg, 15000)
+            return False
+        dlg.setLabelText("Starting the installer...")
+        dlg.setCancelButton(None)
+        QApplication.processEvents()
+        _release_app_mutex()    # иначе инсталаторът (AppMutex) чака Studio
+        if not self._run_installer(state["path"]):
+            _hold_app_mutex()
+            dlg.close()
+            msg = "The installer did not start (Windows needs your permission to install). Try again."
+            self.update_result.setText(msg)
+            self.statusBar().showMessage(msg, 15000)
+            return False
+        dlg.close()
+        self.close()            # настройките се записват (closeEvent); инсталаторът пуска новото Studio
+        return True
 
     def on_optimize(self, elevate=None) -> bool:
         kw = {"elevate": elevate} if elevate else {}
@@ -1355,6 +1436,15 @@ def _hold_app_mutex() -> None:
     if sys.platform == "win32" and _app_mutex is None:
         import ctypes
         _app_mutex = ctypes.windll.kernel32.CreateMutexW(None, False, APP_MUTEX)  # живее до края на процеса
+
+
+def _release_app_mutex() -> None:
+    """19.12: преди самообновяването: инсталаторът не пуска, докато мютексът е жив."""
+    global _app_mutex
+    if sys.platform == "win32" and _app_mutex:
+        import ctypes
+        ctypes.windll.kernel32.CloseHandle(_app_mutex)
+    _app_mutex = None
 
 
 def main(argv: list[str] | None = None) -> int:

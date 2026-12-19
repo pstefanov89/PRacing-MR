@@ -76,6 +76,8 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 [Run]
 ; as the user who started setup, not as admin: Studio writes the settings to that user's %LOCALAPPDATA%
 Filename: "{app}\PRacingStudio.exe"; Description: "{cm:LaunchProgram,PRacing MR Studio}"; Flags: nowait postinstall skipifsilent runasoriginaluser
+; 19.12: Studio updated itself (updates.run_installer: /SILENT /PRACINGRESTART=1): start it again when done
+Filename: "{app}\PRacingStudio.exe"; Flags: nowait runasoriginaluser; Check: RestartAfterUpdate
 
 [UninstallRun]
 ; the uninstaller is already admin: no extra UAC prompt for the HKLM layer key
@@ -91,6 +93,11 @@ const
 
 var
   DeleteUserData: Boolean;
+
+function RestartAfterUpdate(): Boolean;
+begin
+  Result := WizardSilent() and (ExpandConstant('{param:PRACINGRESTART|0}') = '1');
+end;
 
 function UserDataDir(): String;
 begin
