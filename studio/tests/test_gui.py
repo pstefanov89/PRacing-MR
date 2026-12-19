@@ -239,6 +239,20 @@ def test_hands_follow_the_layer_keys(window):
     assert hands.load(settings.hands_path()) == hands.HandStyle(margin_mm=-9.0, hold_ms=500)
 
 
+def test_controls_rows_stay_at_the_top(window):
+    """19.12: в голям прозорец редовете с клавишите падаха в дъното (мрежата се разтягаше по височината)."""
+    window.resize(1280, 800)
+    window.show()
+    window.show_page("controls")
+    QApplication.processEvents()
+    first = window.bindings_tab.key_buttons["wheel_toggle"]
+    last = window.bindings_tab.key_buttons["recenter"]
+    y0 = first.mapTo(window.bindings_tab, first.rect().topLeft()).y()
+    y1 = last.mapTo(window.bindings_tab, last.rect().topLeft()).y()
+    # измерено на 1280x800: преди първият ред беше на ~440 px, редовете през 44 px; сега първият е под заглавката
+    assert y0 < 150 and y1 - y0 < 5 * 60
+
+
 def test_hands_controls(window):
     from pracing_mr import hands
     assert window.hands_check.isChecked() and window.hands_margin_spin.value() == hands.HandStyle().margin_mm
