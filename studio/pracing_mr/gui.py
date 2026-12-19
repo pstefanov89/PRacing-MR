@@ -723,10 +723,13 @@ class MainWindow(QMainWindow):
         bar.setObjectName("consentBar")
         row = QHBoxLayout(bar)
         row.setContentsMargins(28, 8, 28, 8)
-        row.addWidget(QLabel("Help make PRacing MR better: share anonymous data about your PC, games and settings?"), 1)
-        for text, kind, slot in (("What is sent", "", self.on_telemetry_preview),
-                                 ("No", "", lambda: self.set_telemetry(False)),
-                                 ("Yes, share", "accent", lambda: self.set_telemetry(True))):
+        # 19.12 (потребителят): само два бутона; „Yes“ оранжев, „No“ незабележим; какво се праща - връзка в текста
+        ask = QLabel("Help make PRacing MR better: share anonymous data about your PC, games and settings? "
+                     f'<a style="color: {theme.MUTED}" href="#what">What is sent</a>')
+        ask.linkActivated.connect(lambda _link: self.on_telemetry_preview())
+        row.addWidget(ask, 1)
+        for text, kind, slot in (("No", "ghost", lambda: self.set_telemetry(False)),
+                                 ("Yes", "accent", lambda: self.set_telemetry(True))):
             b = theme.button(text, kind)
             b.clicked.connect(slot)
             row.addWidget(b)

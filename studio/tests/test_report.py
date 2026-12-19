@@ -176,6 +176,16 @@ def _window(tmp_path, monkeypatch, cfg=None):
 def test_consent_bar_asks_once(tmp_path, monkeypatch):
     app, win = _window(tmp_path, monkeypatch)
     assert not win.consent_bar.isHidden() and not win.telemetry_check.isChecked()
+    from PySide6.QtWidgets import QLabel, QPushButton
+    buttons = [b.text() for b in win.consent_bar.findChildren(QPushButton)]
+    assert buttons == ["No", "Yes"]                                        # само два бутона
+    opened = []
+    monkeypatch.setattr(win, "on_telemetry_preview", lambda: opened.append(1))
+    ask = next(lab for lab in win.consent_bar.findChildren(QLabel) if "What is sent" in lab.text())
+    ask.linkActivated.emit("#what")                                        # връзката в текста
+    assert opened == [1]
+    monkeypatch.undo()
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
     preview = win.on_telemetry_preview()                                   # и преди отговора
     assert "a random number" in preview.text.toPlainText()
     preview.close()
