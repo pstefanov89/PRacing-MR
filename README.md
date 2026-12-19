@@ -125,6 +125,9 @@ Build the Windows app with `packaging\build_studio.ps1` (details in [docs/STUDIO
 is in `VERSION` and `studio/pracing_mr/__init__.py`: raise both together. A version with a dash (`0.15.0-beta.1`)
 is released as a GitHub pre-release, which only the beta program sees.
 
+Reports and usage data are signed with a key that only the release build has (Actions secret `PRACING_REPORT_KEY`;
+the site checks it). Studio built or run from source cannot send them unless you set that variable yourself.
+
 ## Code signing policy
 
 Windows builds (the installer, `PRacingStudio.exe` and the layer `XR_APILAYER_PRACINGLAB.dll`) are meant to be

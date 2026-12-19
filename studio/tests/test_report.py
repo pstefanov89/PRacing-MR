@@ -1,5 +1,7 @@
 """19.12: доклад за бъг и анонимни данни (report.py, telemetry.py, sysinfo.py, report_dialog.py)."""
 import datetime as dt
+import hashlib
+import hmac
 import json
 import os
 import sys
@@ -79,13 +81,22 @@ def test_long_log_keeps_the_end(data, monkeypatch):
     assert text.endswith("THE END") and text.startswith("[... beginning cut ...]") and len(text) < 140
 
 
+KEY = "test-key-0123456789abcdef"
+
+
 class _Handler(BaseHTTPRequestHandler):
     answers = {}
     got = []
+    signed = []
 
     def do_POST(self):
-        body = json.loads(self.rfile.read(int(self.headers["content-length"])))
+        raw = self.rfile.read(int(self.headers["content-length"]))
+        body = json.loads(raw)
         _Handler.got.append((self.path, body, self.headers.get("content-type")))
+        # проверка на подписа по другия начин (не с report.sign): както сайтът го смята
+        t = self.headers.get("x-pracing-time", "")
+        want = hmac.new(KEY.encode(), t.encode() + b"." + raw, hashlib.sha256).hexdigest()
+        _Handler.signed.append(self.headers.get("x-pracing-signature") == want and abs(time.time() - int(t)) < 5)
         status, answer = _Handler.answers.get(self.path, (404, {"ok": False, "error": "not found"}))
         raw = json.dumps(answer).encode()
         self.send_response(status)
@@ -103,7 +114,9 @@ def server(monkeypatch):
     srv = HTTPServer(("127.0.0.1", 0), _Handler)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     monkeypatch.setattr(report, "API", f"http://127.0.0.1:{srv.server_port}/api")
+    monkeypatch.setenv(report.KEY_ENV, KEY)
     _Handler.got.clear()
+    _Handler.signed.clear()
     yield _Handler
     srv.shutdown()
 
@@ -114,6 +127,7 @@ def test_send_over_http(server, data):
     assert res["id"] == "2026-12-19-abc123"
     path, body, ctype = server.got[0]
     assert path == "/api/report" and body["description"] == "It broke" and ctype == "application/json"
+    assert server.signed == [True]
     # отказ от сайта: текстът му стига до човека
     server.answers["/api/report"] = (429, {"ok": False, "error": "too many requests, try again in a minute"})
     with pytest.raises(report.ReportError, match="too many requests"):
@@ -122,7 +136,26 @@ def test_send_over_http(server, data):
         report.send({"description": ""})
 
 
+def test_signature_is_hmac_of_time_and_body():
+    # известна стойност, сметната отделно (python -c "import hmac,hashlib; ...") - същата като в теста на сайта
+    h = report.sign(b'{"a":1}', b"k", now=1766160000.7)
+    assert h == {"x-pracing-time": "1766160000",
+                 "x-pracing-signature": hmac.new(b"k", b'1766160000.{"a":1}', hashlib.sha256).hexdigest()}
+    assert h["x-pracing-signature"] == "1e3074a606743e799a84acfc3e2bb96983a655ac7d4d98e89b5081042dd04eba"
+
+
+def test_without_the_key_nothing_is_sent(server, data, monkeypatch):
+    monkeypatch.delenv(report.KEY_ENV)
+    monkeypatch.setattr(report, "signing_key", lambda: b"")   # и без _build_key.py
+    with pytest.raises(report.ReportError, match="built without the key"):
+        report.send({"description": "x"})
+    cfg = StudioSettings(telemetry=True, install_id=telemetry.new_install_id())
+    assert telemetry.send_if_due(cfg, "0.16.0", save=lambda: None, today=dt.date(2026, 12, 19), data_dir=data) is None
+    assert server.got == []
+
+
 def test_no_connection(monkeypatch):
+    monkeypatch.setenv(report.KEY_ENV, KEY)
     monkeypatch.setattr(report, "API", "http://127.0.0.1:9/api")   # затворен порт
     with pytest.raises(report.ReportError, match="no connection"):
         report.post_json(f"{report.API}/report", {"description": "x"}, timeout=2)

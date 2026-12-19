@@ -37,7 +37,9 @@ def payload(cfg, version: str, data_dir=None) -> dict:
 
 
 def due(cfg, today: dt.date) -> bool:
-    return cfg.telemetry is True and bool(cfg.install_id) and cfg.telemetry_sent != today.isoformat()
+    # без ключ (пуснато от кода) сайтът така или иначе отказва: не се праща
+    return (cfg.telemetry is True and bool(cfg.install_id) and cfg.telemetry_sent != today.isoformat()
+            and report.can_send())
 
 
 def send_if_due(cfg, version: str, save, post=report.post_json, today: dt.date | None = None,
