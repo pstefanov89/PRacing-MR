@@ -9,6 +9,9 @@
 #ifndef AppVersion
   #define AppVersion "0.0.0"
 #endif
+#ifndef AppNumVersion
+  #define AppNumVersion AppVersion
+#endif
 #ifndef SourceDir
   #define SourceDir "..\dist\PRacingStudio"
 #endif
@@ -26,7 +29,7 @@ AppPublisherURL=https://www.pracinglab.com/
 AppSupportURL=https://github.com/pstefanov89/PRacing-MR/issues
 AppUpdatesURL=https://www.pracinglab.com/
 AppCopyright=GNU GPL v3
-VersionInfoVersion={#AppVersion}
+VersionInfoVersion={#AppNumVersion}
 VersionInfoProductName=PRacing MR Studio
 DefaultDirName={autopf}\PRacing MR Studio
 DefaultGroupName=PRacing MR

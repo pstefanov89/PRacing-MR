@@ -151,6 +151,8 @@ class StudioSettings:
     buttons: dict = field(default_factory=dict)
     # полето на играта (fov_profiles.FovSettings като речник); до 10.12 се казваше "helmet" (с каската)
     fov: dict = field(default_factory=dict)
+    # 19.12: бета програмата (About): предварителните версии при проверката и нещата, които още са само в бетата
+    beta: bool = False
 
     def fov_settings(self):
         from .fov_profiles import from_dict
@@ -185,7 +187,8 @@ class StudioSettings:
                    wheel_visible=bool(d.get("wheel_visible", True)),
                    hands_visible=bool(d.get("hands_visible", True)),
                    buttons=dict(d.get("buttons") or {}) if isinstance(d.get("buttons"), dict) else {},
-                   fov=dict(fov) if isinstance(fov, dict) else {})
+                   fov=dict(fov) if isinstance(fov, dict) else {},
+                   beta=d.get("beta") is True)
 
     def save(self, path: str | Path | None = None) -> None:
         path = Path(path) if path else data_dir() / "studio.json"

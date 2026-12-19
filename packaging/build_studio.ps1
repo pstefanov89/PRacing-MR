@@ -14,6 +14,8 @@ param(
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
 $version = (Get-Content (Join-Path $root "VERSION") -Raw).Trim()
+# 19.12: beta versions are 0.15.0-beta.1; the exe and installer metadata take numbers only (0.15.0)
+$numVersion = ($version -split "-")[0]
 $dist = Join-Path $root "dist"
 $app = Join-Path $dist "PRacingStudio"
 Write-Host "PRacing MR Studio $version"
@@ -56,7 +58,7 @@ try {
         --noinclude-pytest-mode=nofollow --noinclude-setuptools-mode=nofollow `
         @excludeArgs `
         --company-name="PRacingLab" --product-name="PRacing MR Studio" `
-        --file-version=$version --product-version=$version `
+        --file-version=$numVersion --product-version=$numVersion `
         --output-dir=$nuitkaOut --output-filename=PRacingStudio.exe `
         pracing_studio.py
     if ($LASTEXITCODE -ne 0) { throw "nuitka failed" }
@@ -86,7 +88,7 @@ Write-Host "folder: $sizeMB MB, portable zip: $zipMB MB"
 $iscc = @("${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe", "$env:ProgramFiles\Inno Setup 6\ISCC.exe") |
     Where-Object { Test-Path $_ } | Select-Object -First 1
 if ($iscc) {
-    & $iscc "/DAppVersion=$version" "/DSourceDir=$app" "/DOutputDir=$dist" (Join-Path $PSScriptRoot "studio.iss")
+    & $iscc "/DAppVersion=$version" "/DAppNumVersion=$numVersion" "/DSourceDir=$app" "/DOutputDir=$dist" (Join-Path $PSScriptRoot "studio.iss")
     if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed" }
 } else {
     Write-Host "Inno Setup not found: no installer (portable zip only)"
