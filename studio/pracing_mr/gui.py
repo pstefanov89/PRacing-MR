@@ -20,7 +20,7 @@ from PySide6.QtWidgets import (QAbstractSpinBox, QApplication, QButtonGroup, QCh
                                QMainWindow, QProgressBar, QProgressDialog, QPushButton, QScrollArea, QSlider, QSpinBox, QStackedWidget,
                                QVBoxLayout, QWidget)
 
-from . import (__version__, bindings, game_state, hands, install_choices, joystick, layer_install, layer_order,
+from . import (__version__, bindings, game_state, grip, hands, install_choices, joystick, layer_install, layer_order,
                layer_quality, migrate, model_history, model_import, placement, settings, shm, telemetry, theme,
                updates, wheel_mesh)
 from .report_dialog import PreviewDialog, ReportDialog
@@ -1438,7 +1438,38 @@ class MainWindow(QMainWindow):
         self.recenter_hint_label = theme.hint("")
         rc.body.addWidget(self.recenter_hint_label)
         self.refresh_key_hints()
-        return section(rc, box)
+
+        # 21.12: воланът се връща на ръцете (слоят учи хватката; grip.ini)
+        fh = theme.Card("Follow my hands")
+        self.grip_check = QCheckBox("Keep the wheel on my hands")
+        self.grip_check.toggled.connect(self.on_grip_toggled)
+        fh.body.addWidget(self.grip_check)
+        self.grip_label = theme.hint("")
+        fh.body.addWidget(self.grip_label)
+        self._grip_mtime = None
+        self.reload_grip()
+        return section(rc, box, fh)
+
+    def _grip_file_mtime(self):
+        try:
+            return settings.grip_path().stat().st_mtime_ns
+        except OSError:
+            return None
+
+    def reload_grip(self) -> None:
+        """21.12: grip.ini -> отметката и реда под нея (слоят го пише, когато научи хватката)."""
+        self._grip_mtime = self._grip_file_mtime()
+        g = grip.load(settings.grip_path())
+        self.grip_check.blockSignals(True)
+        self.grip_check.setChecked(g.enabled)
+        self.grip_check.blockSignals(False)
+        self.grip_label.setText(grip.status(g))
+
+    def on_grip_toggled(self, on: bool) -> None:
+        g = grip.load(settings.grip_path())   # научената хватка остава
+        g.enabled = bool(on)
+        grip.save(g, settings.grip_path())
+        self.reload_grip()
 
     def refresh_key_hints(self) -> None:
         """Текстовете с клавиши: от bindings.ini (вика се и от Controls при смяна)."""
@@ -1527,6 +1558,8 @@ class MainWindow(QMainWindow):
             self.fov_tab.sync_from_file()  # 17.12: полето е записано от overlay-а в играта
         if self._hands_file_mtime() != self._hands_mtime:
             self._load_hands_widgets()  # слоят е сменил ръцете (клавиши в играта)
+        if self._grip_file_mtime() != self._grip_mtime:
+            self.reload_grip()  # 21.12: слоят е научил хватката или е сменено в overlay-а
 
     @staticmethod
     def _layer_status() -> str:

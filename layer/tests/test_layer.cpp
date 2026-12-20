@@ -12,6 +12,7 @@
 #include "pracing/fov_border.h"
 #include "pracing/fov_crop.h"
 #include "pracing/gaze.h"
+#include "pracing/grip_align.h"
 #include "pracing/hand_mesh.h"
 #include "pracing/helmet.h"
 #include "pracing/layer_quality.h"
@@ -936,7 +937,8 @@ int main(int argc, char** argv) {
     CHECK(m.Current() == OvRow::kShowWheel);
     CHECK(m.Apply(k_right, t) == kOvShown && !wheel_vis);
     std::vector<OverlayLine> lines = m.Lines(t);
-    CHECK(lines.size() == 12 && lines[0].label == "Wheel" && lines[1].value == "Off" && lines[1].selected);
+    // 21.12: 13 реда (+ Follow my hands, последният)
+    CHECK(lines.size() == 13 && lines[0].label == "Wheel" && lines[1].value == "Off" && lines[1].selected);
     OverlayKeys k_enter;
     k_enter.select = true;
     CHECK(m.Apply(k_enter, t) == kOvShown && wheel_vis);  // 15.12: Enter превключва също
@@ -976,11 +978,31 @@ int main(int argc, char** argv) {
     CHECK(m.Apply(k_left, t) == kOvRecenter && m.Lines(t)[10].button);
     m.Apply(k_down, t);
     CHECK(m.Apply(k_enter, t) == kOvPlaceFront);
+    // 21.12: Follow my hands (вкл./изкл.) и докъде е ученето; подсказката мига в таб Wheel
+    m.Apply(k_down, t);
+    CHECK(m.Current() == OvRow::kGrip && m.Apply(k_enter, t) == kOvNone);  // без указател (слоят го дава): нищо
+    bool grip_on = true;
+    t.grip_enabled = &grip_on;
+    t.grip_state = 1;
+    CHECK(m.Lines(t)[12].value == "On \u00B7 after Save" && m.Notice(t).find("Save when it fits") == 0);
+    t.grip_state = 2, t.grip_progress = 0.4f;
+    CHECK(m.Lines(t)[12].value == "On \u00B7 learning 40 %" && m.Notice(t).find("Now drive") == 0);
+    t.grip_state = 3;
+    CHECK(m.Lines(t)[12].value == "On \u00B7 learned" && m.Notice(t).find("Hold it and turn a little") != std::string::npos);
+    CHECK(m.Apply(k_enter, t) == kOvGrip && !grip_on && m.Lines(t)[12].value == "Off" && m.Notice(t).empty());
+    CHECK(m.Apply(k_right, t) == kOvGrip && grip_on);
     m.Apply(k_down, t);  // от последния ред -> табовете
     CHECK(m.Current() == OvRow::kTabs);
     m.Apply(k_up, t);
-    CHECK(m.Current() == OvRow::kPlaceFront);
+    CHECK(m.Current() == OvRow::kGrip);
     m.Apply(k_down, t);
+    t.grip_enabled = nullptr;  // нататък както досега (таб View: подсказката е своя)
+    // Всеки таб с подсказката под редовете се побира в панела (21.12: последният ред на Wheel не се виждаше)
+    for (int tab = 0; tab < OverlayMenu::kTabCount; ++tab) {
+      OverlayMenu probe;
+      probe.tab = tab;
+      CHECK(static_cast<int>(probe.Rows().size()) - 1 + 1 <= kOverlayMaxRows);
+    }
     m.Apply(k_right, t);  // таб Hands
     // 16.12: 5 реда (+ Finger length)
     CHECK(m.tab == OverlayMenu::kTabHands && m.Rows().size() == 5 && m.Lines(t)[0].label == "Hands");
@@ -1154,6 +1176,146 @@ int main(int argc, char** argv) {
     CHECK(!ConvertLegacy("garbage\n", &ini) && !ConvertLegacy("pracing-layer 2\nmsaa 1\n", &ini) &&
           !ConvertLegacy("", &ini) && !ConvertLegacy("pracing-seat 1\n1 2 3\n", &ini));
     CHECK(!ConvertLegacy("[layer]\nmsaa = 1\n", &ini));  // вече .ini
+  }
+
+  {
+    // 21.12: воланът се връща на ръцете (grip_align.h). Симулация: истинският волан с хватка на 9 и 3, ъгъл от
+    // Studio като при каране, шум на проследяването на ръцете +-3 мм (детерминиран).
+    GripMemory gm;
+    gm.learned = true;
+    gm.hand[0] = {-0.17f, 0.01f, 0.03f};
+    gm.hand[1] = {0.17f, 0.01f, 0.03f};
+    // grip.ini: същият текст пише и Python (studio/pracing_mr/grip.py)
+    std::ifstream gf(path.substr(0, path.find_last_of("/\\") + 1) + "grip.ini", std::ios::binary);
+    const std::string grip_text((std::istreambuf_iterator<char>(gf)), {});
+    GripMemory grip_golden;
+    CHECK(ParseGrip(grip_text, &grip_golden) && grip_golden.learned && grip_golden.enabled && FormatGrip(grip_golden) == grip_text);
+    NEAR(grip_golden.hand[1].y, 0.0125f, 1e-6);
+    GripMemory gb;
+    CHECK(ParseGrip(FormatGrip(gm), &gb) && gb.learned && gb.enabled && std::fabs(gb.hand[1].x - 0.17f) < 1e-5f);
+    gm.enabled = false;
+    CHECK(ParseGrip(FormatGrip(gm), &gb) && !gb.enabled && gb.learned);
+    CHECK(ParseGrip("[grip]\nenabled = 1\nleft = 1 2 3\n", &gb) && !gb.learned);  // без дясната: не е научено
+    CHECK(ParseGrip("[grip]\n", &gb) && gb.enabled && !gb.learned);                 // по подразбиране: включено
+    CHECK(!ParseGrip("[grip]\nleft = 1 x 3\n", &gb));
+
+    WheelPlacement real;
+    real.p = {0.04f, 1.02f, -0.40f}, real.yaw_deg = 5.0f, real.pitch_deg = -15.0f;
+    const Vec3 grip_l{-0.17f, 0.01f, 0.03f}, grip_r{0.17f, 0.01f, 0.03f};
+    unsigned seed = 12345;
+    auto noise = [&]() {
+      seed = seed * 1103515245u + 12345u;
+      return (static_cast<float>((seed >> 8) & 0xFFFF) / 65535.0f - 0.5f) * 0.006f;
+    };
+    // ръцете на истинския волан (или другаде: offset_l/offset_r в STAGE) при ъгъл a
+    auto palms = [&](const WheelPlacement& w, float a, Vec3* l, Vec3* r, Vec3 off_l = {0, 0, 0}, Vec3 off_r = {0, 0, 0}) {
+      *l = Add(Add(FromWheelFrame(w, a, grip_l), off_l), {noise(), noise(), noise()});
+      *r = Add(Add(FromWheelFrame(w, a, grip_r), off_r), {noise(), noise(), noise()});
+    };
+    auto driving = [](double t) { return static_cast<float>(30.0 * std::sin(t * 0.5)); };  // +-30°, бавно
+    // кара secs секунди от t0 с виртуалния волан virt (премества се при всяко връщане, както в слоя); връща броя
+    // на преместванията и последното
+    auto drive = [&](GripAlign& g, WheelPlacement virt, const WheelPlacement& truth, double t0, double secs,
+                     Vec3* last, float (*angle)(double), Vec3 off_l = {0, 0, 0}, Vec3 off_r = {0, 0, 0},
+                     double* first_at = nullptr) {
+      int moves = 0;
+      for (double t = t0; t < t0 + secs; t += 1.0 / 90) {  // кадрите на очилата (90 Hz); пробите са 10 в секунда
+        const float a = angle(t);
+        Vec3 l, r, sh;
+        palms(truth, a, &l, &r, off_l, off_r);
+        if (g.Feed(t, virt, a, &l, &r, &sh)) {
+          if (!moves && first_at) *first_at = t - t0;
+          ++moves, *last = sh;
+          virt.p = Add(virt.p, sh);
+          g.Restart();
+        }
+      }
+      return moves;
+    };
+    Vec3 sh{0, 0, 0};
+
+    GripAlign g;
+    CHECK(g.GetState() == GripAlign::State::kWaiting);
+    g.StartLearning();
+    CHECK(drive(g, real, real, 0, 20, &sh, driving) == 0);
+    CHECK(g.GetState() == GripAlign::State::kLearning && g.LearnProgress() > 0.5f && g.LearnProgress() < 1.0f);
+    drive(g, real, real, 20, 20, &sh, driving);
+    CHECK(g.GetState() == GripAlign::State::kLearned && g.JustLearned() && !g.JustLearned());
+    CHECK(Len(Sub(g.memory.hand[0], grip_l)) < 0.004f && Len(Sub(g.memory.hand[1], grip_r)) < 0.004f);
+
+    // Не се учи: воланът не е въртян (ръката може и да не го държи) / ръцете не са на волана
+    GripAlign still;
+    still.StartLearning();
+    drive(still, real, real, 0, 60, &sh, [](double) { return 0.0f; });
+    CHECK(still.GetState() == GripAlign::State::kLearning && !still.memory.learned);
+    GripAlign away;
+    away.StartLearning();
+    drive(away, real, real, 0, 60, &sh, driving, {0, -0.40f, 0.2f}, {0, -0.40f, 0.2f});  // ръцете в скута
+    CHECK(away.GetState() == GripAlign::State::kWaiting && !away.memory.learned);
+    // При бързо въртене (над 90°/s) пробите не се броят
+    GripAlign fast;
+    fast.StartLearning();
+    drive(fast, real, real, 0, 60, &sh, [](double t) { return static_cast<float>(200.0 * std::sin(t * 2.0)); });
+    CHECK(!fast.memory.learned);
+
+    // Очилата са преместили картата: истинският волан е на 4 см встрани и 5 см напред от виртуалния
+    WheelPlacement moved = real;
+    moved.p = Add(real.p, {0.04f, 0.0f, -0.05f});
+    double first = -1;
+    GripAlign fol = g;
+    CHECK(drive(fol, real, moved, 100, 20, &sh, driving, {0, 0, 0}, {0, 0, 0}, &first) == 1);  // веднъж, после е на място
+    CHECK(std::fabs(sh.x - 0.04f) < 0.004f && std::fabs(sh.y) < 0.004f && std::fabs(sh.z + 0.05f) < 0.004f);
+    CHECK(first >= 1.9 && first < 3.5);  // изместването трябва да се държи (20 проби по 0.1 s)
+    // На място: нищо (шумът не мести волана)
+    GripAlign same = g;
+    CHECK(drive(same, real, real, 100, 20, &sh, driving) == 0);
+    // 5 мм е под прага
+    WheelPlacement tiny = real;
+    tiny.p = Add(real.p, {0.005f, 0, 0});
+    GripAlign t5 = g;
+    CHECK(drive(t5, real, tiny, 100, 20, &sh, driving) == 0);
+    // Друга хватка: лявата ръка е 6 см по-нагоре, дясната на място -> не е картата, нищо
+    GripAlign other = g;
+    CHECK(drive(other, real, real, 100, 20, &sh, driving, {0, 0.06f, 0}, {0, 0, 0}) == 0);
+    // Махната ръка (не се вижда): нищо
+    GripAlign one = g;
+    for (double t = 100; t < 120; t += 0.1) {
+      Vec3 l, r, s2;
+      palms(moved, driving(t), &l, &r);
+      CHECK(!one.Feed(t, real, driving(t), &l, nullptr, &s2));
+    }
+    // Далече (50 см): без въртене не, с малко въртене да
+    WheelPlacement far = real;
+    far.p = Add(real.p, {-0.30f, 0.10f, 0.38f});
+    GripAlign fa = g;
+    CHECK(drive(fa, real, far, 100, 20, &sh, [](double) { return 2.0f; }) == 0);
+    CHECK(drive(fa, real, far, 120, 10, &sh, [](double t) { return static_cast<float>(15.0 * std::sin(t)); }) == 1);
+    CHECK(std::fabs(sh.x + 0.30f) < 0.006f && std::fabs(sh.y - 0.10f) < 0.006f && std::fabs(sh.z - 0.38f) < 0.006f);
+    // Изключено: нито учи, нито мести
+    GripAlign off = g;
+    off.memory.enabled = false;
+    CHECK(off.GetState() == GripAlign::State::kOff && drive(off, real, moved, 100, 20, &sh, driving) == 0);
+    // Свалени очила по време на ученето: спира (наученото дотук може да е в друга „карта“)
+    GripAlign ab;
+    ab.StartLearning();
+    drive(ab, real, real, 0, 10, &sh, driving);
+    CHECK(ab.Learning() && ab.AbortLearning() && !ab.Learning() && !ab.AbortLearning());
+    drive(ab, real, real, 10, 60, &sh, driving);
+    CHECK(ab.GetState() == GripAlign::State::kWaiting);
+    CHECK(g.Due(1000.0) && !off.Due(1000.0));
+    // Ново ръчно нагласяне: научената хватка не важи
+    GripAlign re = g;
+    re.StartLearning();
+    CHECK(!re.memory.learned && drive(re, real, moved, 100, 10, &sh, driving) == 0);
+
+    // Плъзгането: от старото до новото място, плавно
+    WheelGlide gl;
+    gl.Start(real, {0.04f, 0, -0.05f}, 10.0);
+    bool done = false;
+    CHECK(Len(Sub(gl.At(10.0, &done).p, real.p)) < 1e-6f && !done);
+    const WheelPlacement half = gl.At(10.4, &done);
+    CHECK(!done && std::fabs(half.p.x - (real.p.x + 0.02f)) < 1e-4f);
+    CHECK(Len(Sub(gl.At(11.0, &done).p, moved.p)) < 1e-6f && done);
   }
 
   if (failures == 0) std::puts("layer tests passed");

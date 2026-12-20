@@ -30,6 +30,11 @@ Download and news: **[pracinglab.com](https://www.pracinglab.com/)**
 - **Recenter like in the game:** sit, press Recenter, and the game's cockpit lines up with your wheel again. Put it
   on the same wheel button you use to recenter the game. When Virtual Desktop resets the view (holding the Meta
   button, or headset off and on), the wheel stays on the real one in your room.
+- **Follow my hands:** after you Save the wheel's position, PRacing MR learns how you hold the wheel while you
+  drive. When the headset finds your room a few centimetres off (after you take it off, or go to the desktop and
+  back), hold the wheel and turn it a little: the model slides back onto your hands. If the wheel is far away when
+  the game starts (you put the headset on somewhere else), it appears in front of you first. On or off in the
+  overlay or in Studio (**Cockpit view → Wheel → Position**).
 - **Image and performance:** crop the game's field of view to save GPU (in Studio or in the overlay's View tab); in iRacing, move the sharp zone of foveated
   rendering a bit down, where you really look while driving (nobody looks dead ahead; the headset has no eye
   tracking, so the game gets a fixed gaze, not a moving one); set antialiasing for the wheel and hands.
@@ -57,6 +62,7 @@ and pedals, and a test drive cockpit to set everything up without a game.
    **Reset** to put the wheel in front of you, then move it onto the real one: **Ctrl+Up/Down** picks a row,
    **Ctrl+Left/Right** changes it (with Shift: finer steps), **Ctrl+Enter** presses a button. **Save** the position
    when it fits. You can also fine-tune it from **Cockpit view → Wheel → Position** in Studio.
+   Then drive a minute with both hands on the wheel: it learns your grip and keeps the model on your hands later.
 7. Later, sit the same way and press **Recenter** (**Ctrl+Alt+Space**) whenever the cockpit and the wheel are off.
 
 Studio must be running while you drive: it sends the wheel angle to the game.

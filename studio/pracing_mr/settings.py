@@ -51,6 +51,11 @@ def hands_path() -> Path:
     return data_dir() / "hands.ini"
 
 
+def grip_path() -> Path:
+    """21.12: Follow my hands (grip.py)."""
+    return data_dir() / "grip.ini"
+
+
 def fov_path() -> Path:
     return data_dir() / "fov.ini"
 

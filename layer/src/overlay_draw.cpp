@@ -12,7 +12,7 @@ constexpr COLORREF kPanel = RGB(0x16, 0x19, 0x1E), kRaised = RGB(0x1D, 0x21, 0x2
                    kText = RGB(0xE8, 0xEA, 0xED), kMuted = RGB(0x9A, 0xA1, 0xAC), kAccent = RGB(0xFF, 0x7A, 0x2E),
                    kDark = RGB(0x0F, 0x11, 0x14);
 
-constexpr int kPad = 28, kTabH = 76, kRowH = 58, kHintH = 56, kMaxRows = 11;
+constexpr int kPad = 28, kTabH = 76, kRowH = 58, kHintH = 56, kMaxRows = kOverlayMaxRows;
 
 std::wstring Wide(const std::string& s) {
   if (s.empty()) return L"";

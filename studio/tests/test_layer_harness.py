@@ -1484,6 +1484,7 @@ def test_overlay_moves_the_wheel_and_is_drawn_on_top(setup):
         _press(h, block, bit["menu_down"])   # Recenter
         _press(h, block, bit["menu_down"])   # Start position: Reset
         _press(h, block, bit["menu_select"])
+        _press(h, block, bit["menu_down"])   # Follow my hands (21.12: нов последен ред в таб Wheel)
         _press(h, block, bit["menu_down"])   # табовете: надясно -> Hands -> View (17.12) -> Panel
         _press(h, block, bit["menu_right"])
         _press(h, block, bit["menu_right"])
@@ -1505,3 +1506,115 @@ def test_overlay_moves_the_wheel_and_is_drawn_on_top(setup):
     assert "overlay open" in log and "overlay closed" in log and "wheel placed in front of the head" in log
     assert "wheel pose saved" in log and "wheel pose loaded from the saved one" in log
     assert "size 0.990" in log and "overlay panel: (0.00, 0.08) at 1.3 m" in log and "cannot draw" not in log
+
+
+GRIP = ((-0.17, 0.01, 0.03), (0.17, 0.01, 0.03))  # дланите на 9 и 3 в рамката на волана (към пилота: +Z)
+
+
+def grip_palms(angle, wheel=(0.0, 1.2, Z), off=(0.0, 0.0, 0.0)):
+    """Дланите на волана с yaw 0, наклон 0 и ъгъл angle (+ = надясно: въртене около оста му на -angle)."""
+    a = math.radians(-angle)
+    return [(wheel[0] + qx * math.cos(a) - qy * math.sin(a) + off[0],
+             wheel[1] + qx * math.sin(a) + qy * math.cos(a) + off[1], wheel[2] + qz + off[2]) for qx, qy, qz in GRIP]
+
+
+def grip_drive(h, seconds, wheel=(0.0, 1.2, Z), off=(0.0, 0.0, 0.0)):
+    """Кара: ъгълът от Studio +-30° (до 60°/s), двете ръце на истинския волан (wheel) го следват."""
+    mask = (1 << shm.OBJ_WHEEL) | (1 << shm.OBJ_HANDS)
+    t0 = time.perf_counter()
+    while time.perf_counter() - t0 < seconds:
+        a = 30.0 * math.sin((time.perf_counter() - t0) * 2.0)
+        h.studio.write(0, int(time.perf_counter() * 1e6), a, 0.0, mask)
+        left, right = grip_palms(a, wheel, off)
+        h.hand("left", left)
+        h.hand("right", right)
+        h.frame([])
+        h.sleep(15)
+
+
+def grip_setup(tmp_path, x=0.0, y=1.2, z=Z):
+    data = tmp_path / "PRacing-MR"
+    wheel_mesh.write_obj(hand_mesh("right"), data / "wheel.obj")
+    placement.save(placement.WheelPlacement(x, y, z, 0.0, 0.0), data / "wheel_pose.ini")
+    return Harness(tmp_path, PRACING_GRIP_FAST="1"), data
+
+
+def test_wheel_follows_the_hands_after_learning(tmp_path):
+    # 21.12 (AC, лог от 00:16): свалени очила -> Quest намира стаята с ~5 см встрани и ~6.5 см напред, без събитие.
+    # Нагласяне (тук от Studio) -> учи хватката, докато караш -> ръцете са другаде еднакво -> воланът отива при тях.
+    h, data = grip_setup(tmp_path)
+    h.frame([])
+    placement.save(placement.WheelPlacement(0.01, 1.2, Z, 0.0, 0.0), data / "wheel_pose.ini")  # Studio го нагласи
+    h.sleep(600)                                   # слоят чете файловете на 0.5 s
+    grip_drive(h, 3.0, wheel=(0.01, 1.2, Z))
+    grip = (data / "grip.ini").read_text(encoding="ascii")
+    assert "left = " in grip and "right = " in grip and "enabled = 1" in grip
+    assert placement.load(data / "wheel_pose.ini").x == pytest.approx(0.01, abs=1e-4)  # на място: не мърда
+    grip_drive(h, 3.0, wheel=(0.05, 1.2, Z - 0.05))  # картата се измести: истинският волан е другаде
+    assert h.quit() == 0
+    p = placement.load(data / "wheel_pose.ini")
+    assert (p.x, p.y, p.z) == pytest.approx((0.05, 1.2, Z - 0.05), abs=0.006)
+    log = (data / "layer.log").read_text(encoding="utf-8")
+    assert "learning after a change in Studio" in log and "grip learned" in log
+    assert log.count("wheel follows your hands") == 1
+
+
+def test_wheel_does_not_follow_another_grip(tmp_path):
+    # Друга хватка (лявата ръка 6 см по-нагоре, само тя): не е картата, воланът остава
+    h, data = grip_setup(tmp_path)
+    h.frame([])
+    placement.save(placement.WheelPlacement(0.01, 1.2, Z, 0.0, 0.0), data / "wheel_pose.ini")
+    h.sleep(600)
+    grip_drive(h, 3.0, wheel=(0.01, 1.2, Z))
+    mask = (1 << shm.OBJ_WHEEL) | (1 << shm.OBJ_HANDS)
+    t0 = time.perf_counter()
+    while time.perf_counter() - t0 < 3.0:
+        a = 30.0 * math.sin((time.perf_counter() - t0) * 2.0)
+        h.studio.write(0, int(time.perf_counter() * 1e6), a, 0.0, mask)
+        left, right = grip_palms(a, (0.01, 1.2, Z))
+        h.hand("left", (left[0], left[1] + 0.06, left[2]))
+        h.hand("right", right)
+        h.frame([])
+        h.sleep(15)
+    assert h.quit() == 0
+    assert placement.load(data / "wheel_pose.ini").x == pytest.approx(0.01, abs=1e-4)
+    assert "wheel follows your hands" not in (data / "layer.log").read_text(encoding="utf-8")
+
+
+def test_headset_jump_stops_the_learning(tmp_path):
+    # Свалени очила по време на ученето: наученото дотук може да е в друга „карта“ -> спира, не учи грешно
+    h, data = grip_setup(tmp_path)
+    h.frame([])
+    placement.save(placement.WheelPlacement(0.01, 1.2, Z, 0.0, 0.0), data / "wheel_pose.ini")
+    h.sleep(600)
+    h.frame([])
+    h.cmd("recenter 0 -0.2 0 0 0")                 # скок на главата без събитие
+    h.frame([])
+    grip_drive(h, 2.0, wheel=(0.01, 1.2, Z))
+    assert h.quit() == 0
+    log = (data / "layer.log").read_text(encoding="utf-8")
+    assert "learning stopped" in log and "grip learned" not in log
+    assert "left = " not in (data / "grip.ini").read_text(encoding="ascii")
+
+
+def test_far_wheel_is_put_in_front_at_the_start(tmp_path):
+    # 21.12 (потребителят): друго място в стаята -> воланът е „някъде“; при старта отива пред главата, за да се вижда
+    h, data = grip_setup(tmp_path, x=2.0, y=0.8, z=2.5)
+    for _ in range(3):
+        h.frame([])
+        h.sleep(50)
+    assert h.quit() == 0
+    p = placement.load(data / "wheel_pose.ini")
+    assert (p.x, p.y, p.z) == pytest.approx((0.0, 0.95, -0.6), abs=1e-3)  # 0.6 м напред, 0.25 надолу
+    assert "put in front of you" in (data / "layer.log").read_text(encoding="utf-8")
+
+
+def test_near_wheel_stays_at_the_start(setup):
+    h, data = setup
+    for _ in range(3):
+        h.frame([])
+        h.sleep(50)
+    assert h.quit() == 0
+    p = placement.load(data / "wheel_pose.ini")
+    assert (p.x, p.y, p.z) == pytest.approx((0.0, 1.2, Z), abs=1e-6)
+    assert "put in front of you" not in (data / "layer.log").read_text(encoding="utf-8")

@@ -53,6 +53,7 @@
 #include "pracing/overlay_menu.h"
 #include "pracing/shm_layout.h"
 #include "pracing/seat.h"
+#include "pracing/grip_align.h"
 #include "pracing/space_watch.h"
 #include "pracing/wheel_angle.h"
 #include "pracing/wheel_pose.h"
@@ -66,6 +67,8 @@ namespace {
 constexpr const char* kLayerName = "XR_APILAYER_PRACINGLAB";
 constexpr float kPlaceDistance = 0.6f;  // м напред от главата
 constexpr float kPlaceDrop = 0.25f;     // м под нивото на очите
+// 21.12: в началото воланът по-далеч от главата от това е „някъде“ (друго място в стаята, нова карта): пред главата
+constexpr float kFarFromHeadM = 1.0f;
 constexpr float kNear = 0.05f, kFar = 100.0f;
 constexpr Vec3 kProbePoint{0.0f, 0.0f, 0.0f};  // център на волана: за пробата в лога
 
@@ -232,6 +235,11 @@ struct Session {
   SeatFrame seat;                 // 10.12: главата при последното рецентриране (seat.h)
   bool seat_valid = false;
   bool recenter_requested = false;
+  // 21.12: воланът се връща на ръцете (grip_align.h, grip.ini) и се плъзга до тях
+  GripAlign grip;
+  WheelGlide glide;
+  bool far_checked = false;  // в началото: воланът далече от главата -> пред нея (веднъж на сесия)
+  uint64_t grip_stamp = 0;   // grip.ini: Studio може да го включи/изключи по време на игра
   bool out_of_car = false;  // Studio: позната игра, играчът не е в колата
   bool visible = true;
   bool failed = false;
@@ -406,6 +414,79 @@ void LoadSeat(Session& s) {
   std::string text;
   s.seat_valid = ReadFile(DataPath("seat.ini"), &text) && ParseSeat(text, &s.seat);
   if (s.seat_valid) Log("seat loaded: (%.3f, %.3f, %.3f), yaw %.1f", s.seat.p.x, s.seat.p.y, s.seat.p.z, s.seat.yaw_deg);
+}
+
+// 21.12: grip.ini (научената хватка и вкл./изкл.)
+bool ReadSavedPose(WheelPlacement* out);
+
+void SaveGrip(Session& s) {
+  const std::string path = DataPath("grip.ini");
+  {
+    std::ofstream f(path, std::ios::binary | std::ios::trunc);
+    f << FormatGrip(s.grip.memory);
+  }
+  s.grip_stamp = FileStamp(path);  // собствената промяна не се презарежда
+}
+
+// Studio е сменило grip.ini (Follow my hands вкл./изкл.): ученето продължава, ако още е включено
+void ReloadGrip(Session& s) {
+  const std::string path = DataPath("grip.ini");
+  s.grip_stamp = FileStamp(path);
+  std::string text;
+  GripMemory g;
+  if (!ReadFile(path, &text) || !ParseGrip(text, &g)) return;
+  if (g.enabled == s.grip.memory.enabled) return;
+  s.grip.memory.enabled = g.enabled;
+  if (!g.enabled) s.grip.AbortLearning();
+  Log("follow my hands: %s (Studio)", g.enabled ? "on" : "off");
+}
+
+void LoadGrip(Session& s) {
+  std::string text;
+  GripMemory g;
+  s.grip_stamp = FileStamp(DataPath("grip.ini"));
+  if (ReadFile(DataPath("grip.ini"), &text) && ParseGrip(text, &g)) s.grip.memory = g;
+  if (EnvFlag("PRACING_GRIP_FAST")) {  // стендът: същото за части от секундата
+    s.grip.params.sample_every_s = 0.02;
+    s.grip.params.learn_samples = 20;
+    s.grip.params.window_s = 0.6;
+    s.grip.params.window_min = 8;
+    s.glide.length_s = 0.2;
+  }
+  Log("follow my hands: %s", !s.grip.memory.enabled ? "off" : s.grip.memory.learned ? "on, grip learned"
+                                                                                     : "on, learns after the next Save");
+}
+
+// Ръчно нагласен волан (overlay, Studio): учи хватката наново (докато overlay-ът е отворен, не се учи).
+void StartGripLearning(Session& s, const char* why) {
+  if (!s.grip.memory.enabled) return;
+  const bool was = s.grip.Learning();
+  s.grip.StartLearning();
+  SaveGrip(s);  // старата хватка вече не важи
+  if (!was) Log("follow my hands: learning after %s (drive with both hands on the wheel)", why);
+}
+
+// Седалката и записаната поза се местят заедно с волана (места в стаята; както при нулиране на пространството)
+void ShiftSeatAndSaved(Session& s, const Pose& shift) {
+  if (s.seat_valid) {
+    s.seat = ShiftSeat(shift, s.seat);
+    SaveSeat(s);
+  }
+  WheelPlacement saved;
+  if (ReadSavedPose(&saved)) {  // по файла: може да е записан и от друго пускане
+    std::ofstream f(DataPath("wheel_pose_saved.ini"), std::ios::binary | std::ios::trunc);
+    f << FormatPlacement(ShiftPlacement(shift, saved));
+  }
+}
+
+// Плъзгането до ръцете: докрай (стигнало или прекъснато от друго местене) и записано.
+void FinishGlide(Session& s) {
+  if (!s.glide.active) return;
+  s.glide.active = false;
+  s.wheel = s.glide.to;
+  SavePlacement(s);
+  ShiftSeatAndSaved(s, Pose{{0, 0, 0, 1}, Sub(s.glide.to.p, s.glide.from.p)});
+  s.grip.Restart();
 }
 
 // Главата (VIEW) в нашето пространство направо от runtime-а: не зависи от това с какви пози рисува играта.
@@ -612,8 +693,16 @@ void WatchFiles(Session& s) {
   if (GetTickCount64() < s.watch_next) return;
   s.watch_next = GetTickCount64() + 500;
   if (FileStamp(DataPath("wheel.obj")) != s.obj_stamp && !LoadGeometry(s)) s.failed = true;
-  if (FileStamp(DataPath("wheel_pose.ini")) != s.pose_stamp) LoadPlacement(s);
+  if (FileStamp(DataPath("wheel_pose.ini")) != s.pose_stamp) {
+    s.glide.active = false;  // файлът е по-нов от плъзгането
+    const WheelPlacement before = s.wheel;
+    LoadPlacement(s);
+    if (s.placed && (Len(Sub(before.p, s.wheel.p)) > 1e-4f || std::fabs(before.yaw_deg - s.wheel.yaw_deg) > 1e-3f ||
+                     std::fabs(before.pitch_deg - s.wheel.pitch_deg) > 1e-3f))
+      StartGripLearning(s, "a change in Studio");
+  }
   if (FileStamp(DataPath("hands.ini")) != s.hands_stamp) LoadHandStyle(s);
+  if (FileStamp(DataPath("grip.ini")) != s.grip_stamp) ReloadGrip(s);
   if (FileStamp(DataPath("bindings.ini")) != s.bindings_stamp) LoadBindings(s);
   if (FileStamp(DataPath("fov.ini")) != s.fov_stamp) LoadBorderColor(s);
   if (s.studio_alive && !s.out_of_car && FileStamp(DataPath("helmet.rgba")) != s.helmet_stamp) LoadHelmet(s);
@@ -916,6 +1005,7 @@ bool InitSession(Session& s, XrSystemId system, ID3D11Device* device, bool own_d
   }
   LoadPlacement(s);
   LoadSeat(s);
+  LoadGrip(s);
   LoadBindings(s);
   LoadBorderColor(s);
   // каската: чак когато студиото работи (UpdateStudio)
@@ -949,6 +1039,14 @@ OverlayTarget OverlayTargetOf(Session& s) {
   t.max_finger_m = kMaxFingerM;
   t.panel = &s.panel;
   t.has_saved = s.has_saved_pose;
+  t.grip_enabled = &s.grip.memory.enabled;
+  switch (s.grip.GetState()) {
+    case GripAlign::State::kOff: t.grip_state = 0; break;
+    case GripAlign::State::kWaiting: t.grip_state = s.grip.Learning() ? 2 : 1; break;
+    case GripAlign::State::kLearning: t.grip_state = 2; break;
+    case GripAlign::State::kLearned: t.grip_state = 3; break;
+  }
+  t.grip_progress = s.grip.LearnProgress();
   t.fov_edit = &s.fov_edit;
   t.fov_running = &g_crop;
   t.fov_file = &s.fov_file;
@@ -1045,10 +1143,15 @@ void HandleHotkeys(Session& s, double now) {
     k.fine = fine;
     if (k.Any()) {
       s.overlay_key_at = NowSeconds();
+      FinishGlide(s);  // ръчното местене тръгва от мястото, където е отивал
+      const WheelPlacement before = s.wheel;
       OverlayTarget t = OverlayTargetOf(s);
       const unsigned ch = s.overlay.Apply(k, t);
       if (ch & kOvPose) {
         SavePlacement(s);
+        if (Len(Sub(before.p, s.wheel.p)) > 1e-5f || before.yaw_deg != s.wheel.yaw_deg ||
+            before.pitch_deg != s.wheel.pitch_deg)  // мащабът не мени мястото
+          StartGripLearning(s, "a manual move");
         Log("wheel pose: (%.3f, %.3f, %.3f), yaw %.1f, pitch %.1f, size %.3f", s.wheel.p.x, s.wheel.p.y,
             s.wheel.p.z, s.wheel.yaw_deg, s.wheel.pitch_deg, s.wheel.scale);
       }
@@ -1070,6 +1173,7 @@ void HandleHotkeys(Session& s, double now) {
         s.has_saved_pose = static_cast<bool>(f);
         Log("wheel pose saved: (%.3f, %.3f, %.3f), yaw %.1f, pitch %.1f, size %.3f", s.wheel.p.x, s.wheel.p.y,
             s.wheel.p.z, s.wheel.yaw_deg, s.wheel.pitch_deg, s.wheel.scale);
+        StartGripLearning(s, "Save");
       }
       if (ch & kOvLoad) {
         WheelPlacement saved;
@@ -1080,6 +1184,7 @@ void HandleHotkeys(Session& s, double now) {
           SavePlacement(s);
           Log("wheel pose loaded from the saved one: (%.3f, %.3f, %.3f), yaw %.1f, pitch %.1f, size %.3f",
               s.wheel.p.x, s.wheel.p.y, s.wheel.p.z, s.wheel.yaw_deg, s.wheel.pitch_deg, s.wheel.scale);
+          StartGripLearning(s, "Load");
         } else {
           s.has_saved_pose = false;
           Log("wheel pose: no saved one to load");
@@ -1109,6 +1214,11 @@ void HandleHotkeys(Session& s, double now) {
         }
         Log("fov saved%s: outer %.3f inner %.3f up %.3f down %.3f (applies after the game restarts)",
             ok ? "" : " FAILED", c.outer, c.inner, c.up, c.down);
+      }
+      if (ch & kOvGrip) {
+        if (!s.grip.memory.enabled) s.grip.AbortLearning();
+        SaveGrip(s);
+        Log("follow my hands: %s", s.grip.memory.enabled ? "on" : "off");
       }
       if (ch & kOvPanel) {
         SavePanelPlace(s);
@@ -1278,6 +1388,45 @@ bool RenderLayer(Session& s, XrTime time, bool wheel_on, bool hands_on, const Xr
     if (LocateHead(s, time, &now_head)) {   // без валидна глава: опит в следващия кадър
       Recenter(s, now_head, "action");
       s.recenter_requested = false;
+    }
+  }
+  // 21.12: в началото воланът е далече от главата (друго място в стаята, нова карта на очилата): пред главата, за
+  // да се вижда; по ръцете (Follow my hands) после отива на истинското място. Веднъж на сесия, в колата.
+  const double grip_now = NowSeconds();
+  if (!s.far_checked && s.placed && head_valid && s.angle.Alive(grip_now) && !s.angle.OutOfCar(grip_now)) {
+    s.far_checked = true;
+    const float d = Len(Sub(s.wheel.p, head.p));
+    if (d > kFarFromHeadM) {
+      WheelPlacement w = PlaceWheelInFront(head, kPlaceDistance, kPlaceDrop);
+      w.pitch_deg = s.wheel.pitch_deg;  // наклонът и мащабът са на волана, не на мястото
+      w.scale = s.wheel.scale;
+      s.wheel = w;
+      s.probe = true;
+      SavePlacement(s);
+      Log("wheel was %.1f m from your head: put in front of you (%s)", d,
+          s.grip.memory.enabled && s.grip.memory.learned ? "hold it and turn a little: it moves to your hands"
+                                                         : "adjust it in the overlay and Save");
+    }
+  }
+  // 21.12: воланът при ръцете (grip_align.h): плъзгане до тях или проба (10 в секунда, само в колата, без overlay)
+  if (s.glide.active) {
+    bool done = false;
+    s.wheel = s.glide.At(grip_now, &done);
+    if (done) FinishGlide(s);
+  } else if (s.placed && !s.overlay.open && s.angle.Fresh(grip_now) && !s.angle.OutOfCar(grip_now) &&
+             s.grip.Due(grip_now)) {
+    Vec3 palm[2];
+    const bool left = LocatePalm(s, 0, time, &palm[0]), right = LocatePalm(s, 1, time, &palm[1]);
+    Vec3 shift;
+    if (s.grip.Feed(grip_now, s.wheel, s.angle.Angle(grip_now), left ? &palm[0] : nullptr,
+                    right ? &palm[1] : nullptr, &shift)) {
+      s.glide.Start(s.wheel, shift, grip_now);
+      Log("wheel follows your hands: %.0f mm (%.3f %.3f %.3f)", Len(shift) * 1000.0f, shift.x, shift.y, shift.z);
+    }
+    if (s.grip.JustLearned()) {
+      SaveGrip(s);
+      const Vec3 &l = s.grip.memory.hand[0], &r = s.grip.memory.hand[1];
+      Log("follow my hands: grip learned (left %.3f %.3f %.3f, right %.3f %.3f %.3f)", l.x, l.y, l.z, r.x, r.y, r.z);
     }
   }
   wheel_on = wheel_on && s.placed;
@@ -1479,17 +1628,12 @@ void FollowSpaceShift(Session& s, const Pose& shift) {
   float dp = 0, dr = 0;
   PoseDelta(shift, Pose{{0, 0, 0, 1}, {0, 0, 0}}, &dp, &dr);
   if (dp < 0.005f && dr < 0.5f) return;
+  FinishGlide(s);
+  if (s.grip.AbortLearning()) Log("follow my hands: learning stopped by the space reset (adjust and Save again)");
+  s.grip.Restart();
   s.wheel = ShiftPlacement(shift, s.wheel);
   SavePlacement(s);
-  if (s.seat_valid) {  // седалката е място в стаята, както воланът
-    s.seat = ShiftSeat(shift, s.seat);
-    SaveSeat(s);
-  }
-  WheelPlacement saved;
-  if (ReadSavedPose(&saved)) {  // по файла: може да е записан и от друго пускане
-    std::ofstream f(DataPath("wheel_pose_saved.ini"), std::ios::binary | std::ios::trunc);
-    f << FormatPlacement(ShiftPlacement(shift, saved));
-  }
+  ShiftSeatAndSaved(s, shift);  // седалката и записаната поза са места в стаята, както воланът
   Log("wheel follows the space reset (%.0f mm, %.1f deg): (%.3f, %.3f, %.3f), yaw %.1f, pitch %.1f", dp * 1000, dr,
       s.wheel.p.x, s.wheel.p.y, s.wheel.p.z, s.wheel.yaw_deg, s.wheel.pitch_deg);
 }
@@ -1514,6 +1658,8 @@ void WatchSpaces(Session& s, XrTime time) {
       Log("space jump: %s moved %.0f mm, %.1f deg in one frame (now %.3f %.3f %.3f)", name, dp * 1000, dr,
           loc.pose.position.x, loc.pose.position.y, loc.pose.position.z);
       if (&w != &s.head_watch) return;
+      if (s.grip.AbortLearning())
+        Log("follow my hands: learning stopped (headset off or tracking jump): adjust the wheel and Save again");
       Pose shift, jump = SpaceShift(w.prev, w.last);
       if (s.recenter.OnJump(NowSeconds(), jump, &shift)) FollowSpaceShift(s, shift);
       else if (!s.recenter.Plausible(jump)) Log("space jump ignored: wrong head pose (over %.0f m)",

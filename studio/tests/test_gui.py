@@ -743,3 +743,20 @@ def test_about_coffee_button_opens_kofi(window, monkeypatch):
     root = Path(__file__).resolve().parents[2]
     assert "ko_fi: pracinglab" in (root / ".github" / "FUNDING.yml").read_text(encoding="utf-8")
     assert gui.KOFI in (root / "README.md").read_text(encoding="utf-8")
+
+
+def test_follow_my_hands_checkbox_and_status(window, tmp_path):
+    # 21.12: Wheel -> Position: Follow my hands. Отметката пише grip.ini и пази научената хватка; когато слоят я
+    # научи (пише grip.ini), редът под отметката се сменя при следващата проверка на файловете.
+    from pracing_mr import grip
+    assert window.grip_check.isChecked() and "Save" in window.grip_label.text()     # по подразбиране: включено
+    learned = grip.GripMemory(True, (-0.17, 0.01, 0.03), (0.17, 0.01, 0.03))
+    grip.save(learned, settings.grip_path())                                      # слоят научи хватката
+    window.slow_tick()
+    assert "learned" in window.grip_label.text()
+    window.grip_check.setChecked(False)
+    back = grip.load(settings.grip_path())
+    assert not back.enabled and back.learned                                      # изключено, хватката остава
+    assert window.grip_label.text().startswith("Off")
+    window.grip_check.setChecked(True)
+    assert grip.load(settings.grip_path()).enabled

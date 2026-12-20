@@ -4,6 +4,13 @@ What is new in each version of PRacing MR, written for the people who use it. St
 updates. Every pull request with a new version in `VERSION` adds its section here: the release takes its notes
 from it, and the build stops if the section is missing.
 
+## 0.20.0
+
+- Follow my hands: after you Save the wheel's position, it learns how you hold the wheel while you drive
+- When the headset finds your room a few centimetres off, hold the wheel and turn a little: it slides back onto your hands
+- If the wheel is far away when the game starts, it appears in front of you so you can see it
+- Turn it on or off in the in-game overlay or in Studio (Cockpit view, Wheel, Position)
+
 ## 0.19.0
 
 - About: a button to support PRacing MR on Ko-fi, if you want to buy me a coffee
