@@ -89,10 +89,16 @@ def test_thread_runs_and_stops():
     block = shm.SharedBlock()
     eng = Engine(s, block=block, api=FakeApi(), rate_hz=200)
     eng.start()
-    time.sleep(0.3)
+    # 20.12: беше „0.3 s -> поне 30 записа“; на GitHub (Windows) паднало с 24: таймерът там е ~15.6 ms, т.е. ~64 Hz,
+    # не 200. Проверява се, че нишката пише и спира, а не колко бърза е машината: до 30 записа, най-много 5 s
+    t0 = time.time()
+    while eng.state.writes < 30 and time.time() - t0 < 5:
+        time.sleep(0.01)
     eng.stop()
-    # 200 Hz за 0.3 s: поне 30 записа дори на натоварена машина
     assert eng.state.writes >= 30
+    after = eng.state.writes
+    time.sleep(0.1)
+    assert eng.state.writes == after          # спряна: не пише повече
 
 
 def test_wheel_plugged_in_after_start_is_found():
