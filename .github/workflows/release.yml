@@ -8,14 +8,22 @@ name: Release
 # Actions няма променлива SIGNPATH_ORGANIZATION_ID и secret SIGNPATH_API_TOKEN. Само при публикуване (merge с нова
 # версия): всяко подписване се одобрява на ръка в SignPath. Два пъти: exe + DLL (преди да влязат в инсталатора и
 # zip-а), после инсталаторът.
+# 21.12: бета от отворен PR, преди merge: Actions -> Release -> Run workflow (от main), в полето „pr“ номерът на PR-а.
+# Версията е следващата свободна <VERSION на PR-а>-beta.N (packaging/beta.py), публикува се като pre-release: Studio
+# с включена бета програма (About) я предлага като обновяване. Без подпис (SignPath иска одобрение на всяко пускане).
 on:
   pull_request:
     types: [opened, synchronize, reopened, closed]
     branches: [main]
   workflow_dispatch:
+    inputs:
+      pr:
+        description: "Beta from a pull request: its number (empty = a normal release from the chosen branch)"
+        required: false
+        default: ""
 
 concurrency:
-  group: release-${{ github.event.pull_request.number || github.ref }}
+  group: release-${{ github.event.pull_request.number || inputs.pr && format('beta-{0}', inputs.pr) || github.ref }}
   cancel-in-progress: ${{ github.event.action != 'closed' }}
 
 permissions:
@@ -30,22 +38,43 @@ jobs:
       version: ${{ steps.v.outputs.version }}
       publish: ${{ steps.v.outputs.publish }}
       sha: ${{ steps.v.outputs.sha }}
+      beta: ${{ steps.v.outputs.beta }}
     steps:
       - uses: actions/checkout@v5
         with:
-          ref: ${{ github.event.pull_request.merge_commit_sha || github.sha }}
+          ref: ${{ inputs.pr && format('refs/pull/{0}/head', inputs.pr) || github.event.pull_request.merge_commit_sha || github.sha }}
           fetch-depth: 0
       - id: v
         env:
           EVENT: ${{ github.event_name }}
           ACTION: ${{ github.event.action }}
+          PR: ${{ inputs.pr }}
         run: |
           V=$(cat VERSION | tr -d '[:space:]')
+          BETA=false
+          if [ -n "$PR" ]; then
+            # 21.12: beta from an open PR; its VERSION must be new (not released yet), and it must have the beta
+            # tools (made from main after 21.12, or updated from main)
+            if [ ! -f packaging/beta.py ]; then
+              echo "::error::PR #$PR has no packaging/beta.py: update the PR from main first"
+              exit 1
+            fi
+            if git rev-parse "v$V" >/dev/null 2>&1; then
+              echo "::error::PR #$PR has no new version (v$V is already out): bump VERSION in the PR first"
+              exit 1
+            fi
+            V=$(python3 packaging/beta.py next "$V" $(git tag -l "v$V-beta.*"))
+            BETA=true
+          fi
           echo "version=$V" >> "$GITHUB_OUTPUT"
-          # 20.12: what is new (CHANGELOG.md) is required: Studio shows it before it updates
+          echo "beta=$BETA" >> "$GITHUB_OUTPUT"
+          # 20.12: what is new (CHANGELOG.md) is required: Studio shows it before it updates (a beta: its version's)
           python3 packaging/release_notes.py "$V" > /dev/null
           echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
-          if [ "$EVENT" = "pull_request" ] && [ "$ACTION" != "closed" ]; then
+          if [ "$BETA" = "true" ]; then
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+            echo "Beta $V from PR #$PR (pre-release)."
+          elif [ "$EVENT" = "pull_request" ] && [ "$ACTION" != "closed" ]; then
             echo "publish=false" >> "$GITHUB_OUTPUT"
             echo "Open PR: build only, no release."
           elif git rev-parse "v$V" >/dev/null 2>&1; then
@@ -61,7 +90,7 @@ jobs:
     if: needs.version.outputs.publish == 'true' || github.event.action != 'closed' && github.event_name == 'pull_request'
     runs-on: windows-latest
     env:
-      SIGN: ${{ vars.SIGNPATH_ORGANIZATION_ID != '' && needs.version.outputs.publish == 'true' }}
+      SIGN: ${{ vars.SIGNPATH_ORGANIZATION_ID != '' && needs.version.outputs.publish == 'true' && needs.version.outputs.beta != 'true' }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -69,6 +98,9 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: "3.13"
+      - name: Beta version (VERSION and Studio's __version__)
+        if: needs.version.outputs.beta == 'true'
+        run: python packaging/beta.py set "${{ needs.version.outputs.version }}"
       - name: Layer (build + tests)
         run: |
           cmake -S layer -B build -A x64
@@ -164,6 +196,11 @@ jobs:
           mapfile -t FILES < <(find out -type f)
           # 20.12: the notes start with the lines from CHANGELOG.md (Studio shows them); GitHub's list of PRs after them
           python3 src/packaging/release_notes.py "$V" src/CHANGELOG.md > notes.md
+          if [ "${{ needs.version.outputs.beta }}" = "true" ]; then
+            # 21.12: Studio shows this line first: a test build, not a release yet
+            { echo "- Beta: a test build of pull request #${{ inputs.pr }}, before it is merged"; cat notes.md; } > n.md
+            mv n.md notes.md
+          fi
           ls -l "${FILES[@]}"
           # 19.12: VERSION с тире (0.15.0-beta.1) = бета: pre-release, вижда се само в бета програмата на Studio
           PRE=()

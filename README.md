@@ -133,6 +133,12 @@ is released as a GitHub pre-release, which only the beta program sees. Each new 
 [CHANGELOG.md](CHANGELOG.md), a few lines for the people who use it: the release takes its notes from there
 (`packaging/release_notes.py`), Studio shows them before it updates, and the build stops if the section is missing.
 
+A beta of an open pull request, before it is merged: **Actions -> Release -> Run workflow** (on `main`), with the
+PR's number in **pr**. It is released as the next free `<version>-beta.N` pre-release of the PR's new version
+(`packaging/beta.py`), with that version's CHANGELOG lines, unsigned. Studio in the beta program offers it as an
+update; a fix goes into the same PR and the next run makes the next beta. The PR needs the beta tools: one made
+before 21.12 is updated from `main` first.
+
 Reports and usage data are signed with a key that only the release build has (Actions secret `PRACING_REPORT_KEY`;
 the site checks it). Studio built or run from source cannot send them unless you set that variable yourself.
 
