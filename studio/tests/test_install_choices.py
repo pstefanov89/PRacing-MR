@@ -78,7 +78,7 @@ def _window(tmp_path, monkeypatch, cfg, **kw):
 def test_studio_applies_the_installer_choice_once_and_saves_it(tmp_path, monkeypatch):
     app, win = _window(tmp_path, monkeypatch, StudioSettings(), check_updates=False,
                        install_choices_path=_file(tmp_path, TICKED))
-    assert win.consent_bar.isHidden() and win.telemetry_check.isChecked()   # каза „да“ в инсталатора: не пита
+    assert win.ask_consent() is None and win.telemetry_check.isChecked()    # каза „да“ в инсталатора: не пита
     saved = StudioSettings.load(tmp_path / "s.json")
     assert saved.telemetry is True and saved.install_choices == "20261220004123"
     win.close()
