@@ -60,7 +60,7 @@ class ReportDialog(QDialog):
         self.game.setPlaceholderText("Game (for example iRacing, Assetto Corsa EVO)")
         lay.addWidget(self.game)
         self.contact = QLineEdit()
-        self.contact.setPlaceholderText("Your e-mail or Discord, if I may ask you more (optional)")
+        self.contact.setPlaceholderText("Your e-mail, if I may ask you more (optional)")
         lay.addWidget(self.contact)
         self.logs = QCheckBox("Attach the layer logs")
         self.settings = QCheckBox("Attach my PRacing MR settings")

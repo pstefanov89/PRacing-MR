@@ -99,6 +99,11 @@ box ticked; **Show what will be sent** shows all of it first. Your Windows user 
 go to a private place that only the developer sees. You can also open an
 [issue on GitHub](https://github.com/pstefanov89/PRacing-MR/issues) (that one is public).
 
+## Support
+
+PRacing MR is free and open source. If it makes your races better, you can
+[buy me a coffee on Ko-fi](https://ko-fi.com/pracinglab) (also **About -> Buy me a coffee** in Studio). Thank you!
+
 ## For developers
 
 The project has two parts that talk through shared memory:
