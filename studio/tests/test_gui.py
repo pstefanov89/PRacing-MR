@@ -730,3 +730,16 @@ def test_key_hints_follow_the_controls(tmp_path, monkeypatch):
     finally:
         win.close()
         app.processEvents()
+
+
+def test_about_coffee_button_opens_kofi(window, monkeypatch):
+    # 20.12: подкрепа само в About (README и .github/FUNDING.yml - същият адрес)
+    from pathlib import Path
+    from pracing_mr import gui
+    opened = []
+    monkeypatch.setattr(gui.QDesktopServices, "openUrl", lambda u: opened.append(u.toString()))
+    window.coffee_button.click()
+    assert opened == ["https://ko-fi.com/pracinglab"] == [gui.KOFI]
+    root = Path(__file__).resolve().parents[2]
+    assert "ko_fi: pracinglab" in (root / ".github" / "FUNDING.yml").read_text(encoding="utf-8")
+    assert gui.KOFI in (root / "README.md").read_text(encoding="utf-8")

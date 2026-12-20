@@ -21,8 +21,11 @@ from . import settings, sysinfo
 
 API = "https://pracinglab.com/api"
 TIMEOUT_S = 30.0
+UPLOAD_CHUNK = 64 * 1024   # 20.12: на толкова се качва, за лентата с напредъка
 MAX_FILE_CHARS = 1_400_000    # сайтът приема до 1.5 млн. знака на файл: от дългия лог - краят
 LOG_FILES = ("layer.log", "layer.prev.log")
+# 20.12: сайтът приема до толкова файла (pracinglab-site, worker/api.js MAX_FILES); при 10 пълният доклад (11) падаше
+SITE_MAX_FILES = 20
 SETTINGS_FILES = ("layer.ini", "fov.ini", "display_fov.ini", "hands.ini", "gaze.ini", "overlay.ini", "bindings.ini",
                   "seat.ini", "wheel_pose.ini")
 
@@ -65,6 +68,9 @@ class Report:
     logs: bool = True
     settings: bool = True
     system: bool = True
+    # 20.12 (потребителят): анонимният номер на компютъра (същият като за анонимните данни): кои доклади са от един
+    # компютър; без име. "" = не се праща
+    install_id: str = ""
 
 
 def _read(path: Path) -> str | None:
@@ -88,19 +94,31 @@ def payload(r: Report, version: str, data_dir: Path | None = None) -> dict:
             files[name] = text
     out = {"version": version, "description": sysinfo.scrub(r.description.strip()), "game": r.game.strip(),
            "contact": r.contact.strip(), "files": files}
+    if r.install_id:
+        out["install_id"] = r.install_id
     if r.system:
         out["system"] = {k: str(v) for k, v in sysinfo.summary(version, [d / n for n in LOG_FILES]).items()}
     return out
 
 
-def post_json(url: str, body: dict, timeout: float = TIMEOUT_S) -> dict:
-    """POST като JSON; отговорът на сайта е {"ok": ..., "error": ...}. Грешки -> ReportError с кратък текст."""
+def _chunks(data: bytes, on_progress, size: int = UPLOAD_CHUNK):
+    """Тялото на части; след всяка изпратена: on_progress(изпратено, общо)."""
+    for i in range(0, len(data), size):
+        yield data[i:i + size]
+        on_progress(min(i + size, len(data)), len(data))
+
+
+def post_json(url: str, body: dict, timeout: float = TIMEOUT_S, on_progress=None) -> dict:
+    """POST като JSON; отговорът на сайта е {"ok": ..., "error": ...}. Грешки -> ReportError с кратък текст.
+    on_progress(изпратено, общо) докато се качва (20.12: лентата в прозореца за доклада)."""
     key = signing_key()
     if not key:
         raise ReportError(NO_KEY)
     data = json.dumps(body).encode("utf-8")
-    headers = {"content-type": "application/json", "user-agent": "PRacingStudio", **sign(data, key)}
-    req = urllib.request.Request(url, data=data, method="POST", headers=headers)
+    headers = {"content-type": "application/json", "user-agent": "PRacingStudio", "content-length": str(len(data)),
+               **sign(data, key)}
+    req = urllib.request.Request(url, data=data if on_progress is None else _chunks(data, on_progress),
+                                 method="POST", headers=headers)
     try:
         with urllib.request.urlopen(req, timeout=timeout) as r:
             return json.loads(r.read().decode("utf-8"))
@@ -116,10 +134,10 @@ def post_json(url: str, body: dict, timeout: float = TIMEOUT_S) -> dict:
         raise ReportError("unexpected answer from the site") from e
 
 
-def send(body: dict, post=post_json) -> dict:
+def send(body: dict, post=post_json, on_progress=None) -> dict:
     if not body.get("description"):
         raise ReportError("please describe the problem")
-    res = post(f"{API}/report", body)
+    res = post(f"{API}/report", body) if on_progress is None else post(f"{API}/report", body, on_progress=on_progress)
     if not res.get("ok"):
         raise ReportError(res.get("error") or "the site did not accept the report")
     return res

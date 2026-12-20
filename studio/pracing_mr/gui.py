@@ -32,6 +32,8 @@ from .fov_tab import FovTab
 from .mesh_view import MeshViewPanel, decimate
 from .settings import StudioSettings
 
+KOFI = "https://ko-fi.com/pracinglab"   # 20.12: подкрепа (About, README, .github/FUNDING.yml)
+
 KEY_COLOR = QColor(128, 0, 128)
 # 14.12: местенето е само от overlay-а в играта (бутоните и клавишите за местене са махнати)
 # 17.12: клавишите в текста са от bindings.ini (бъг: сменен на Ctrl+F8, а тук пишеше Ctrl+F12)
@@ -708,6 +710,16 @@ class MainWindow(QMainWindow):
         site.setStyleSheet("font-size: 15px;")
         site.setOpenExternalLinks(True)
         me.body.addWidget(site)
+        # 20.12 (потребителят): подкрепа само тук и в README/GitHub; никъде не изскача
+        me.body.addWidget(theme.hint("PRacing MR is free. If it makes your races better, you can buy me a coffee."))
+        coffee = theme.button("Buy me a coffee on Ko-fi")
+        coffee.setToolTip(KOFI)
+        coffee.clicked.connect(lambda: QDesktopServices.openUrl(QUrl(KOFI)))
+        self.coffee_button = coffee
+        crow = QHBoxLayout()
+        crow.addWidget(coffee)
+        crow.addStretch(1)
+        me.body.addLayout(crow)
         # 11.12 (потребителят): GitHub да не се набива на очи
         url = f"https://github.com/{updates.REPO}"
         gh = QLabel(f'<a style="color: {theme.MUTED}" href="{url}">Source code</a> &nbsp;·&nbsp; '
@@ -795,7 +807,11 @@ class MainWindow(QMainWindow):
         return dlg
 
     def on_report_problem(self) -> ReportDialog:
-        dlg = ReportDialog(self, __version__)
+        # 20.12: докладът носи анонимния номер на компютъра (ако още го няма - нов; праща се само с доклад)
+        if not self.cfg.install_id:
+            self.cfg.install_id = telemetry.new_install_id()
+            self.save_settings()
+        dlg = ReportDialog(self, __version__, install_id=self.cfg.install_id)
         dlg.show()
         return dlg
 

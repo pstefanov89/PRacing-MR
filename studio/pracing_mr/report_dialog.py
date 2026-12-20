@@ -5,8 +5,8 @@ import json
 import threading
 
 from PySide6.QtCore import QTimer
-from PySide6.QtWidgets import (QCheckBox, QDialog, QHBoxLayout, QLabel, QLineEdit, QPlainTextEdit, QTextEdit,
-                               QVBoxLayout)
+from PySide6.QtWidgets import (QCheckBox, QDialog, QHBoxLayout, QLabel, QLineEdit, QPlainTextEdit, QProgressBar,
+                               QTextEdit, QVBoxLayout)
 
 from . import report, theme
 
@@ -43,9 +43,9 @@ class PreviewDialog(QDialog):
 class ReportDialog(QDialog):
     """Какво стана + по желание логове, настройки, компютър. Праща се във фонова нишка."""
 
-    def __init__(self, parent, version: str, data_dir=None, send=report.send):
+    def __init__(self, parent, version: str, data_dir=None, send=report.send, install_id: str = ""):
         super().__init__(parent)
-        self.version, self.data_dir, self._send = version, data_dir, send
+        self.version, self.data_dir, self._send, self.install_id = version, data_dir, send, install_id
         self.setWindowTitle("Report a problem")
         self.resize(620, 560)
         lay = QVBoxLayout(self)
@@ -60,7 +60,7 @@ class ReportDialog(QDialog):
         self.game.setPlaceholderText("Game (for example iRacing, Assetto Corsa EVO)")
         lay.addWidget(self.game)
         self.contact = QLineEdit()
-        self.contact.setPlaceholderText("Your e-mail or Discord, if I may ask you more (optional)")
+        self.contact.setPlaceholderText("Your e-mail, if I may ask you more (optional)")
         lay.addWidget(self.contact)
         self.logs = QCheckBox("Attach the layer logs")
         self.settings = QCheckBox("Attach my PRacing MR settings")
@@ -72,6 +72,12 @@ class ReportDialog(QDialog):
         self.status = theme.hint("")
         self.status.setWordWrap(True)
         lay.addWidget(self.status)
+        # 20.12 (потребителят): докато праща - лента: качването с MB, после „сайтът записва“ (без проценти)
+        self.progress = QProgressBar()
+        self.progress.setTextVisible(False)
+        self.progress.setFixedHeight(6)
+        self.progress.hide()
+        lay.addWidget(self.progress)
         row = QHBoxLayout()
         self.preview_button = theme.button("Show what will be sent")
         self.preview_button.clicked.connect(self.on_preview)
@@ -90,7 +96,8 @@ class ReportDialog(QDialog):
 
     def body(self) -> dict:
         r = report.Report(self.description.toPlainText(), self.game.text(), self.contact.text(),
-                          self.logs.isChecked(), self.settings.isChecked(), self.system.isChecked())
+                          self.logs.isChecked(), self.settings.isChecked(), self.system.isChecked(),
+                          self.install_id)
         return report.payload(r, self.version, self.data_dir)
 
     def on_preview(self) -> PreviewDialog:
@@ -103,11 +110,12 @@ class ReportDialog(QDialog):
             self.status.setText("Please describe the problem first.")
             return
         body = self.body()
-        state = {"result": None, "error": None, "done": False}
+        state = {"result": None, "error": None, "done": False, "sent": 0, "total": 0,
+                 "files": len(body.get("files") or {})}
 
         def run():
             try:
-                state["result"] = self._send(body)
+                state["result"] = self._send(body, on_progress=lambda d, t: state.update(sent=d, total=t))
             except report.ReportError as e:
                 state["error"] = str(e)
             except Exception as e:  # noqa: BLE001
@@ -115,6 +123,9 @@ class ReportDialog(QDialog):
             state["done"] = True
         self.send_button.setEnabled(False)
         self.status.setText("Sending...")
+        self.progress.setRange(0, 1000)
+        self.progress.setValue(0)
+        self.progress.show()
         t = threading.Thread(target=run, name="pracing-report", daemon=True)
         self._job = (state, t)
         t.start()
@@ -123,9 +134,11 @@ class ReportDialog(QDialog):
     def _poll(self) -> None:
         state, _t = self._job
         if not state["done"]:
+            self.show_progress(state)
             return
         self._timer.stop()
         self._job = None
+        self.progress.hide()
         if state["error"]:
             self.status.setText(f"Not sent: {state['error']}. Please try again.")
             self.send_button.setEnabled(True)
@@ -134,3 +147,15 @@ class ReportDialog(QDialog):
         self.status.setText(f"Sent, thank you! Report {rid}." if rid else "Sent, thank you!")
         self.send_button.hide()
         self.cancel_button.setText("Close")
+
+    def show_progress(self, state: dict) -> None:
+        sent, total = state["sent"], state["total"]
+        if total and sent < total:
+            self.progress.setRange(0, 1000)
+            self.progress.setValue(sent * 1000 // total)
+            self.status.setText(f"Sending: {sent / 1e6:.1f} of {total / 1e6:.1f} MB")
+        elif total:   # качено: сайтът записва файловете и отваря issue (не казва докъде е)
+            self.progress.setRange(0, 0)
+            n = state["files"]
+            self.status.setText(f"Saving the report ({n} file{'s' if n != 1 else ''})..." if n
+                                else "Saving the report...")

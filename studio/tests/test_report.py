@@ -246,7 +246,9 @@ def test_report_dialog(tmp_path, monkeypatch, data):
     from pracing_mr.report_dialog import ReportDialog
     app, win = _window(tmp_path, monkeypatch)
     sent = []
-    dlg = ReportDialog(win, "0.16.0", data_dir=data, send=lambda b: sent.append(b) or {"ok": True, "id": "R1"})
+    # 20.12: прозорецът подава on_progress (лентата); тук не се ползва
+    dlg = ReportDialog(win, "0.16.0", data_dir=data,
+                       send=lambda b, on_progress=None: sent.append(b) or {"ok": True, "id": "R1"})
     dlg.on_send()
     assert "describe the problem" in dlg.status.text() and not sent       # празно: не се праща
     dlg.description.setPlainText("Wheel is 20 m away")
@@ -258,9 +260,10 @@ def test_report_dialog(tmp_path, monkeypatch, data):
     dlg.on_send()
     _wait_report(app, dlg)
     assert "Sent, thank you! Report R1." in dlg.status.text() and dlg.send_button.isHidden()
+    assert dlg.progress.isHidden()                                       # свършило: лентата я няма
     assert sent[0]["game"] == "AC EVO" and "layer.log" in sent[0]["files"] and "layer.ini" not in sent[0]["files"]
 
-    def fail(b):
+    def fail(b, on_progress=None):
         raise report.ReportError("no connection to pracinglab.com")
     dlg2 = ReportDialog(win, "0.16.0", data_dir=data, send=fail)
     dlg2.description.setPlainText("x")
@@ -269,5 +272,63 @@ def test_report_dialog(tmp_path, monkeypatch, data):
     assert "Not sent: no connection" in dlg2.status.text() and dlg2.send_button.isEnabled()
     for d in (dlg, dlg2):
         d.close()
+    win.close()
+    app.processEvents()
+
+
+def test_a_full_report_fits_the_site_limit(tmp_path):
+    # 20.12: доклад с трите отметки пращаше 11 файла, сайтът приемаше 10 („too many files“)
+    for name in report.LOG_FILES + report.SETTINGS_FILES:
+        (tmp_path / name).write_text(f"{name}\n", encoding="utf-8")
+    body = report.payload(report.Report("x"), "0.19.0", data_dir=tmp_path)
+    assert len(body["files"]) == len(report.LOG_FILES + report.SETTINGS_FILES) <= report.SITE_MAX_FILES
+
+
+def test_upload_progress_over_http(server, data):
+    # 20.12: качването на части; сайтът получава същото тяло (подписът минава), напредъкът стига до края
+    server.answers["/api/report"] = (200, {"ok": True, "id": "R2"})
+    body = {"description": "big", "files": {"layer.log": "x" * 300_000}}
+    seen = []
+    assert report.send(body, on_progress=lambda d, t: seen.append((d, t)))["id"] == "R2"
+    total = len(json.dumps(body).encode("utf-8"))
+    assert server.got[-1][1] == body and server.signed[-1] is True
+    assert len(seen) == -(-total // report.UPLOAD_CHUNK) > 1
+    assert [d for d, _ in seen] == sorted(d for d, _ in seen) and seen[-1] == (total, total)
+    assert all(t == total for _, t in seen)
+
+
+def test_report_dialog_progress_states(tmp_path, monkeypatch, data):
+    from pracing_mr.report_dialog import ReportDialog
+    app, win = _window(tmp_path, monkeypatch)
+    dlg = ReportDialog(win, "0.16.0", data_dir=data)
+    dlg.progress.show()
+    dlg.show_progress({"sent": 1_500_000, "total": 3_000_000, "files": 11})
+    assert dlg.status.text() == "Sending: 1.5 of 3.0 MB" and dlg.progress.value() == 500
+    dlg.show_progress({"sent": 3_000_000, "total": 3_000_000, "files": 11})
+    assert dlg.status.text() == "Saving the report (11 files)..." and dlg.progress.maximum() == 0   # без проценти
+    dlg.show_progress({"sent": 10, "total": 10, "files": 1})
+    assert dlg.status.text() == "Saving the report (1 file)..."
+    dlg.show_progress({"sent": 0, "total": 0, "files": 3})      # още не е почнало: „Sending...“ остава
+    assert dlg.status.text() == "Saving the report (1 file)..."
+    dlg.close()
+    win.close()
+    app.processEvents()
+
+
+def test_report_carries_the_anonymous_pc_number(tmp_path, monkeypatch, data):
+    # 20.12: докладите от един компютър се различават по анонимния номер (без име); нов номер, ако го няма
+    app, win = _window(tmp_path, monkeypatch)
+    win.cfg.install_id = ""
+    dlg = win.on_report_problem()
+    iid = win.cfg.install_id
+    assert iid and StudioSettings.load(tmp_path / "s.json").install_id == iid     # записан: следващият доклад - същият
+    dlg.description.setPlainText("x")
+    dlg.data_dir = data
+    assert dlg.body()["install_id"] == iid
+    dlg.close()
+    dlg2 = win.on_report_problem()
+    assert dlg2.install_id == iid
+    dlg2.close()
+    assert "install_id" not in report.payload(report.Report("x"), "0.19.0", data)  # без номер: полето го няма
     win.close()
     app.processEvents()

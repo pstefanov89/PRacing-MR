@@ -4,6 +4,13 @@ What is new in each version of PRacing MR, written for the people who use it. St
 updates. Every pull request with a new version in `VERSION` adds its section here: the release takes its notes
 from it, and the build stops if the section is missing.
 
+## 0.19.0
+
+- About: a button to support PRacing MR on Ko-fi, if you want to buy me a coffee
+- Report a problem: a progress bar while it sends, and it works with all your settings attached
+- Report a problem: the contact field asks only for your e-mail
+- Reports carry the anonymous number of your PC, so reports from one PC can be told apart (no name)
+
 ## 0.18.0
 
 - When a new version is out, Studio shows what is new and asks before it updates
