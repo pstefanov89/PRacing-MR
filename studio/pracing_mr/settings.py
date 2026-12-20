@@ -158,6 +158,10 @@ class StudioSettings:
     telemetry: bool | None = None
     install_id: str = ""
     telemetry_sent: str = ""
+    # 20.12: проверка за нова версия при старт (About; изборът и в инсталатора); бутонът в About работи винаги
+    update_check: bool = True
+    # 20.12: id на последния приложен избор от инсталатора (install_choices.py): прилага се веднъж
+    install_choices: str = ""
 
     def fov_settings(self):
         from .fov_profiles import from_dict
@@ -195,7 +199,9 @@ class StudioSettings:
                    fov=dict(fov) if isinstance(fov, dict) else {},
                    beta=d.get("beta") is True,
                    telemetry=d.get("telemetry") if isinstance(d.get("telemetry"), bool) else None,
-                   install_id=str(d.get("install_id") or ""), telemetry_sent=str(d.get("telemetry_sent") or ""))
+                   install_id=str(d.get("install_id") or ""), telemetry_sent=str(d.get("telemetry_sent") or ""),
+                   update_check=d.get("update_check") is not False,
+                   install_choices=str(d.get("install_choices") or ""))
 
     def save(self, path: str | Path | None = None) -> None:
         path = Path(path) if path else data_dir() / "studio.json"

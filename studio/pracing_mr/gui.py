@@ -20,8 +20,9 @@ from PySide6.QtWidgets import (QAbstractSpinBox, QApplication, QButtonGroup, QCh
                                QMainWindow, QProgressBar, QProgressDialog, QPushButton, QScrollArea, QSlider, QSpinBox, QStackedWidget,
                                QVBoxLayout, QWidget)
 
-from . import (__version__, bindings, game_state, hands, joystick, layer_install, layer_order, layer_quality,
-               migrate, model_history, model_import, placement, settings, shm, telemetry, theme, updates, wheel_mesh)
+from . import (__version__, bindings, game_state, hands, install_choices, joystick, layer_install, layer_order,
+               layer_quality, migrate, model_history, model_import, placement, settings, shm, telemetry, theme,
+               updates, wheel_mesh)
 from .report_dialog import PreviewDialog, ReportDialog
 from .bindings_tab import BindingsTab
 from .cockpit import CockpitPage, ObjectPanel, OBJECTS, section, soon_panel
@@ -193,13 +194,19 @@ def column(*widgets, stretch_end=True) -> QVBoxLayout:
 
 class MainWindow(QMainWindow):
     def __init__(self, cfg: StudioSettings | None = None, engine: Engine | None = None,
-                 settings_path: Path | None = None, check_updates: bool = settings.FROZEN, update_fetch=None):
+                 settings_path: Path | None = None, check_updates: bool = settings.FROZEN, update_fetch=None,
+                 install_choices_path: Path | None = None):
         super().__init__()
         self._no_stray_wheel = NoStrayWheel(self)
         QApplication.instance().installEventFilter(self._no_stray_wheel)
         self.setWindowTitle(f"PRacing MR Studio {__version__}")
         self.cfg = cfg or StudioSettings.load(settings_path)
         self.settings_path = settings_path
+        # 20.12: изборът от страницата Privacy на инсталатора (веднъж); при exe - файлът до него
+        if install_choices_path is None and settings.FROZEN:
+            install_choices_path = settings.app_dir() / install_choices.FILE
+        if install_choices_path is not None and install_choices.apply(self.cfg, install_choices_path):
+            self.cfg.save(self.settings_path)
         # api: без него Engine не търси устройства (воланът оставаше „none“, а падащото меню го виждаше)
         self.engine = engine or Engine(self.cfg, block=shm.SharedBlock(tagname=shm.SHM_NAME),
                                        api=joystick.default_api())
@@ -272,8 +279,9 @@ class MainWindow(QMainWindow):
         self._run_installer = updates.run_installer
         self._self_update = None     # (прозорецът, състоянието, нишката) докато сваля
         if check_updates:
-            kw = {"fetch": update_fetch} if update_fetch else {}
-            self.update_thread = updates.check_async(__version__, self._on_update, beta=self.cfg.beta, **kw)
+            if self.cfg.update_check:
+                kw = {"fetch": update_fetch} if update_fetch else {}
+                self.update_thread = updates.check_async(__version__, self._on_update, beta=self.cfg.beta, **kw)
             # 19.12: анонимните данни, ако е разрешено (веднъж на ден); датата се записва с настройките
             self.telemetry_thread = telemetry.send_if_due(self.cfg, __version__, save=lambda: None)
 
@@ -655,6 +663,11 @@ class MainWindow(QMainWindow):
         hero.body.addWidget(self.beta_check)
         hero.body.addWidget(theme.hint("Get new features before everyone else. They may still have problems: "
                                        "please report them."))
+        # 20.12: SignPath иска мрежовите неща да могат да се изключат; Check for updates работи и без това
+        self.update_check_box = QCheckBox("Check for updates when Studio starts")
+        self.update_check_box.setChecked(self.cfg.update_check)
+        self.update_check_box.toggled.connect(self.on_update_check_toggled)
+        hero.body.addWidget(self.update_check_box)
         self.telemetry_check = QCheckBox("Share anonymous usage data")
         self.telemetry_check.setChecked(self.cfg.telemetry is True)
         self.telemetry_check.toggled.connect(self.on_telemetry_toggled)
@@ -748,6 +761,10 @@ class MainWindow(QMainWindow):
         self.save_settings()
         if on and settings.FROZEN:
             self.telemetry_thread = telemetry.send_if_due(self.cfg, __version__, save=lambda: None)
+
+    def on_update_check_toggled(self, on: bool) -> None:
+        self.cfg.update_check = bool(on)
+        self.save_settings()
 
     def on_telemetry_toggled(self, on: bool) -> None:
         self.set_telemetry(on)
