@@ -209,7 +209,10 @@ def test_studio_updates_itself(tmp_path, monkeypatch):
     closed = []
     win.closeEvent = lambda e: closed.append(True) or e.accept()
     win.show()
-    win.on_update_clicked()
+    # 20.12: бутонът горе първо показва какво е ново; обновяването тръгва от „Update now“ в прозореца
+    dlg = win.on_update_clicked()
+    assert dlg.update_button.text() == "Update now" and win._self_update is None
+    dlg.update_button.click()
     _wait(app, win, win._self_update[1])
     assert started and started[0].read_bytes() == DATA and closed       # пуснат инсталатор, Studio се затваря
     app.processEvents()
@@ -222,7 +225,7 @@ def test_studio_self_update_failure_keeps_studio(tmp_path, monkeypatch):
     win._download = lambda r, d, on_progress, cancelled: updates.download(
         r, tmp_path / "dl", on_progress, cancelled, opener=lambda req, timeout: _Resp(DATA[:-5]))
     win._run_installer = lambda p: pytest.fail("must not run")
-    win.on_update_clicked()
+    win.on_update_clicked().update_button.click()    # 20.12: през прозореца „какво е ново“
     _wait(app, win, win._self_update[1])
     assert "could not be downloaded" in win.update_result.text()
     assert "incomplete" in win.update_result.text()
@@ -230,7 +233,7 @@ def test_studio_self_update_failure_keeps_studio(tmp_path, monkeypatch):
     win._download = lambda r, d, on_progress, cancelled: updates.download(
         r, tmp_path / "dl2", on_progress, cancelled, opener=lambda req, timeout: _Resp(DATA))
     win._run_installer = lambda p: False
-    win.on_update_clicked()
+    win.on_update_clicked().update_button.click()
     _wait(app, win, win._self_update[1])
     assert "did not start" in win.update_result.text()
     win.close()
@@ -244,7 +247,9 @@ def test_portable_opens_the_page(tmp_path, monkeypatch):
     monkeypatch.setattr(gui.QDesktopServices, "openUrl", lambda u: opened.append(u.toString()))
     win._update = updates.newer(_release_json(), "0.14.1")
     win._can_self_update = lambda: False                                   # портабъл / от кода
-    win.on_update_clicked()
+    dlg = win.on_update_clicked()            # 20.12: и тук първо какво е ново; бутонът е Download
+    assert dlg.update_button.text() == "Download" and opened == []
+    dlg.update_button.click()
     assert opened == [updates.SITE] and win._self_update is None
     win.close()
     app.processEvents()
@@ -266,5 +271,68 @@ def test_cancel_mid_download_says_nothing(tmp_path, monkeypatch):
     win._self_update[0].canceled.emit()                            # каквото прави бутонът Cancel
     _wait(app, win, state)
     assert win.update_result.text() == "" and win._self_update is None
+    win.close()
+    app.processEvents()
+
+
+# --- 20.12: какво е ново (CHANGELOG.md -> текстът на релийза -> прозорецът преди обновяването) ---
+
+GENERATED = """## What's Changed
+* Release 0.16.0: Report a problem by @someone in https://github.com/x/y/pull/7
+
+**Full Changelog**: https://github.com/x/y/compare/v0.15.0...v0.16.0"""
+
+
+def test_release_notes_only_the_changelog_lines():
+    body = "- Report a problem from **Studio**\n- Uses `REPORT_KEY`\n\n" + GENERATED
+    assert updates.release_notes(body) == ("Report a problem from Studio", "Uses REPORT_KEY")
+    assert updates.release_notes(GENERATED) == ()          # само автоматичните бележки на GitHub: за програмисти
+    assert updates.release_notes(None) == () and updates.release_notes("") == ()
+    many = "\n".join(f"- line {i}" for i in range(30))
+    assert len(updates.release_notes(many)) == updates.MAX_NOTES
+
+
+def test_notes_of_every_skipped_version_newest_first():
+    rels = [{"tag_name": "v0.18.0-beta.1", "prerelease": True, "body": "- beta thing"},
+            {"tag_name": "v0.17.0", "body": "- privacy page\n\n" + GENERATED},
+            {"tag_name": "v0.16.0", "body": GENERATED},                       # без бележки: не се показва
+            {"tag_name": "v0.15.0", "body": "- self update"},                 # вече я има
+            {"tag_name": "v0.15.5", "body": "- report\n- consent"}]
+    rel = updates.newest(rels, "0.15.0")
+    assert rel.version == "0.17.0"
+    assert rel.notes == (("0.17.0", ("privacy page",)), ("0.15.5", ("report", "consent")))
+    beta = updates.newest(rels, "0.15.0", beta=True)
+    assert beta.version == "0.18.0-beta.1" and beta.notes[0] == ("0.18.0-beta.1", ("beta thing",))
+
+
+def test_whats_new_dialog_and_check_button(tmp_path, monkeypatch):
+    app, win = _window(tmp_path, monkeypatch)
+    from pracing_mr.update_dialog import NO_NOTES
+    rels = [{**_release_json("99.1.0"), "body": "- <b>new</b> & shiny\n" + GENERATED},
+            {**_release_json("99.0.0"), "body": "- older one"}]
+    win._can_self_update = lambda: True
+    win._download = lambda *a, **k: pytest.fail("Later / opening must not download")
+    # Check for updates (бутонът): веднага прозорецът, текстът в About - връзка към него
+    assert win.on_check_updates(fetch=lambda: rels, ask=True) == "new"
+    dlg = win.whats_new_dialog
+    assert dlg.isVisible() and dlg.title.text() == "Version 99.1.0 is out"
+    text = dlg.notes.toPlainText()
+    assert "<b>new</b> & shiny" in text and "older one" in text           # текстът е текст, не HTML
+    assert text.index("99.1.0") < text.index("99.0.0")                     # две версии: със заглавия
+    assert win.update_button.text() == "New version 99.1.0"
+    dlg.later_button.click()
+    assert not dlg.isVisible() and win._self_update is None                 # Later: нищо не става
+    assert "See what's new" in win.update_result.text()
+    win.update_result.linkActivated.emit("#new")
+    assert win.whats_new_dialog is not dlg and win.whats_new_dialog.isVisible()
+    win.whats_new_dialog.reject()
+    # проверка без ask (смяна на бета програмата): прозорецът не изскача
+    win.whats_new_dialog = None
+    assert win.on_check_updates(fetch=lambda: [_release_json("99.2.0")]) == "new"
+    assert win.whats_new_dialog is None
+    # релийз без бележки (старите, само от GitHub)
+    dlg = win.on_update_clicked()
+    assert NO_NOTES in dlg.notes.toPlainText()
+    dlg.reject()
     win.close()
     app.processEvents()

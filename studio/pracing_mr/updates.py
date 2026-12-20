@@ -4,10 +4,13 @@
 19.12 (потребителят): инсталираното Studio се обновява само - бутонът сваля инсталатора от релийза (с напредък,
 проверка на размера и SHA-256 от GitHub), пуска го тихо и Studio се затваря; инсталаторът го пуска отново.
 Портабъл и от кода: бутонът отваря страницата за сваляне.
+20.12 (потребителят): преди обновяването Studio показва какво е ново: редовете от CHANGELOG.md, с които
+започва текстът на релийза в GitHub (release.yml ги слага там), за всички пропуснати версии.
 """
 from __future__ import annotations
 
 import hashlib
+import re
 import json
 import sys
 import threading
@@ -18,14 +21,15 @@ from pathlib import Path
 REPO = "pstefanov89/PRacing-MR"
 # 11.12 (потребителят): свалянето е от сайта (той препраща към релийза в GitHub); GitHub само проверява за версия
 SITE = "https://www.pracinglab.com/"
-API = f"https://api.github.com/repos/{REPO}/releases/latest"
-# 19.12: бета програмата (About): и предварителните релийзи (таг v0.15.0-beta.1, "pre-release" в GitHub)
+# 19.12: бета програмата (About): и предварителните релийзи (таг v0.15.0-beta.1, "pre-release" в GitHub).
+# 20.12: списъкът и без бета програмата (newer() маха предварителните): бележките на всички пропуснати версии
 API_ALL = f"https://api.github.com/repos/{REPO}/releases?per_page=20"
 TIMEOUT_S = 5.0
 # само оттук (релийзите на нашето репо; GitHub пренасочва към своя сървър за файлове)
 DOWNLOAD_PREFIX = f"https://github.com/{REPO}/releases/download/"
 # packaging/studio.iss: с него инсталаторът пуска Studio след тихото обновяване
 RESTART_PARAM = "/PRACINGRESTART=1"
+MAX_NOTES = 12   # редове на версия в прозореца (останалото: „Full release notes“)
 
 
 class UpdateError(Exception):
@@ -40,6 +44,21 @@ class Release:
     installer_url: str = ""     # PRacingStudio-<версия>-setup.exe от релийза ("" = няма: само страницата)
     installer_size: int = 0
     installer_sha256: str = ""  # от GitHub ("digest"); "" = не е дадено, проверява се само размерът
+    # какво е ново: ((версия, (ред, ...)), ...) от най-новата надолу; само версиите с бележки
+    notes: tuple = ()
+
+
+def release_notes(body) -> tuple[str, ...]:
+    """Редовете „- ...“ в началото на текста на релийза (от CHANGELOG.md), до първото заглавие. Автоматичните
+    бележки на GitHub („## What's Changed“, списък с PR-и) са за програмисти: от тях нищо."""
+    out = []
+    for line in str(body or "").splitlines():
+        s = line.strip()
+        if s.startswith("#"):
+            break
+        if s[:2] in ("- ", "* ") and s[2:].strip():
+            out.append(re.sub(r"\*\*|`", "", s[2:].strip()))
+    return tuple(out[:MAX_NOTES])
 
 
 def parse_version(text: str) -> tuple[int, ...] | None:
@@ -81,8 +100,10 @@ def newer(release: dict, current: str, beta: bool = False) -> Release | None:
     if new is None or cur is None or new <= cur:
         return None
     version = tag.lstrip("vV")
+    lines = release_notes(release.get("body"))
     return Release(version, str(release.get("html_url", f"https://github.com/{REPO}/releases")),
-                   bool(release.get("prerelease")), *installer_asset(release, version))
+                   bool(release.get("prerelease")), *installer_asset(release, version),
+                   notes=((version, lines),) if lines else ())
 
 
 def installer_asset(release: dict, version: str) -> tuple[str, int, str]:
@@ -102,15 +123,20 @@ def installer_asset(release: dict, version: str) -> tuple[str, int, str]:
 
 
 def newest(releases, current: str, beta: bool = False) -> Release | None:
-    """Най-новият по-нов от отговора (един релийз или списък)."""
+    """Най-новият по-нов от отговора (един релийз или списък), с бележките на всички по-нови от текущата."""
     if isinstance(releases, dict):
         releases = [releases]
     found = [r for r in (newer(x, current, beta) for x in releases or [] if isinstance(x, dict)) if r]
-    return max(found, key=lambda r: version_key(r.version), default=None)
+    if not found:
+        return None
+    found.sort(key=lambda r: version_key(r.version), reverse=True)
+    best = found[0]
+    best.notes = tuple(n for r in found for n in r.notes)
+    return best
 
 
 def fetch_latest(timeout: float = TIMEOUT_S, beta: bool = False):
-    req = urllib.request.Request(API_ALL if beta else API, headers={"Accept": "application/vnd.github+json",
+    req = urllib.request.Request(API_ALL, headers={"Accept": "application/vnd.github+json",
                                                                     "User-Agent": "PRacingStudio"})
     with urllib.request.urlopen(req, timeout=timeout) as r:
         return json.loads(r.read().decode("utf-8"))

@@ -24,6 +24,7 @@ from . import (__version__, bindings, game_state, hands, install_choices, joysti
                layer_quality, migrate, model_history, model_import, placement, settings, shm, telemetry, theme,
                updates, wheel_mesh)
 from .report_dialog import PreviewDialog, ReportDialog
+from .update_dialog import UpdateDialog
 from .bindings_tab import BindingsTab
 from .cockpit import CockpitPage, ObjectPanel, OBJECTS, section, soon_panel
 from .engine import Engine
@@ -273,6 +274,7 @@ class MainWindow(QMainWindow):
         self.save_timer = QTimer(self, singleShot=True, interval=500)
         self.save_timer.timeout.connect(self.save_settings)
         self._update = None          # updates.Release от фоновата проверка (показва го slow_tick)
+        self.whats_new_dialog = None  # 20.12: прозорецът „какво е ново“ (UpdateDialog), ако е отварян
         # 19.12: самообновяването (тестовете ги подменят)
         self._can_self_update = updates.can_self_update
         self._download = updates.download
@@ -348,7 +350,7 @@ class MainWindow(QMainWindow):
         self.angle_pill = theme.role(QLabel(), "pill")
         self.angle_pill.setStyleSheet('font-family: "JetBrains Mono", Consolas, monospace;')
         self.angle_pill.setToolTip("Wheel angle sent to the game and the update rate")
-        # 10.12: нова версия в GitHub: само бутон към релийза (нищо не се сваля само)
+        # 10.12: нова версия в GitHub: само бутон (нищо не се сваля само); 20.12: отваря „какво е ново“ (UpdateDialog)
         self.update_button = theme.button("", "accent")
         self.update_button.clicked.connect(self.on_update_clicked)
         self.update_button.hide()
@@ -445,8 +447,8 @@ class MainWindow(QMainWindow):
     def show_update(self) -> None:
         r = self._update
         if r is not None and self.update_button.isHidden():
-            self.update_button.setText(f"Update to {r.version}")
-            self.update_button.setToolTip(self.update_url(r))
+            self.update_button.setText(f"New version {r.version}")
+            self.update_button.setToolTip("See what's new and update")
             self.update_button.show()
 
     @staticmethod
@@ -454,10 +456,18 @@ class MainWindow(QMainWindow):
         """Стабилните се свалят от сайта; бетата (19.12) - от релийза в GitHub (на сайта я няма)."""
         return r.url if r.beta else updates.SITE
 
-    def on_update_clicked(self) -> None:
+    def on_update_clicked(self) -> UpdateDialog | None:
+        """20.12 (потребителят): първо какво е ново и въпрос, не направо сваляне или сайта."""
         r = self._update
         if r is None:
-            return
+            return None
+        dlg = UpdateDialog(self, r, __version__, bool(r.installer_url) and self._can_self_update())
+        dlg.update_requested.connect(lambda: self.update_now(r))
+        dlg.show()
+        self.whats_new_dialog = dlg
+        return dlg
+
+    def update_now(self, r) -> None:
         if r.installer_url and self._can_self_update():
             self.start_self_update(r)
         else:   # портабъл, от кода или релийз без инсталатор: страницата за сваляне
@@ -646,9 +656,9 @@ class MainWindow(QMainWindow):
         hero.body.addLayout(top)
         row = QHBoxLayout()
         self.check_update_button = theme.button("Check for updates", "accent")
-        self.check_update_button.clicked.connect(self.on_check_updates)
+        self.check_update_button.clicked.connect(lambda: self.on_check_updates(ask=True))
         self.update_result = theme.hint("")
-        self.update_result.setOpenExternalLinks(True)
+        self.update_result.linkActivated.connect(lambda _link: self.on_update_clicked())
         # 19.12: доклад за бъг от Studio (report_dialog.py): форма + логовете, към частно място на сайта
         self.report_button = theme.button("Report a problem")
         self.report_button.clicked.connect(self.on_report_problem)
@@ -707,8 +717,9 @@ class MainWindow(QMainWindow):
         me.body.addWidget(gh)
         return page(column(hero, app, me), column(), stretch=[3, 2])
 
-    def on_check_updates(self, fetch=None) -> str:
-        """Ръчна проверка (About); тестовете подават fetch и чакат отговора тук."""
+    def on_check_updates(self, fetch=None, ask: bool = False) -> str:
+        """Ръчна проверка (About); тестовете подават fetch и чакат отговора тук. ask (бутонът): нова версия -
+        веднага прозорецът „какво е ново“ с въпроса дали да се обнови."""
         self.check_update_button.setEnabled(False)
         self.update_result.setText("Checking...")
         QApplication.processEvents()
@@ -719,9 +730,10 @@ class MainWindow(QMainWindow):
             self._update = rel
             self.update_button.hide()   # бутонът горе: с текущия (бета или не)
             self.show_update()
-            where = "download the beta" if rel.beta else "download from pracinglab.com"
-            self.update_result.setText(f'Version {rel.version} is out: <a style="color: {theme.ACCENT}" '
-                                       f'href="{self.update_url(rel)}">{where}</a>')
+            self.update_result.setText(f'Version {rel.version} is out. <a style="color: {theme.ACCENT}" '
+                                       f'href="#new">See what\'s new</a>')
+            if ask:
+                self.on_update_clicked()
         elif status == "latest":
             self.update_result.setText("You have the latest version.")
         else:

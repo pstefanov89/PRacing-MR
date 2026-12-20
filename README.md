@@ -79,9 +79,10 @@ wheel buttons, in Studio under **Controls** (the overlay's arrows and Ctrl+Enter
 
 ## Updates
 
-Studio tells you when a new version is out. Click **Update to ...**: it downloads the new version with a progress bar,
-installs it (Windows asks for permission) and starts again. Your settings and wheel model stay. The portable version
-opens the download page instead.
+Studio tells you when a new version is out: **New version ...** at the top. Click it to see what is new
+([CHANGELOG.md](CHANGELOG.md)), then **Update now**: Studio downloads the new version with a progress bar, installs
+it (Windows asks for permission) and starts again. Your settings and wheel model stay. **Later** changes nothing.
+The portable version has **Download** instead, which opens the download page.
 
 ## Beta program
 
@@ -123,7 +124,9 @@ game. If you change the shared memory layout in
 
 Build the Windows app with `packaging\build_studio.ps1` (details in [docs/STUDIO.md](docs/STUDIO.md)). The version
 is in `VERSION` and `studio/pracing_mr/__init__.py`: raise both together. A version with a dash (`0.15.0-beta.1`)
-is released as a GitHub pre-release, which only the beta program sees.
+is released as a GitHub pre-release, which only the beta program sees. Each new version also gets a section in
+[CHANGELOG.md](CHANGELOG.md), a few lines for the people who use it: the release takes its notes from there
+(`packaging/release_notes.py`), Studio shows them before it updates, and the build stops if the section is missing.
 
 Reports and usage data are signed with a key that only the release build has (Actions secret `PRACING_REPORT_KEY`;
 the site checks it). Studio built or run from source cannot send them unless you set that variable yourself.
@@ -155,9 +158,9 @@ page, with a box for each choice; both can be changed any time in Studio, **Abou
   runtime, headset), the games the layer ran in and the main PRacing MR settings. No name, no paths, no contact; your
   IP address is not stored. **What is sent** in Studio shows the exact data.
 - **Update check** (on unless you turn it off: installer or About, "Check for updates when Studio starts"): at start,
-  Studio asks GitHub for the latest release number (a plain request to `api.github.com`, nothing about you or your PC
-  is sent; in the beta program, for the latest releases). **Check for updates** in About works either way.
-- When you click **Update**, Studio downloads the installer of that release from this repository's GitHub releases,
+  Studio asks GitHub for the latest releases and what is new in them (a plain request to `api.github.com`, nothing about you or your PC
+  is sent). **Check for updates** in About works either way.
+- When you click **Update now**, Studio downloads the installer of that release from this repository's GitHub releases,
   checks its size and SHA-256, runs it and starts again on the new version.
 - The OpenXR layer makes no network connections.
 
