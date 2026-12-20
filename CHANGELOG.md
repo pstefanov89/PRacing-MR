@@ -9,6 +9,7 @@ from it, and the build stops if the section is missing.
 - About: a button to support PRacing MR on Ko-fi, if you want to buy me a coffee
 - Report a problem: a progress bar while it sends, and it works with all your settings attached
 - Report a problem: the contact field asks only for your e-mail
+- Reports carry the anonymous number of your PC, so reports from one PC can be told apart (no name)
 
 ## 0.18.0
 

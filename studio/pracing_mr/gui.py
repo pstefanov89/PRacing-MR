@@ -807,7 +807,11 @@ class MainWindow(QMainWindow):
         return dlg
 
     def on_report_problem(self) -> ReportDialog:
-        dlg = ReportDialog(self, __version__)
+        # 20.12: докладът носи анонимния номер на компютъра (ако още го няма - нов; праща се само с доклад)
+        if not self.cfg.install_id:
+            self.cfg.install_id = telemetry.new_install_id()
+            self.save_settings()
+        dlg = ReportDialog(self, __version__, install_id=self.cfg.install_id)
         dlg.show()
         return dlg
 

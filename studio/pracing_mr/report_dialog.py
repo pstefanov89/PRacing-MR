@@ -43,9 +43,9 @@ class PreviewDialog(QDialog):
 class ReportDialog(QDialog):
     """Какво стана + по желание логове, настройки, компютър. Праща се във фонова нишка."""
 
-    def __init__(self, parent, version: str, data_dir=None, send=report.send):
+    def __init__(self, parent, version: str, data_dir=None, send=report.send, install_id: str = ""):
         super().__init__(parent)
-        self.version, self.data_dir, self._send = version, data_dir, send
+        self.version, self.data_dir, self._send, self.install_id = version, data_dir, send, install_id
         self.setWindowTitle("Report a problem")
         self.resize(620, 560)
         lay = QVBoxLayout(self)
@@ -96,7 +96,8 @@ class ReportDialog(QDialog):
 
     def body(self) -> dict:
         r = report.Report(self.description.toPlainText(), self.game.text(), self.contact.text(),
-                          self.logs.isChecked(), self.settings.isChecked(), self.system.isChecked())
+                          self.logs.isChecked(), self.settings.isChecked(), self.system.isChecked(),
+                          self.install_id)
         return report.payload(r, self.version, self.data_dir)
 
     def on_preview(self) -> PreviewDialog:

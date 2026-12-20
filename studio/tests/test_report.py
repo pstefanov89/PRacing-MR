@@ -313,3 +313,22 @@ def test_report_dialog_progress_states(tmp_path, monkeypatch, data):
     dlg.close()
     win.close()
     app.processEvents()
+
+
+def test_report_carries_the_anonymous_pc_number(tmp_path, monkeypatch, data):
+    # 20.12: докладите от един компютър се различават по анонимния номер (без име); нов номер, ако го няма
+    app, win = _window(tmp_path, monkeypatch)
+    win.cfg.install_id = ""
+    dlg = win.on_report_problem()
+    iid = win.cfg.install_id
+    assert iid and StudioSettings.load(tmp_path / "s.json").install_id == iid     # записан: следващият доклад - същият
+    dlg.description.setPlainText("x")
+    dlg.data_dir = data
+    assert dlg.body()["install_id"] == iid
+    dlg.close()
+    dlg2 = win.on_report_problem()
+    assert dlg2.install_id == iid
+    dlg2.close()
+    assert "install_id" not in report.payload(report.Report("x"), "0.19.0", data)  # без номер: полето го няма
+    win.close()
+    app.processEvents()

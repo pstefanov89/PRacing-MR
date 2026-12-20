@@ -68,6 +68,9 @@ class Report:
     logs: bool = True
     settings: bool = True
     system: bool = True
+    # 20.12 (потребителят): анонимният номер на компютъра (същият като за анонимните данни): кои доклади са от един
+    # компютър; без име. "" = не се праща
+    install_id: str = ""
 
 
 def _read(path: Path) -> str | None:
@@ -91,6 +94,8 @@ def payload(r: Report, version: str, data_dir: Path | None = None) -> dict:
             files[name] = text
     out = {"version": version, "description": sysinfo.scrub(r.description.strip()), "game": r.game.strip(),
            "contact": r.contact.strip(), "files": files}
+    if r.install_id:
+        out["install_id"] = r.install_id
     if r.system:
         out["system"] = {k: str(v) for k, v in sysinfo.summary(version, [d / n for n in LOG_FILES]).items()}
     return out
