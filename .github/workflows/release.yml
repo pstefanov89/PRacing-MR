@@ -42,6 +42,8 @@ jobs:
         run: |
           V=$(cat VERSION | tr -d '[:space:]')
           echo "version=$V" >> "$GITHUB_OUTPUT"
+          # 20.12: what is new (CHANGELOG.md) is required: Studio shows it before it updates
+          python3 packaging/release_notes.py "$V" > /dev/null
           echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
           if [ "$EVENT" = "pull_request" ] && [ "$ACTION" != "closed" ]; then
             echo "publish=false" >> "$GITHUB_OUTPUT"
@@ -146,6 +148,10 @@ jobs:
     if: needs.version.outputs.publish == 'true'
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ needs.version.outputs.sha }}
+          path: src
       - uses: actions/download-artifact@v5
         with:
           path: out
@@ -156,10 +162,12 @@ jobs:
           V=${{ needs.version.outputs.version }}
           # download-artifact v5: един артефакт се разархивира направо в out/ (v4 - в out/<име>/)
           mapfile -t FILES < <(find out -type f)
+          # 20.12: the notes start with the lines from CHANGELOG.md (Studio shows them); GitHub's list of PRs after them
+          python3 src/packaging/release_notes.py "$V" src/CHANGELOG.md > notes.md
           ls -l "${FILES[@]}"
           # 19.12: VERSION с тире (0.15.0-beta.1) = бета: pre-release, вижда се само в бета програмата на Studio
           PRE=()
           case "$V" in *-*) PRE=(--prerelease) ;; esac
           gh release create "v$V" "${FILES[@]}" --repo "${{ github.repository }}" \
             --target "${{ needs.version.outputs.sha }}" "${PRE[@]}" \
-            --title "PRacing MR v$V" --generate-notes
+            --title "PRacing MR v$V" --notes-file notes.md --generate-notes

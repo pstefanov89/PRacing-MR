@@ -1,0 +1,24 @@
+# Changelog
+
+What is new in each version of PRacing MR, written for the people who use it. Studio shows these lines before it
+updates. Every pull request with a new version in `VERSION` adds its section here: the release takes its notes
+from it, and the build stops if the section is missing.
+
+## 0.18.0
+
+- When a new version is out, Studio shows what is new and asks before it updates
+- The button at the top now says "New version" and opens the list of changes
+
+## 0.17.0
+
+- The installer has a Privacy page: what Studio sends, with a choice for anonymous usage data and for the update check
+- You can turn off the update check at start (About)
+
+## 0.16.0
+
+- Report a problem straight from Studio (About), with the layer logs if you want
+- Anonymous usage data, only if you say yes; About shows exactly what is sent
+- Controls: the rows stay at the top of the page
+- The installer picks English or Bulgarian from your Windows language, without asking
+
+Older versions: see the [releases on GitHub](https://github.com/pstefanov89/PRacing-MR/releases).
