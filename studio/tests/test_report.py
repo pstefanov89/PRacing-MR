@@ -271,3 +271,11 @@ def test_report_dialog(tmp_path, monkeypatch, data):
         d.close()
     win.close()
     app.processEvents()
+
+
+def test_a_full_report_fits_the_site_limit(tmp_path):
+    # 20.12: доклад с трите отметки пращаше 11 файла, сайтът приемаше 10 („too many files“)
+    for name in report.LOG_FILES + report.SETTINGS_FILES:
+        (tmp_path / name).write_text(f"{name}\n", encoding="utf-8")
+    body = report.payload(report.Report("x"), "0.19.0", data_dir=tmp_path)
+    assert len(body["files"]) == len(report.LOG_FILES + report.SETTINGS_FILES) <= report.SITE_MAX_FILES
