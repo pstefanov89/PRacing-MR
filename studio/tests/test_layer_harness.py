@@ -1505,3 +1505,31 @@ def test_overlay_moves_the_wheel_and_is_drawn_on_top(setup):
     assert "overlay open" in log and "overlay closed" in log and "wheel placed in front of the head" in log
     assert "wheel pose saved" in log and "wheel pose loaded from the saved one" in log
     assert "size 0.990" in log and "overlay panel: (0.00, 0.08) at 1.3 m" in log and "cannot draw" not in log
+
+
+def vram_line(tmp_path, msaa):
+    data = tmp_path / "PRacing-MR"
+    wheel_mesh.write_obj(hand_mesh("right"), data / "wheel.obj")
+    placement.save(placement.WheelPlacement(0.0, 1.2, Z, 0.0, 0.0), data / "wheel_pose.ini")
+    (data / "layer.ini").write_text(f"[layer]\nmsaa = {msaa}\n", encoding="ascii")
+    h = Harness(tmp_path)
+    h.frame([RIGHT])
+    h.sleep(5600)  # VramWatch мери на 5 s
+    h.frame([RIGHT])
+    assert h.quit() == 0
+    lines = [ln for ln in (data / "layer.log").read_text(encoding="utf-8").splitlines() if "vram: gpu" in ln]
+    assert lines, "no vram line"
+    return lines[-1]
+
+
+def test_vram_is_logged_for_studio(tmp_path):
+    from pracing_mr import sysinfo
+    plain = sysinfo.parse_vram(vram_line(tmp_path / "a", 1))
+    msaa = sysinfo.parse_vram(vram_line(tmp_path / "b", 4))
+    assert plain["vram_gpu_mb"] > 0 and plain["vram_game_mb"] >= plain["vram_pracing_mb"] > 0
+    # 512x512 на око: без MSAA поне целите (2 очи x 512x512x4 = 2 MB); 4x MSAA добавя поне цвета (2 x 4 MB).
+    # Измерено 21.12: 7 MB без MSAA, 17 MB с 4x (първо очаквах +14 с дълбочината; тя не е цялата 4x)
+    assert plain["vram_pracing_mb"] >= 2
+    assert msaa["vram_pracing_mb"] >= plain["vram_pracing_mb"] + 8
+    if "vram_all_mb" in plain:  # броячите на Windows (на CI може да ги няма)
+        assert plain["vram_all_mb"] >= plain["vram_game_mb"]

@@ -161,8 +161,8 @@ page, with a box for each choice; both can be changed any time in Studio, **Abou
   with a random installation number (the same as for usage data), so reports from the same PC can be told apart.
 - **Anonymous usage data**, only if you say yes (in the installer, or Studio asks once; About turns it off at any
   time): once a day, a random installation number, the Studio version, your PC (Windows, CPU, GPU, RAM, OpenXR
-  runtime, headset), the games the layer ran in and the main PRacing MR settings. No name, no paths, no contact; your
-  IP address is not stored. **What is sent** in Studio shows the exact data.
+  runtime, headset), the games the layer ran in, how much video memory (VRAM) was used in the car (all programs, the
+  game, PRacing MR) and the main PRacing MR settings. No name, no paths, no contact; your IP address is not stored. **What is sent** in Studio shows the exact data.
 - **Update check** (on unless you turn it off: installer or About, "Check for updates when Studio starts"): at start,
   Studio asks GitHub for the latest releases and what is new in them (a plain request to `api.github.com`, nothing about you or your PC
   is sent). **Check for updates** in About works either way.

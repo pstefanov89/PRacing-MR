@@ -6,8 +6,44 @@
 #include <cstring>
 
 #include "log.h"
+#include "pracing/vram.h"
 
 namespace pracing {
+
+namespace {
+// 21.12: размерът в паметта на това, което държим (vram.h)
+uint64_t TexBytes(ID3D11Texture2D* t) {
+  if (!t) return 0;
+  D3D11_TEXTURE2D_DESC d{};
+  t->GetDesc(&d);
+  return TextureBytes(d.Width, d.Height, d.ArraySize, d.SampleDesc.Count, d.MipLevels, static_cast<int>(d.Format));
+}
+uint64_t ViewBytes(ID3D11View* v) {
+  if (!v) return 0;
+  Microsoft::WRL::ComPtr<ID3D11Resource> r;
+  v->GetResource(&r);
+  Microsoft::WRL::ComPtr<ID3D11Texture2D> t;
+  return r && SUCCEEDED(r.As(&t)) ? TexBytes(t.Get()) : 0;
+}
+uint64_t BufBytes(ID3D11Buffer* b) {
+  if (!b) return 0;
+  D3D11_BUFFER_DESC d{};
+  b->GetDesc(&d);
+  return d.ByteWidth;
+}
+}  // namespace
+
+uint64_t D3D11Renderer::GpuBytes() const {
+  uint64_t n = ViewBytes(panel_srv_.Get()) + ViewBytes(helmet_srv_.Get()) + BufBytes(vb_.Get()) +
+               BufBytes(cb_.Get()) + BufBytes(hand_vb_.Get());
+  for (int t = 0; t < kTargets; ++t) {
+    for (const auto& tex : textures_[t]) n += TexBytes(tex.Get());
+    n += TexBytes(msaa_tex_[t].Get()) + TexBytes(mask_[t].Get()) + TexBytes(mask_ms_[t].Get()) +
+         ViewBytes(keymask_srv_[t].Get()) + ViewBytes(dsv_[t].Get()) + ViewBytes(msaa_dsv_[t].Get()) +
+         BufBytes(border_vb_[t].Get());
+  }
+  return n;
+}
 
 namespace {
 // VSMain/PSMain: плътен цвят на chroma key във Virtual Desktop. Мекият ръб идва от MSAA при resolve, не от шейдъра.

@@ -94,12 +94,27 @@ _INSTANCE = re.compile(r"instance for '([^']{1,80})' \(engine '[^']*'\), graphic
 _SYSTEM = re.compile(r"system '([^']{1,80})'")
 _COST = re.compile(r"our layer cost .*?GPU ([\d.]+) ms avg")
 _RES = re.compile(r"ready: DXGI format \d+, (\d+)x(\d+) per eye")
+# 21.12: видео паметта (слоят: vram.h FormatVram): картата, всички програми, играта, нашият слой
+_VRAM = re.compile(r"vram: gpu (\d+) MB; peak in the car: (?:all programs (\d+) MB, )?game (\d+) MB, PRacing (\d+) MB")
+
+
+def parse_vram(line: str) -> dict:
+    """Ред „vram:“ -> числа в MB (без „всички програми“, ако броячите на Windows не са работили)."""
+    m = _VRAM.search(line)
+    if not m:
+        return {}
+    out = {"vram_gpu_mb": int(m.group(1)), "vram_game_mb": int(m.group(3)), "vram_pracing_mb": int(m.group(4))}
+    if m.group(2) is not None:
+        out["vram_all_mb"] = int(m.group(2))
+    return out
 
 
 def from_layer_logs(paths) -> dict:
-    """Игрите (име -> графика), очилата, резолюцията и средното време на слоя ни на GPU (от последните логове)."""
+    """Игрите (име -> графика), очилата, резолюцията, средното време на слоя ни на GPU и видео паметта
+    (най-много в една сесия) от последните логове."""
     games: dict[str, str] = {}
     headset, res, costs = "", "", []
+    vram: dict = {}
     for p in paths:
         try:
             text = Path(p).read_text(encoding="utf-8", errors="replace")
@@ -112,9 +127,14 @@ def from_layer_logs(paths) -> dict:
         if m := _RES.search(text):
             res = f"{m.group(1)}x{m.group(2)}"
         costs += [float(c) for c in _COST.findall(text)]
+        for line in text.splitlines():
+            v = parse_vram(line)
+            if v.get("vram_game_mb", 0) >= vram.get("vram_game_mb", -1):
+                vram = v
     out = {"games": games, "headset": headset, "eye_resolution": res}
     if costs:
         out["layer_gpu_ms"] = round(sum(costs) / len(costs), 2)
+    out.update(vram)
     return out
 
 
@@ -124,8 +144,9 @@ def summary(version: str, log_paths=()) -> dict:
     out = {"studio": version, "windows": windows(), "cpu": cpu(), "ram_gb": ram_gb(),
            "gpu": "; ".join(gpus()), "openxr_runtime": openxr_runtime(), "headset": logs["headset"],
            "eye_resolution": logs["eye_resolution"]}
-    if "layer_gpu_ms" in logs:
-        out["layer_gpu_ms"] = logs["layer_gpu_ms"]
+    for key in ("layer_gpu_ms", "vram_gpu_mb", "vram_all_mb", "vram_game_mb", "vram_pracing_mb"):
+        if key in logs:
+            out[key] = logs[key]
     return {k: v for k, v in out.items() if v not in ("", 0)}
 
 

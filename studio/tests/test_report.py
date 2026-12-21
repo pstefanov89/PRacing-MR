@@ -55,6 +55,23 @@ def test_layer_logs_give_games_headset_cost(data):
     assert info["layer_gpu_ms"] == pytest.approx(0.4)
 
 
+def test_vram_from_layer_logs_goes_to_the_summary(tmp_path):
+    # 21.12: редът „vram:“ на слоя (vram.h FormatVram); от няколко сесии -> тази с най-много за играта
+    a, b = tmp_path / "a.log", tmp_path / "b.log"
+    a.write_text("x\nvram: gpu 12084 MB; peak in the car: all programs 11000 MB, game 9500 MB, PRacing 245 MB"
+                 " (12 samples)\n", encoding="utf-8")
+    b.write_text("vram: gpu 12084 MB; peak in the car: game 7000 MB, PRacing 60 MB (3 samples)\n", encoding="utf-8")
+    info = sysinfo.from_layer_logs([a, b])
+    assert (info["vram_gpu_mb"], info["vram_all_mb"], info["vram_game_mb"], info["vram_pracing_mb"]) == \
+        (12084, 11000, 9500, 245)
+    # без броячите на Windows: няма „всички програми“, нищо не се измисля
+    assert sysinfo.parse_vram(b.read_text(encoding="utf-8")) == \
+        {"vram_gpu_mb": 12084, "vram_game_mb": 7000, "vram_pracing_mb": 60}
+    assert sysinfo.parse_vram("vram: the graphics card gives no memory data") == {}
+    s = sysinfo.summary("0.21.0", [a])
+    assert s["vram_all_mb"] == 11000 and s["vram_pracing_mb"] == 245
+
+
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows registry")
 def test_this_pc_is_described():
     # този компютър: истински регистър (не се знае какво има, само че е попълнено разумно)

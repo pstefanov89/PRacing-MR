@@ -4,6 +4,11 @@ What is new in each version of PRacing MR, written for the people who use it. St
 updates. Every pull request with a new version in `VERSION` adds its section here: the release takes its notes
 from it, and the build stops if the section is missing.
 
+## 0.21.0
+
+- The layer log shows how much video memory (VRAM) is used in the car: all programs, the game and PRacing MR
+- Reports and anonymous usage data (if you said yes) include these VRAM numbers, to see what fits on which card
+
 ## 0.19.0
 
 - About: a button to support PRacing MR on Ko-fi, if you want to buy me a coffee
