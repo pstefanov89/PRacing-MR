@@ -1526,10 +1526,14 @@ def test_vram_is_logged_for_studio(tmp_path):
     from pracing_mr import sysinfo
     plain = sysinfo.parse_vram(vram_line(tmp_path / "a", 1))
     msaa = sysinfo.parse_vram(vram_line(tmp_path / "b", 4))
-    assert plain["vram_gpu_mb"] > 0 and plain["vram_game_mb"] >= plain["vram_pracing_mb"] > 0
+    # Нашите байтове се броят винаги. Числата на картата: само при истинска карта. CI (21.12) рисува на WARP,
+    # софтуерната карта на Windows: тя казва 0 MB видео памет (тестът падна там с gpu 0).
+    assert plain["vram_pracing_mb"] > 0
+    if plain["vram_gpu_mb"] > 0 and plain["vram_game_mb"] > 0:
+        assert plain["vram_game_mb"] >= plain["vram_pracing_mb"]
     # 512x512 на око: без MSAA поне целите (2 очи x 512x512x4 = 2 MB); 4x MSAA добавя поне цвета (2 x 4 MB).
     # Измерено 21.12: 7 MB без MSAA, 17 MB с 4x (първо очаквах +14 с дълбочината; тя не е цялата 4x)
     assert plain["vram_pracing_mb"] >= 2
     assert msaa["vram_pracing_mb"] >= plain["vram_pracing_mb"] + 8
-    if "vram_all_mb" in plain:  # броячите на Windows (на CI може да ги няма)
+    if plain.get("vram_all_mb", 0) > 0:  # броячите на Windows (на CI може да ги няма или да са 0)
         assert plain["vram_all_mb"] >= plain["vram_game_mb"]
