@@ -25,6 +25,7 @@ from . import (__version__, bindings, game_state, hands, install_choices, joysti
                updates, wheel_mesh)
 from .report_dialog import PreviewDialog, ReportDialog
 from .update_dialog import UpdateDialog
+from .consent_dialog import ConsentDialog
 from .bindings_tab import BindingsTab
 from .cockpit import CockpitPage, ObjectPanel, OBJECTS, section, soon_panel
 from .engine import Engine
@@ -241,7 +242,6 @@ class MainWindow(QMainWindow):
         ml.setContentsMargins(0, 0, 0, 0)
         ml.setSpacing(0)
         ml.addWidget(self._build_header())
-        ml.addWidget(self._build_consent_bar())
         ml.addWidget(self.restart_banner)
         ml.addWidget(self.stack, 1)
         central = QWidget()
@@ -277,6 +277,7 @@ class MainWindow(QMainWindow):
         self.save_timer.timeout.connect(self.save_settings)
         self._update = None          # updates.Release от фоновата проверка (показва го slow_tick)
         self.whats_new_dialog = None  # 20.12: прозорецът „какво е ново“ (UpdateDialog), ако е отварян
+        self.consent_dialog = None    # 20.12: въпросът за анонимните данни (ConsentDialog), ако е отварян
         # 19.12: самообновяването (тестовете ги подменят)
         self._can_self_update = updates.can_self_update
         self._download = updates.download
@@ -754,31 +755,23 @@ class MainWindow(QMainWindow):
 
     # ---------- 19.12: доклад за бъг, анонимни данни ----------
 
-    def _build_consent_bar(self) -> QWidget:
-        """Един ред при първото пускане: съгласие за анонимните данни (без избран отговор; GDPR)."""
-        bar = QFrame()
-        bar.setObjectName("consentBar")
-        row = QHBoxLayout(bar)
-        row.setContentsMargins(28, 8, 28, 8)
-        # 19.12 (потребителят): само два бутона; „Yes“ оранжев, „No“ незабележим; какво се праща - връзка в текста
-        ask = QLabel("Help make PRacing MR better: share anonymous data about your PC, games and settings? "
-                     f'<a style="color: {theme.MUTED}" href="#what">What is sent</a>')
-        ask.linkActivated.connect(lambda _link: self.on_telemetry_preview())
-        row.addWidget(ask, 1)
-        for text, kind, slot in (("No", "ghost", lambda: self.set_telemetry(False)),
-                                 ("Yes", "accent", lambda: self.set_telemetry(True))):
-            b = theme.button(text, kind)
-            b.clicked.connect(slot)
-            row.addWidget(b)
-        bar.setVisible(self.cfg.telemetry is None)
-        self.consent_bar = bar
-        return bar
+    def ask_consent(self) -> ConsentDialog | None:
+        """20.12: прозорец с въпроса за анонимните данни, докато човекът не отговори (лентата не се забелязваше)."""
+        if self.cfg.telemetry is not None:
+            return None
+        dlg = ConsentDialog(self)
+        dlg.answered.connect(self.set_telemetry)
+        dlg.preview_requested.connect(lambda: self.on_telemetry_preview(dlg))
+        dlg.open()
+        dlg.raise_()
+        dlg.activateWindow()
+        self.consent_dialog = dlg
+        return dlg
 
     def set_telemetry(self, on: bool) -> None:
         self.cfg.telemetry = bool(on)
         if on and not self.cfg.install_id:
             self.cfg.install_id = telemetry.new_install_id()
-        self.consent_bar.hide()
         self.telemetry_check.blockSignals(True)
         self.telemetry_check.setChecked(bool(on))
         self.telemetry_check.blockSignals(False)
@@ -801,8 +794,9 @@ class MainWindow(QMainWindow):
             cfg.install_id = "(a random number, made when you say yes)"
         return telemetry.payload(cfg, __version__)
 
-    def on_telemetry_preview(self) -> PreviewDialog:
-        dlg = PreviewDialog(self, "Anonymous usage data: what is sent", self.telemetry_preview_body())
+    def on_telemetry_preview(self, parent: QWidget | None = None) -> PreviewDialog:
+        # parent: от прозореца с въпроса - над него (иначе модалният въпрос го държи отзад)
+        dlg = PreviewDialog(parent or self, "Anonymous usage data: what is sent", self.telemetry_preview_body())
         dlg.show()
         return dlg
 
@@ -1579,6 +1573,9 @@ def main(argv: list[str] | None = None) -> int:
     win.engine.start()
     win.resize(1280, 800)    # 11.12: на цял екран; размерът е за връщане от „цял екран“
     win.showMaximized()
+    win.raise_()
+    win.activateWindow()
+    QTimer.singleShot(300, win.ask_consent)   # 20.12: след като прозорецът се покаже
     return app.exec()
 
 
