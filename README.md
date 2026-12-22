@@ -164,9 +164,10 @@ page, with a box for each choice; both can be changed any time in Studio, **Abou
 - **Report a problem** sends what the form shows, only when you click Send, to `pracinglab.com` (stored privately),
   with a random installation number (the same as for usage data), so reports from the same PC can be told apart.
 - **Wheel models:** opening the list and downloading asks GitHub, nothing about you is sent. **Share my model...** sends
-  what the form shows (model, photo, brand, model name, description, nickname if you give one), only when you click Share.
-  After a check it is public, in [PRacing-MR-models](https://github.com/pstefanov89/PRacing-MR-models). The place and
-  time a phone saves in a photo are removed; the installation number is not sent.
+  what the form shows (model, photo, brand, model name, description; your name and e-mail only if you give them), only
+  when you click Share. The e-mail stays private with the developer; the rest is public after a check.
+  The models are in the [wheel-models](https://github.com/pstefanov89/PRacing-MR/tree/wheel-models) branch
+  here. The place and time a phone saves in a photo are removed; the installation number is not sent.
 - **Anonymous usage data**, only if you say yes (in the installer, or Studio asks in a small window until you answer; About turns it off at any
   time): once a day, a random installation number, the Studio version, your PC (Windows, CPU, GPU, RAM, OpenXR
   runtime, headset), the games the layer ran in and the main PRacing MR settings. No name, no paths, no contact; your

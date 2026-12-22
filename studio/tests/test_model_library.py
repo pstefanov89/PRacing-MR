@@ -119,10 +119,14 @@ def test_bad_rows_and_files_do_not_reach_the_layer(lib, site):
 def test_payload_is_public_so_nothing_personal(tmp_path):
     src = obj_file(tmp_path / "w.obj")
     body = ml.share_payload(src, jpeg(), "0.22.0", " Simagic ", "GT\nNeo", "a  b\nc\x07", "")
-    assert set(body) == {"version", "brand", "model", "description", "author", "license", "size_mm", "triangles",
-                         "obj_gz", "photo_jpg"}                          # без номера на инсталацията
+    assert set(body) == {"version", "brand", "model", "description", "author", "email", "license", "size_mm",
+                         "triangles", "obj_gz", "photo_jpg"}                          # без номера на инсталацията
     assert (body["brand"], body["model"], body["description"]) == ("Simagic", "GT Neo", "a b\nc")
     ml.check_obj(ml.gunzip(base64.b64decode(body["obj_gz"])))
+    assert ml.share_payload(src, jpeg(), "0.22.0", "a", "b", email=" me@example.com ")["email"] == "me@example.com"
+    with pytest.raises(ml.LibraryError, match="e-mail"):
+        ml.share_payload(src, jpeg(), "0.22.0", "a", "b", email="me at example")
+    assert "email" not in ml.Entry.__dataclass_fields__                  # в списъка няма къде да се появи
     for args in (("", "x"), ("x", " ")):
         with pytest.raises(ml.LibraryError, match="brand and the model"):
             ml.share_payload(src, jpeg(), "0.22.0", *args)
@@ -238,6 +242,8 @@ def test_share_dialog(tmp_path):
     assert "brand" in d.status.text() and not sent
     d.brand.setEditText("Simagic")
     d.model.setText("GT Neo")
+    d.author.setText("Ivan")
+    d.email.setText("ivan@example.com")
     (tmp_path / "bad.jpg").write_bytes(b"not a photo")
     d.on_photo(str(tmp_path / "bad.jpg"))
     assert "cannot be opened" in d.status.text()
@@ -246,4 +252,5 @@ def test_share_dialog(tmp_path):
     assert "Not sent: no connection" in d.status.text() and d.send_button.isEnabled()
     d.on_send()
     d.jobs.wait()
+    assert (sent[0]["author"], sent[0]["email"]) == ("Ivan", "ivan@example.com")
     assert sent[0]["brand"] == "Simagic" and "thank you" in d.status.text() and d.send_button.isHidden()

@@ -345,7 +345,7 @@ class ShareDialog(QDialog):
         self.obj_path, self.version, self._send = obj_path, version, send
         self.jpeg = b""
         self.setWindowTitle("Share your wheel model")
-        self.resize(580, 720)
+        self.resize(580, 770)
         self.setStyleSheet(FIELDS)
         self.jobs = Jobs(self)
         lay = QVBoxLayout(self)
@@ -371,15 +371,18 @@ class ShareDialog(QDialog):
         self.description.setAcceptRichText(False)
         self.description.setPlaceholderText("Description: how it was made, what it includes (paddles, quick release)")
         self.description.setMaximumHeight(90)
-        self.author = QLineEdit(placeholderText="Your nickname, shown to everyone (optional)",
+        # 22.12 (потребителят): от кого е моделът и мейл, и двете по желание; мейлът не става публичен
+        self.author = QLineEdit(placeholderText="Who made the model: name or nickname, shown to everyone (optional)",
                                 maxLength=ml.LIMITS["author"])
-        for w in (self.brand, self.model, self.description, self.author):
+        self.email = QLineEdit(placeholderText="Your e-mail, only for the developer, never public (optional)",
+                               maxLength=200)
+        for w in (self.brand, self.model, self.description, self.author, self.email):
             lay.addWidget(w)
         self.rights = QCheckBox("I made this model or may share it, and anyone may use it freely (CC0)")
         self.rights.toggled.connect(self.refresh)
         lay.addWidget(self.rights)
-        lay.addWidget(theme.hint("Everything here becomes public after the developer checks it. Please do not share "
-                                 "files you bought or downloaded from someone else."))
+        lay.addWidget(theme.hint("Everything here except the e-mail becomes public after the developer checks it. Please "
+                                 "do not share files you bought or downloaded from someone else."))
         self.status = theme.hint("")
         self.status.setTextFormat(Qt.PlainText)
         lay.addWidget(self.status)
@@ -432,7 +435,8 @@ class ShareDialog(QDialog):
     def on_send(self) -> None:
         try:
             body = ml.share_payload(self.obj_path, self.jpeg, self.version, self.brand.currentText(),
-                                    self.model.text(), self.description.toPlainText(), self.author.text())
+                                    self.model.text(), self.description.toPlainText(), self.author.text(),
+                                    self.email.text())
         except ml.LibraryError as e:
             self.status.setText(str(e)[:1].upper() + str(e)[1:] + ".")
             return

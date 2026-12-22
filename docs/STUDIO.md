@@ -31,11 +31,16 @@ Studio е PC приложението (Python + PySide6). Докато рабо�
 
 Model -> „Wheel models...“ и „Share my model...“ (`model_library.py`, `model_library_dialog.py`).
 
-- **Къде са:** публичното репо `pstefanov89/PRacing-MR-models`: `models/<id>/` (`model.json`, `wheel.obj.gz`,
-  `photo.jpg`) и `index.json`, който се прави сам при мърдж (`tools/build_index.py`). Отделно е от кода: ключът на
-  сайта пише там и не бива да може да пипа приложението.
-- **Споделяне:** моделът в играта -> `pracinglab.com/api/model` (подписано като докладите) -> PR в репото. Мърдж =
-  вижда се от всички. Снимката се рисува наново (без мястото и часа от телефона); без снимка: картинка на модела.
+- **Къде са:** бранчът `wheel-models` на това репо (без общо с `main`, за да не тежи на кода и билдовете):
+  `models/<id>/` (`model.json`, `wheel.obj.gz`, `photo.jpg`) и `index.json`, който се прави сам при мърдж.
+- **Споделяне:** моделът в играта -> `pracinglab.com/api/model` (подписано като докладите) -> частното репо с докладите
+  -> `.github/workflows/wheel-models.yml` (на 30 мин или на ръка) го проверява и отваря PR към `wheel-models`. Мърдж =
+  вижда се от всички, Close = отказан. Сайтът нарочно няма ключ за това репо: с него може да се подмени инсталаторът в
+  релийзите. Снимката се рисува наново (без мястото и часа от телефона); без снимка: картинка на модела.
+- **Мейлът** (по желание) е само в частното репо, `model-contacts/<id>.txt`; workflow-ът не го тегли, в PR-а има само
+  връзка към него. Името (по желание) е публично, в `model.json` („author“).
+- **Нужно е веднъж:** secret `REPORTS_READ_TOKEN` (fine-grained, само `PRacing-MR-reports`, Contents: Read-only) и
+  Settings -> Actions -> General -> „Allow GitHub Actions to create and approve pull requests“.
 - **Сваляне:** списъкът и файловете направо от GitHub; проверяват се размерът, SHA-256 и самият модел, после се записва
   наново. На компютъра: `%LOCALAPPDATA%\PRacing-MR\models\<id>\`; без мрежа се вижда последният списък.
 - **Зареждане:** преглед, после Save to game, без нов внос (файлът е точно този за слоя). Моделът в играта, ако не е от

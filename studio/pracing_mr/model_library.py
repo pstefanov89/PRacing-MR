@@ -1,8 +1,8 @@
 """22.12 (потребителят): библиотека с модели на волани, които хората споделят от Studio.
 
-Публично репо (REPO): models/<id>/ = model.json, wheel.obj.gz, photo.jpg; index.json = списъкът (прави го workflow при
-мърдж). Studio чете списъка и сваля избраните направо от GitHub. Споделяне: Studio -> pracinglab.com/api/model -> PR в
-репото; моделът се вижда за другите чак след преглед и мърдж.
+Бранчът BRANCH на репото: models/<id>/ = model.json, wheel.obj.gz, photo.jpg; index.json = списъкът (прави го workflow
+при мърдж). Studio чете списъка и сваля избраните направо от GitHub. Споделяне: Studio -> pracinglab.com/api/model ->
+частното репо -> workflow -> PR към бранча; моделът се вижда за другите чак след преглед и мърдж.
 
 Моделите са като wheel.obj на слоя (метри, оста в 0, лицето към пилота): зареждат се без нов внос. Локално:
 %LOCALAPPDATA%/PRacing-MR/models/<id>/ (model.json, wheel.obj, photo.jpg); списъкът и снимките от него: models/_cache.
@@ -29,13 +29,13 @@ from pathlib import Path
 
 import numpy as np
 
-from . import report, settings, wheel_mesh
+from . import report, settings, updates, wheel_mesh
 
-REPO = "pstefanov89/PRacing-MR-models"
-RAW = f"https://raw.githubusercontent.com/{REPO}/main"
+BRANCH = "wheel-models"
+RAW = f"https://raw.githubusercontent.com/{updates.REPO}/{BRANCH}"
 LICENSE = "CC0-1.0"
 TIMEOUT_S = 15.0
-# същите граници: worker/api.js (сайтът) и tools/build_index.py (репото с моделите)
+# същите граници: worker/api.js (сайтът) и tools/build_index.py (бранчът с моделите)
 MAX_INDEX = 5_000_000
 MAX_GZ = 2_000_000
 MAX_OBJ = 12_000_000
@@ -277,11 +277,15 @@ def front_size(mesh: wheel_mesh.Mesh) -> float:
 # --- споделяне ---
 
 def share_payload(obj_path: Path, photo: bytes, version: str, brand: str, model: str, description: str = "",
-                  author: str = "") -> dict:
-    """Точно това, което се праща. Без номера на инсталацията: репото е публично."""
+                  author: str = "", email: str = "") -> dict:
+    """Точно това, което се праща. Без номера на инсталацията: репото е публично. Мейлът (по желание) остава в
+    частното репо: в model.json, списъка и PR-а го няма."""
     brand, model = clean(brand, LIMITS["brand"]), clean(model, LIMITS["model"])
     if not brand or not model:
         raise LibraryError("please fill in the brand and the model")
+    email = clean(email, 200)
+    if email and not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email):
+        raise LibraryError("the e-mail does not look right; fix it or leave it empty")
     if not photo.startswith(b"\xff\xd8\xff") or len(photo) > MAX_PHOTO:
         raise LibraryError("please choose a photo")
     try:
@@ -295,7 +299,7 @@ def share_payload(obj_path: Path, photo: bytes, version: str, brand: str, model:
         raise LibraryError("the model is too detailed to share")
     return {"version": version, "brand": brand, "model": model,
             "description": clean(description, LIMITS["description"], True), "author": clean(author, LIMITS["author"]),
-            "license": LICENSE, "size_mm": front_size(mesh), "triangles": len(mesh.faces),
+            "email": email, "license": LICENSE, "size_mm": front_size(mesh), "triangles": len(mesh.faces),
             "obj_gz": base64.b64encode(gz).decode("ascii"), "photo_jpg": base64.b64encode(photo).decode("ascii")}
 
 
