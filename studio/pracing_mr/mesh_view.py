@@ -76,6 +76,16 @@ def project(v: np.ndarray, f: np.ndarray, yaw: float, pitch: float, cull: bool =
     return p[:, :2], order, shade
 
 
+def paint_busy(p: QPainter, rect, text: str) -> None:
+    """22.12: докато нов файл се строи, старият волан е затъмнен с надпис (иначе изглежда, че нищо не става)."""
+    if text:
+        veil = QColor(theme.PANEL)
+        veil.setAlpha(200)
+        p.fillRect(rect, veil)
+        p.setPen(QColor(235, 235, 235))
+        p.drawText(rect, Qt.AlignCenter, text)
+
+
 class MeshView3D(QWidget):
     """Ляв бутон: върти; десен (или среден): мести; колелце: мащаб; двоен клик: от седалката."""
 
@@ -92,6 +102,7 @@ class MeshView3D(QWidget):
         self.zoom = 1.0
         self.extent = 0.17
         self.info = ""
+        self.busy = ""
         self._drag = None
         self.pan = QPointF(0, 0)          # 11.12: отместване на картинката (пиксели), десният бутон
         self.vn = self.v
@@ -185,6 +196,7 @@ class MeshView3D(QWidget):
         p.drawText(10, 20, "left drag: rotate   right drag: move   wheel: zoom   double-click: driver's view")
         if self.info:
             p.drawText(10, self.height() - 10, self.info)
+        paint_busy(p, self.rect(), self.busy)
 
 
 class MeshViewPanel(QWidget):
@@ -214,6 +226,10 @@ class MeshViewPanel(QWidget):
 
     def _ghost_toggled(self, on: bool) -> None:
         self.view.show_ghost = on
+        self.view.update()
+
+    def set_busy(self, text: str) -> None:
+        self.view.busy = text
         self.view.update()
 
     def set_ghost(self, mesh) -> None:

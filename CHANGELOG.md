@@ -4,6 +4,11 @@ What is new in each version of PRacing MR, written for the people who use it. St
 updates. Every pull request with a new version in `VERSION` adds its section here: the release takes its notes
 from it, and the build stops if the section is missing.
 
+## 0.19.2
+
+- Studio no longer keeps a processor core busy while the Cockpit view page is open
+- A new wheel file opens faster, and the 3D view says "Loading the new model..." until it is ready
+
 ## 0.19.1
 
 - Anonymous usage data: Studio asks in a small window instead of the bar at the top (easy to miss)
