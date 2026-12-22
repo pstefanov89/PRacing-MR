@@ -4,6 +4,12 @@ What is new in each version of PRacing MR, written for the people who use it. St
 updates. Every pull request with a new version in `VERSION` adds its section here: the release takes its notes
 from it, and the build stops if the section is missing.
 
+## 0.22.0
+
+- Wheel models: a list of models shared by other people, with photos; download the ones you want and choose which to load
+- Share my model: offer your own wheel model to everyone, with brand, model, description and a photo
+- Loading another model keeps your own in the list as "My wheel", so you can always go back to it
+
 ## 0.19.1
 
 - Anonymous usage data: Studio asks in a small window instead of the bar at the top (easy to miss)

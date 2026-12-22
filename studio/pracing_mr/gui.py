@@ -21,11 +21,12 @@ from PySide6.QtWidgets import (QAbstractSpinBox, QApplication, QButtonGroup, QCh
                                QVBoxLayout, QWidget)
 
 from . import (__version__, bindings, game_state, hands, install_choices, joystick, layer_install, layer_order,
-               layer_quality, migrate, model_history, model_import, placement, settings, shm, telemetry, theme,
-               updates, wheel_mesh)
+               layer_quality, migrate, model_history, model_import, model_library, placement, settings, shm,
+               telemetry, theme, updates, wheel_mesh)
 from .report_dialog import PreviewDialog, ReportDialog
 from .update_dialog import UpdateDialog
 from .consent_dialog import ConsentDialog
+from .model_library_dialog import LibraryDialog, ShareDialog, render_photo
 from .bindings_tab import BindingsTab
 from .cockpit import CockpitPage, ObjectPanel, OBJECTS, section, soon_panel
 from .engine import Engine
@@ -1062,6 +1063,18 @@ class MainWindow(QMainWindow):
         row.addWidget(self.model_path_edit, 1)
         row.addWidget(browse)
         form.body.addWidget(field("3D file", row))
+        # 22.12 (потребителят): готови модели от другите и споделяне на моя
+        row = QHBoxLayout()
+        self.library_button = theme.button("Wheel models...")
+        self.library_button.setToolTip("Models shared by other people and the ones on this PC: choose which to load.")
+        self.library_button.clicked.connect(lambda: self.on_library())
+        self.share_button = theme.button("Share my model...")
+        self.share_button.setToolTip("Offers the model in the game to everyone, with a photo and a description.")
+        self.share_button.clicked.connect(lambda: self.on_share_model())
+        row.addWidget(self.library_button)
+        row.addWidget(self.share_button)
+        row.addStretch(1)
+        form.body.addLayout(row)
 
         def spin(lo, hi, step, suffix=" mm", dec=1):
             s = QDoubleSpinBox(minimum=lo, maximum=hi, singleStep=step, decimals=dec, suffix=suffix)
@@ -1195,6 +1208,57 @@ class MainWindow(QMainWindow):
             return False
         self._model_state(f"Exported: {path}", theme.OK)
         return True
+
+    def on_library(self, library=None, sync: bool = True) -> LibraryDialog:
+        lib = library or model_library.Library()
+        dlg = LibraryDialog(self, lib, lib.find(model_history.default_files().obj), sync)
+        dlg.setAttribute(Qt.WA_DeleteOnClose)
+        dlg.load_requested.connect(lambda mid: self.load_library_model(lib, mid))
+        dlg.open()
+        return dlg
+
+    def load_library_model(self, lib, mid: str) -> bool:
+        """Моделът от библиотеката като преглед (Save го праща в играта). Готов е за слоя: без нов внос. Моделът в
+        играта, ако го няма в списъка, първо се пази там като „My wheel“: предишният е само един."""
+        self.preview_timer.stop()
+        self._build_again = False
+        if self._build is not None:
+            self.poll_preview(wait=True)
+        files = model_history.default_files()
+        kept = None
+        try:
+            src = lib.obj(mid)
+            opts = model_import.settings_for_existing(wheel_mesh.read_obj(src).vertices)
+            if files.obj.exists() and not lib.find(files.obj):
+                kept = lib.keep(files.obj, render_photo(files.obj))
+            files.new_obj.write_bytes(src.read_bytes())
+            files.new_pose.unlink(missing_ok=True)
+        except (OSError, ValueError, IndexError, model_library.LibraryError) as e:
+            self._model_state(f"The model cannot be loaded: {e}", theme.WARN)
+            return False
+        self._model_into_widgets(settings.ModelSettings(path=str(src), **opts))
+        self.cfg.model = self.model_settings_from_widgets()    # закръглени като полетата: Save не го строи наново
+        self.save_settings()
+        self.model_view.set_ghost(None)
+        self.load_mesh_preview()
+        if kept:
+            self._model_state("Preview: NOT in the game yet. Save to game, or Revert. Your own model is kept in Wheel "
+                              f"models as {kept.title}.", theme.WARN)
+        return True
+
+    def on_share_model(self) -> ShareDialog | None:
+        files = model_history.default_files()
+        if not files.obj.exists():
+            self._model_state("No model to share yet: save one to the game first.", theme.WARN)
+            return None
+        if files.has_new():
+            self._model_state("Save the preview to the game first: the model in the game is the one shared.",
+                              theme.WARN)
+            return None
+        dlg = ShareDialog(self, files.obj, __version__)
+        dlg.setAttribute(Qt.WA_DeleteOnClose)
+        dlg.open()
+        return dlg
 
     def on_browse_model(self) -> None:
         exts = " ".join("*" + e for e in model_import.EXTENSIONS)
