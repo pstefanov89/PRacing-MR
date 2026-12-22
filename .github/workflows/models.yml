@@ -1,0 +1,40 @@
+# Pull request: checks the models. Merge: also writes index.json, the list PRacing MR Studio reads.
+name: Wheel models index
+on:
+  pull_request:
+    branches: [wheel-models]
+  push:
+    branches: [wheel-models]
+permissions:
+  contents: read
+concurrency:
+  group: models-${{ github.ref }}
+jobs:
+  check:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - run: python3 tools/build_index.py --check
+  index:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: wheel-models
+      - name: Write index.json
+        run: |
+          status=0
+          python3 tools/build_index.py || status=$?
+          git add index.json
+          if ! git diff --cached --quiet; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git commit -m "Update index.json"
+            git pull --rebase
+            git push
+          fi
+          exit $status
