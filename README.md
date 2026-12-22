@@ -8,7 +8,7 @@ model of your wheel in the chroma key colour of Virtual Desktop, so the headset 
 the wheel is. The model turns with your wheel, so what you see is the real wheel in your real hands, not a virtual
 copy.
 
-Download and news: **[pracinglab.com](https://www.pracinglab.com/)**
+Download and news: **[pracinglab.com/en/pracing-mr](https://pracinglab.com/en/pracing-mr/)**
 
 ## What you need
 
@@ -40,7 +40,7 @@ and pedals, and a test drive cockpit to set everything up without a game.
 
 ## Getting started
 
-1. Install **PRacing MR Studio** from [pracinglab.com](https://www.pracinglab.com/) and open it.
+1. Install **PRacing MR Studio** from [pracinglab.com](https://pracinglab.com/en/pracing-mr/) and open it.
 2. Press **Inject PRacingXR**. Windows asks for admin once. Games load the layer the next time they start.
 3. **Cockpit view → Wheel → Input:** choose your wheel base and its steering axis, and set lock-to-lock as on the
    base.

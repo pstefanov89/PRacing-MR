@@ -135,6 +135,12 @@ jobs:
         run: Copy-Item -Force dist\signed-setup\*-setup.exe dist\
       - name: Layer alone (for the update check; the same, signed, DLL as in the installer)
         run: Copy-Item dist\PRacingStudio\layer\XR_APILAYER_PRACINGLAB.dll dist\
+      # 19.12: копия без версия в името: сайтът сочи releases/latest/download/PRacingStudio-setup.exe и винаги дава
+      # последната стабилна, без да се билдва наново (pracinglab.com/pracing-mr/)
+      - name: Fixed names for the site
+        run: |
+          Copy-Item (Get-Item dist\*-setup.exe).FullName dist\PRacingStudio-setup.exe
+          Copy-Item (Get-Item dist\*-portable.zip).FullName dist\PRacingStudio-portable.zip
       - uses: actions/upload-artifact@v5
         with:
           name: windows
