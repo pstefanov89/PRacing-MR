@@ -10,6 +10,7 @@ from build_index import ROOT, entry
 
 BASE = "wheel-models"
 INBOX_REPO = "pstefanov89/PRacing-MR-reports"
+OWNER = "pstefanov89"     # mentioned in each pull request: GitHub sends an e-mail
 MAX_OPEN = 20       # a flood waits in the inbox, not in the list of pull requests
 BOT = ("-c", "user.name=github-actions[bot]", "-c",
        "user.email=41898282+github-actions[bot]@users.noreply.github.com")
@@ -23,7 +24,7 @@ def text(info: dict, repo: str) -> str:
     """A stranger's text goes in a code block: no mentions, links or pictures of theirs."""
     mid = info["id"]
     shown = json.dumps(info, indent=2, ensure_ascii=False).replace("`", "'")
-    return (f"![photo](https://raw.githubusercontent.com/{repo}/share/{mid}/models/{mid}/photo.jpg)\n\n"
+    return (f"@{OWNER}, a new wheel model to check.\n\n![photo](https://raw.githubusercontent.com/{repo}/share/{mid}/models/{mid}/photo.jpg)\n\n"
             f"```json\n{shown}\n```\n\nMerge = everyone sees it in Studio. Close = refused.\n\n"
             f"E-mail of the sender, if given (private): https://github.com/{INBOX_REPO}/blob/main/model-contacts/{mid}.txt\n")
 
