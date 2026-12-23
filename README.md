@@ -47,9 +47,9 @@ and pedals, and a test drive cockpit to set everything up without a game.
 2. Press **Inject PRacingXR**. Windows asks for admin once. Games load the layer the next time they start.
 3. **Cockpit view → Wheel → Input:** choose your wheel base and its steering axis, and set lock-to-lock as on the
    base.
-4. **Cockpit view → Wheel → Model:** choose your wheel's 3D file, set its outer diameter and check the preview.
+4. **Cockpit view → Wheel → Model:** choose your wheel's 3D file, check its outer diameter and the preview.
    Then press **Save to game**. No file? Look in **Wheel models...** for your wheel: **Download**, **Load**, **Save to
-   game**.
+   game**. Each wheel remembers its settings, on your PC only.
 5. In **Virtual Desktop**:
    - turn on passthrough with the **chroma key** colour R 128, G 0, B 128;
    - keep the key tolerance (Similarity) low, about 15–20 %. If a thin line of the key colour shows around the wheel
