@@ -1,5 +1,8 @@
 cmake_minimum_required(VERSION 3.20)
 project(pracing_layer LANGUAGES CXX)
+if(WIN32)
+  enable_language(RC)
+endif()
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
@@ -33,7 +36,18 @@ if(WIN32)
   FetchContent_MakeAvailable(openxr_sdk)
 
   set(LAYER_NAME XR_APILAYER_PRACINGLAB)
-  add_library(${LAYER_NAME} SHARED src/layer.cpp src/renderer_d3d11.cpp src/log.cpp src/overlay_draw.cpp src/vram_watch.cpp)
+  # Version info of the DLL: from the VERSION file, numbers only (0.20.0-beta.1 -> 0.20.0.0), as in the exe.
+  set(VERSION_FILE ${CMAKE_SOURCE_DIR}/../VERSION)
+  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${VERSION_FILE})
+  file(READ ${VERSION_FILE} PRACING_VERSION)
+  if(NOT PRACING_VERSION MATCHES "^([0-9]+)\\.([0-9]+)\\.([0-9]+)")
+    message(FATAL_ERROR "VERSION: expected x.y.z, got ${PRACING_VERSION}")
+  endif()
+  set(PRACING_VERSION_DOTS "${CMAKE_MATCH_1}.${CMAKE_MATCH_2}.${CMAKE_MATCH_3}.0")
+  set(PRACING_VERSION_COMMAS "${CMAKE_MATCH_1},${CMAKE_MATCH_2},${CMAKE_MATCH_3},0")
+  configure_file(src/version.rc.in ${CMAKE_CURRENT_BINARY_DIR}/version.rc @ONLY)
+  add_library(${LAYER_NAME} SHARED src/layer.cpp src/renderer_d3d11.cpp src/log.cpp src/overlay_draw.cpp src/vram_watch.cpp
+              ${CMAKE_CURRENT_BINARY_DIR}/version.rc)
   target_include_directories(${LAYER_NAME} PRIVATE ${openxr_sdk_SOURCE_DIR}/include)
   target_link_libraries(${LAYER_NAME} PRIVATE pracing_core d3d11 d3dcompiler gdi32 dxgi pdh)
   if(MSVC)
