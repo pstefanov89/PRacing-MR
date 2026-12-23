@@ -21,7 +21,7 @@ def test_changelog_has_this_version():
     lines = release_notes.section(text, pracing_mr.__version__)
     assert lines and all(x.startswith("- ") for x in lines)
     # каквото release.yml слага в релийза, Studio го чете обратно същото (с бележките на GitHub след него)
-    body = "\n".join(lines) + "\n\n## What's Changed\n* PR by @x in https://github.com/x/y/pull/1\n"
+    body = "\n".join(lines) + "\n\n" + release_notes.FOOTER + "\n\n## What's Changed\n* PR by @x in https://github.com/x/y/pull/1\n"
     assert updates.release_notes(body) == tuple(x[2:] for x in lines)
     # граници: само своят раздел; версия без раздел -> празно (и код 1 от скрипта)
     sample = "# C\n\n## 1.1.0\n- b\n\n## 1.0.0\n- a\n  - a2\n\nOlder: see GitHub.\n"

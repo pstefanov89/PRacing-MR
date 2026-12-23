@@ -84,6 +84,15 @@ Studio tells you when a new version is out: **New version ...** at the top. Clic
 it (Windows asks for permission) and starts again. Your settings and wheel model stay. **Later** changes nothing.
 The portable version has **Download** instead, which opens the download page.
 
+## Uninstall
+
+- **Installed version:** close the game and Studio, then Windows *Settings → Apps → PRacing MR Studio → Uninstall* (or
+  the uninstall shortcut in the Start menu). It unregisters the OpenXR layer, removes the program and asks whether to
+  delete your settings and wheel model too.
+- **Portable version:** close the game, press **Remove PRacingXR** in Studio (this unregisters the
+  layer; Windows asks for admin), close Studio and delete its folder. Your settings and wheel model are in
+  `%LOCALAPPDATA%\PRacing-MR`: delete that folder too if you do not need them.
+
 ## Beta program
 
 In Studio, **About -> Join the beta program** shows beta versions in the update check as well. They bring new
