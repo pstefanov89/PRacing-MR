@@ -78,7 +78,7 @@ def _window(tmp_path, monkeypatch, cfg, **kw):
 def test_studio_applies_the_installer_choice_once_and_saves_it(tmp_path, monkeypatch):
     app, win = _window(tmp_path, monkeypatch, StudioSettings(), check_updates=False,
                        install_choices_path=_file(tmp_path, TICKED))
-    assert win.consent_bar.isHidden() and win.telemetry_check.isChecked()   # каза „да“ в инсталатора: не пита
+    assert win.ask_consent() is None and win.telemetry_check.isChecked()    # каза „да“ в инсталатора: не пита
     saved = StudioSettings.load(tmp_path / "s.json")
     assert saved.telemetry is True and saved.install_choices == "20261220004123"
     win.close()
@@ -103,3 +103,14 @@ def test_update_check_at_start_follows_the_setting(tmp_path, monkeypatch):
     assert asked == [1]
     win2.close()
     app.processEvents()
+
+
+def test_new_data_needs_a_fresh_tick(tmp_path):
+    """24.12: отметнатото отпреди не е съгласие за новите данни (базата, видео паметта): Studio пита."""
+    from pracing_mr import telemetry
+    fresh = StudioSettings()
+    install_choices.apply(fresh, _file(tmp_path, TICKED))
+    assert fresh.telemetry_level == telemetry.CONSENT and not telemetry.ask_again(fresh)
+    before = StudioSettings(telemetry=True, install_id="x" * 36)
+    install_choices.apply(before, _file(tmp_path, TICKED))
+    assert before.telemetry is True and telemetry.ask_again(before)

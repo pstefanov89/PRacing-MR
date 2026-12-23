@@ -25,6 +25,7 @@ from . import (__version__, bindings, game_state, hands, install_choices, joysti
                updates, wheel_mesh)
 from .report_dialog import PreviewDialog, ReportDialog
 from .update_dialog import UpdateDialog
+from .consent_dialog import ConsentDialog
 from .bindings_tab import BindingsTab
 from .cockpit import CockpitPage, ObjectPanel, OBJECTS, section, soon_panel
 from .engine import Engine
@@ -241,7 +242,6 @@ class MainWindow(QMainWindow):
         ml.setContentsMargins(0, 0, 0, 0)
         ml.setSpacing(0)
         ml.addWidget(self._build_header())
-        ml.addWidget(self._build_consent_bar())
         ml.addWidget(self.restart_banner)
         ml.addWidget(self.stack, 1)
         central = QWidget()
@@ -277,6 +277,7 @@ class MainWindow(QMainWindow):
         self.save_timer.timeout.connect(self.save_settings)
         self._update = None          # updates.Release от фоновата проверка (показва го slow_tick)
         self.whats_new_dialog = None  # 20.12: прозорецът „какво е ново“ (UpdateDialog), ако е отварян
+        self.consent_dialog = None    # 20.12: въпросът за анонимните данни (ConsentDialog), ако е отварян
         # 19.12: самообновяването (тестовете ги подменят)
         self._can_self_update = updates.can_self_update
         self._download = updates.download
@@ -287,7 +288,8 @@ class MainWindow(QMainWindow):
                 kw = {"fetch": update_fetch} if update_fetch else {}
                 self.update_thread = updates.check_async(__version__, self._on_update, beta=self.cfg.beta, **kw)
             # 19.12: анонимните данни, ако е разрешено (веднъж на ден); датата се записва с настройките
-            self.telemetry_thread = telemetry.send_if_due(self.cfg, __version__, save=lambda: None)
+            self.telemetry_thread = telemetry.send_if_due(self.cfg, __version__, save=lambda: None,
+                                                           devices=self.devices)
 
     # ---------- рамката: меню, горна лента ----------
 
@@ -690,7 +692,7 @@ class MainWindow(QMainWindow):
         trow.addWidget(what)
         trow.addStretch(1)
         hero.body.addLayout(trow)
-        hero.body.addWidget(theme.hint("Your PC, games and PRacing MR settings, once a day, without your name. "
+        hero.body.addWidget(theme.hint("Your PC, wheel base, games and PRacing MR settings, once a day, without your name. "
                                        "It shows what to test and improve."))
 
         app = theme.Card("What it does")
@@ -754,37 +756,40 @@ class MainWindow(QMainWindow):
 
     # ---------- 19.12: доклад за бъг, анонимни данни ----------
 
-    def _build_consent_bar(self) -> QWidget:
-        """Един ред при първото пускане: съгласие за анонимните данни (без избран отговор; GDPR)."""
-        bar = QFrame()
-        bar.setObjectName("consentBar")
-        row = QHBoxLayout(bar)
-        row.setContentsMargins(28, 8, 28, 8)
-        # 19.12 (потребителят): само два бутона; „Yes“ оранжев, „No“ незабележим; какво се праща - връзка в текста
-        ask = QLabel("Help make PRacing MR better: share anonymous data about your PC, games and settings? "
-                     f'<a style="color: {theme.MUTED}" href="#what">What is sent</a>')
-        ask.linkActivated.connect(lambda _link: self.on_telemetry_preview())
-        row.addWidget(ask, 1)
-        for text, kind, slot in (("No", "ghost", lambda: self.set_telemetry(False)),
-                                 ("Yes", "accent", lambda: self.set_telemetry(True))):
-            b = theme.button(text, kind)
-            b.clicked.connect(slot)
-            row.addWidget(b)
-        bar.setVisible(self.cfg.telemetry is None)
-        self.consent_bar = bar
-        return bar
+    def ask_consent(self) -> ConsentDialog | None:
+        """20.12: прозорец с въпроса за анонимните данни, докато човекът не отговори (лентата не се забелязваше)."""
+        more = telemetry.ask_again(self.cfg)
+        if self.cfg.telemetry is not None and not more:
+            return None
+        dlg = ConsentDialog(self, more)
+        dlg.answered.connect(self.answer_new_data if more else self.set_telemetry)
+        dlg.preview_requested.connect(lambda: self.on_telemetry_preview(dlg))
+        dlg.open()
+        dlg.raise_()
+        dlg.activateWindow()
+        self.consent_dialog = dlg
+        return dlg
 
     def set_telemetry(self, on: bool) -> None:
         self.cfg.telemetry = bool(on)
+        if on:
+            self.cfg.telemetry_level = self.cfg.telemetry_asked = telemetry.CONSENT
         if on and not self.cfg.install_id:
             self.cfg.install_id = telemetry.new_install_id()
-        self.consent_bar.hide()
         self.telemetry_check.blockSignals(True)
         self.telemetry_check.setChecked(bool(on))
         self.telemetry_check.blockSignals(False)
         self.save_settings()
         if on and settings.FROZEN:
-            self.telemetry_thread = telemetry.send_if_due(self.cfg, __version__, save=lambda: None)
+            self.telemetry_thread = telemetry.send_if_due(self.cfg, __version__, save=lambda: None,
+                                                           devices=self.devices)
+
+    def answer_new_data(self, on: bool) -> None:
+        """24.12: отговорът за новите данни (базата, видео паметта); „не“ не спира старите."""
+        self.cfg.telemetry_asked = telemetry.CONSENT
+        if on:
+            self.cfg.telemetry_level = telemetry.CONSENT
+        self.save_settings()
 
     def on_update_check_toggled(self, on: bool) -> None:
         self.cfg.update_check = bool(on)
@@ -799,10 +804,13 @@ class MainWindow(QMainWindow):
             import copy
             cfg = copy.copy(cfg)
             cfg.install_id = "(a random number, made when you say yes)"
-        return telemetry.payload(cfg, __version__)
+        # който още не споделя или го питаме за новите данни, вижда всичко, което би се пращало след „да“
+        full = cfg.telemetry is not True or telemetry.ask_again(cfg)
+        return telemetry.payload(cfg, __version__, devices=self.devices, level=telemetry.CONSENT if full else None)
 
-    def on_telemetry_preview(self) -> PreviewDialog:
-        dlg = PreviewDialog(self, "Anonymous usage data: what is sent", self.telemetry_preview_body())
+    def on_telemetry_preview(self, parent: QWidget | None = None) -> PreviewDialog:
+        # parent: от прозореца с въпроса - над него (иначе модалният въпрос го държи отзад)
+        dlg = PreviewDialog(parent or self, "Anonymous usage data: what is sent", self.telemetry_preview_body())
         dlg.show()
         return dlg
 
@@ -1579,6 +1587,9 @@ def main(argv: list[str] | None = None) -> int:
     win.engine.start()
     win.resize(1280, 800)    # 11.12: на цял екран; размерът е за връщане от „цял екран“
     win.showMaximized()
+    win.raise_()
+    win.activateWindow()
+    QTimer.singleShot(300, win.ask_consent)   # 20.12: след като прозорецът се покаже
     return app.exec()
 
 
