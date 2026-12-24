@@ -147,12 +147,18 @@ the site checks it). Studio built or run from source cannot send them unless you
 
 ## Code signing policy
 
-Windows builds (the installer, `PRacingStudio.exe` and the layer `XR_APILAYER_PRACINGLAB.dll`) are meant to be
-signed. Free code signing provided by [SignPath.io](https://about.signpath.io/), certificate by
-[SignPath Foundation](https://signpath.org/). *(Until the signing is approved, the builds are not signed yet.)*
+Windows builds (the installer, `PRacingStudio.exe` and the layer `XR_APILAYER_PRACINGLAB.dll`) are **not
+code signed**: this is a young free project without a signing certificate. What that means for you:
 
-- Every signed file is built from this repository by GitHub Actions (`.github/workflows/release.yml`); nothing built
-  on a private computer is signed.
+- Windows may show *Windows protected your PC* (SmartScreen) when you start the installer. If you downloaded it from
+  this repository or from [pracinglab.com](https://pracinglab.com/en/pracing-mr/), click *More info → Run anyway*.
+- *Smart App Control* (some Windows 11 PCs) can block unsigned programs completely, without a *Run anyway* button.
+- Every release file is built from this repository by GitHub Actions (`.github/workflows/release.yml`), not on a
+  private computer. The code and the build logs are public, and you can also build it yourself.
+
+If the builds are signed in the future, these rules apply:
+
+- Only files built by GitHub Actions from this repository are signed.
 - Committers and reviewers: [Preslav](https://github.com/pstefanov89) (members of this repository).
 - Approvers: [Preslav](https://github.com/pstefanov89). Each release signing is approved by hand.
 - Only this project's own files are signed. Third-party files that ship with Studio (Python, Qt and the like) keep
