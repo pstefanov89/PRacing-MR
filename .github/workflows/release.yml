@@ -1,6 +1,7 @@
 name: Release
-# Версия при мърджнат PR в main (или на ръка: Actions -> Release -> Run workflow). Версията е от файла VERSION;
-# ако таг v<VERSION> вече съществува, нищо не се публикува.
+# Версия при мърджнат PR в main (или на ръка: Actions -> Release -> Run workflow). 24.12: номерът се избира тук, не в
+# PR-а: последната пусната версия + най-голямата стъпка от новите файлове в changes/ (packaging/next_version.py).
+# Няма нови файлове = нищо не се публикува. Билдът си записва номера в своето копие; в main не се пише нищо.
 # 11.12: на всеки отворен PR се билдва същото (exe, инсталация, zip) без публикуване: грешка в билда се вижда преди merge.
 # 10.12: Studio се компилира с Nuitka (packaging/build_studio.ps1): инсталация (Inno Setup) + портабъл zip + слоят
 # отделно (XR_APILAYER_PRACINGLAB.dll).
@@ -14,9 +15,12 @@ on:
     branches: [main]
   workflow_dispatch:
 
+# 24.12: версиите излизат една по една (обща опашка за мърджнатите): следващата чака тага на предишната, иначе два бързи
+# merge-а щяха да вземат един и същ номер. GitHub пази само последния чакащ: той съдържа и промените на пропуснатите.
+# Затворен без merge PR не влиза в опашката (щеше да изхвърли чакаща версия).
 concurrency:
-  group: release-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: ${{ github.event.action != 'closed' }}
+  group: ${{ (github.event.pull_request.merged == true || github.event_name == 'workflow_dispatch') && 'release-main' || format('release-pr-{0}', github.event.pull_request.number) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && github.event.action != 'closed' }}
 
 permissions:
   contents: write
@@ -28,29 +32,37 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.v.outputs.version }}
+      since: ${{ steps.v.outputs.since }}
+      changes: ${{ steps.v.outputs.changes }}
       publish: ${{ steps.v.outputs.publish }}
       sha: ${{ steps.v.outputs.sha }}
     steps:
       - uses: actions/checkout@v5
         with:
-          ref: ${{ github.event.pull_request.merge_commit_sha || github.sha }}
+          # 24.12: merge_commit_sha only after the merge: for an open PR the event still has the merge of the previous
+          # push (the build was one commit behind); github.sha is the current one
+          ref: ${{ github.event.pull_request.merged == true && github.event.pull_request.merge_commit_sha || github.sha }}
           fetch-depth: 0
       - id: v
         env:
           EVENT: ${{ github.event_name }}
           ACTION: ${{ github.event.action }}
         run: |
-          V=$(cat VERSION | tr -d '[:space:]')
-          echo "version=$V" >> "$GITHUB_OUTPUT"
-          # 20.12: what is new (CHANGELOG.md) is required: Studio shows it before it updates
-          python3 packaging/release_notes.py "$V" > /dev/null
+          # a broken file in changes/ stops here, already in the pull request
+          python3 packaging/next_version.py plan > plan.txt || { cat plan.txt; exit 1; }
+          cat plan.txt | tee -a "$GITHUB_OUTPUT"
+          V=$(sed -n 's/^version=//p' plan.txt)
+          N=$(sed -n 's/^changes=//p' plan.txt)
           echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
           if [ "$EVENT" = "pull_request" ] && [ "$ACTION" != "closed" ]; then
             echo "publish=false" >> "$GITHUB_OUTPUT"
-            echo "Open PR: build only, no release."
-          elif git rev-parse "v$V" >/dev/null 2>&1; then
+            echo "Open PR: build only, no release. If it were merged now: $V."
+            if [ "$N" = "0" ] && ! git diff --quiet HEAD^1 HEAD -- studio/pracing_mr layer/src layer/include; then
+              echo "::warning::This changes the program but adds no file in changes/: after the merge nothing is released (changes/README.md)"
+            fi
+          elif [ "$N" = "0" ]; then
             echo "publish=false" >> "$GITHUB_OUTPUT"
-            echo "Tag v$V already exists - bump VERSION to publish a release."
+            echo "No new files in changes/ since the last release: nothing to publish."
           else
             echo "publish=true" >> "$GITHUB_OUTPUT"
           fi
@@ -66,9 +78,13 @@ jobs:
       - uses: actions/checkout@v5
         with:
           ref: ${{ needs.version.outputs.sha }}
+          fetch-depth: 0
       - uses: actions/setup-python@v6
         with:
           python-version: "3.13"
+      - name: Version (VERSION, Studio's __version__, CHANGELOG.md)
+        if: needs.version.outputs.changes != '0'
+        run: python packaging/next_version.py stamp "${{ needs.version.outputs.version }}" "${{ needs.version.outputs.since }}"
       - name: Layer (build + tests)
         run: |
           cmake -S layer -B build -A x64
@@ -157,6 +173,7 @@ jobs:
       - uses: actions/checkout@v5
         with:
           ref: ${{ needs.version.outputs.sha }}
+          fetch-depth: 0
           path: src
       - uses: actions/download-artifact@v5
         with:
@@ -168,7 +185,8 @@ jobs:
           V=${{ needs.version.outputs.version }}
           # download-artifact v5: един артефакт се разархивира направо в out/ (v4 - в out/<име>/)
           mapfile -t FILES < <(find out -type f)
-          # 20.12: the notes start with the lines from CHANGELOG.md (Studio shows them); GitHub's list of PRs after them
+          # 20.12: the notes start with the lines from changes/ (Studio shows them); GitHub's list of PRs after them
+          python3 src/packaging/next_version.py stamp "$V" "${{ needs.version.outputs.since }}"
           python3 src/packaging/release_notes.py "$V" src/CHANGELOG.md > notes.md
           ls -l "${FILES[@]}"
           # 19.12: VERSION с тире (0.15.0-beta.1) = бета: pre-release, вижда се само в бета програмата на Studio

@@ -1,8 +1,10 @@
 # Changelog
 
 What is new in each version of PRacing MR, written for the people who use it. Studio shows these lines before it
-updates. Every pull request with a new version in `VERSION` adds its section here: the release takes its notes
-from it, and the build stops if the section is missing.
+updates.
+
+Newer versions than the first one below: see [Releases](https://github.com/pstefanov89/PRacing-MR/releases). Since
+24 December 2026 pull requests add a file in [changes/](changes/README.md) instead of a section here.
 
 ## 0.19.1
 
