@@ -87,8 +87,7 @@ The portable version has **Download** instead, which opens the download page.
 ## No model of your wheel?
 
 Write to info@pracinglab.com or open an [issue](https://github.com/pstefanov89/PRacing-MR/issues) (that one is public),
-and I'll see if I can help. Include the make and model of the wheel, its outer diameter and a photo taken straight from
-the front. I can't promise it for every wheel.
+and I'll see if I can help. Tell me the make and model of the wheel.
 
 ## Uninstall
 
