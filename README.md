@@ -45,7 +45,7 @@ and pedals, and a test drive cockpit to set everything up without a game.
 3. **Cockpit view → Wheel → Input:** choose your wheel base and its steering axis, and set lock-to-lock as on the
    base.
 4. **Cockpit view → Wheel → Model:** choose your wheel's 3D file, set its outer diameter and check the preview.
-   Then press **Save to game**.
+   Then press **Save to game**. No model of your wheel? See [below](#no-model-of-your-wheel).
 5. In **Virtual Desktop**:
    - turn on passthrough with the **chroma key** colour R 128, G 0, B 128;
    - keep the key tolerance (Similarity) low, about 15–20 %. If a thin line of the key colour shows around the wheel
@@ -83,6 +83,12 @@ Studio tells you when a new version is out: **New version ...** at the top. Clic
 ([CHANGELOG.md](CHANGELOG.md)), then **Update now**: Studio downloads the new version with a progress bar, installs
 it (Windows asks for permission) and starts again. Your settings and wheel model stay. **Later** changes nothing.
 The portable version has **Download** instead, which opens the download page.
+
+## No model of your wheel?
+
+Write to info@pracinglab.com or open an [issue](https://github.com/pstefanov89/PRacing-MR/issues) (that one is public),
+and I'll see if I can help. Include the make and model of the wheel, its outer diameter and a photo taken straight from
+the front. I can't promise it for every wheel.
 
 ## Uninstall
 
