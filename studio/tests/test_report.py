@@ -206,32 +206,43 @@ def _window(tmp_path, monkeypatch, cfg=None):
     return app, win
 
 
-def test_consent_bar_asks_once(tmp_path, monkeypatch):
+def test_consent_window_asks_until_answered(tmp_path, monkeypatch):
+    from PySide6.QtWidgets import QDialog
+    # 20.12: прозорец вместо лентата горе (не се забелязваше); затворен без отговор - пита пак
     app, win = _window(tmp_path, monkeypatch)
-    assert not win.consent_bar.isHidden() and not win.telemetry_check.isChecked()
-    from PySide6.QtWidgets import QLabel, QPushButton
-    buttons = [b.text() for b in win.consent_bar.findChildren(QPushButton)]
-    assert buttons == ["No", "Yes"]                                        # само два бутона
-    opened = []
-    monkeypatch.setattr(win, "on_telemetry_preview", lambda: opened.append(1))
-    ask = next(lab for lab in win.consent_bar.findChildren(QLabel) if "What is sent" in lab.text())
-    ask.linkActivated.emit("#what")                                        # връзката в текста
-    assert opened == [1]
-    monkeypatch.undo()
-    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
-    preview = win.on_telemetry_preview()                                   # и преди отговора
+    assert not win.telemetry_check.isChecked()
+    dlg = win.ask_consent()
+    assert dlg is not None and dlg.isVisible() and dlg.isModal()
+    assert [b.text() for b in (dlg.no_button, dlg.yes_button)] == ["No", "Yes"]
+    assert not dlg.no_button.isDefault() and not dlg.yes_button.isDefault()      # без избран отговор (GDPR)
+    assert not dlg.no_button.autoDefault() and not dlg.yes_button.autoDefault()
+    dlg.what.linkActivated.emit("#what")                                   # „какво се праща“: над въпроса
+    preview = next(w for w in dlg.findChildren(QDialog) if w is not dlg)
     assert "a random number" in preview.text.toPlainText()
     preview.close()
-    win.set_telemetry(True)
+    dlg.reject()                                                           # X / Esc: без отговор
+    assert StudioSettings.load(tmp_path / "s.json").telemetry is None
+    assert win.ask_consent() is not None                                   # пита пак
+    win.consent_dialog.yes_button.click()
     back = StudioSettings.load(tmp_path / "s.json")
-    assert back.telemetry is True and len(back.install_id) == 36
-    assert win.consent_bar.isHidden() and win.telemetry_check.isChecked()
+    assert back.telemetry is True and len(back.install_id) == 36 and win.telemetry_check.isChecked()
+    assert not win.consent_dialog.isVisible()
     win.telemetry_check.setChecked(False)                                  # About: изключено по всяко време
     assert StudioSettings.load(tmp_path / "s.json").telemetry is False
     win.close()
     app2, win2 = _window(tmp_path, monkeypatch, StudioSettings.load(tmp_path / "s.json"))
-    assert win2.consent_bar.isHidden()                                     # отговорено: не пита пак
+    assert win2.ask_consent() is None                                      # отговорено („не“): не пита пак
     win2.close()
+    app.processEvents()
+
+
+def test_consent_window_no_is_an_answer(tmp_path, monkeypatch):
+    app, win = _window(tmp_path, monkeypatch)
+    win.ask_consent().no_button.click()
+    back = StudioSettings.load(tmp_path / "s.json")
+    assert back.telemetry is False and back.install_id == ""               # „не“: и номер не се прави
+    assert win.ask_consent() is None
+    win.close()
     app.processEvents()
 
 

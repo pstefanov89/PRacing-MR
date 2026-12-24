@@ -1,6 +1,7 @@
 name: Release
-# Версия при мърджнат PR в main (или на ръка: Actions -> Release -> Run workflow). Версията е от файла VERSION;
-# ако таг v<VERSION> вече съществува, нищо не се публикува.
+# Версия при мърджнат PR в main (или на ръка: Actions -> Release -> Run workflow). 24.12: номерът се избира тук, не в
+# PR-а: последната пусната версия + най-голямата стъпка от новите файлове в changes/ (packaging/next_version.py).
+# Няма нови файлове = нищо не се публикува. Билдът си записва номера в своето копие; в main не се пише нищо.
 # 11.12: на всеки отворен PR се билдва същото (exe, инсталация, zip) без публикуване: грешка в билда се вижда преди merge.
 # 10.12: Studio се компилира с Nuitka (packaging/build_studio.ps1): инсталация (Inno Setup) + портабъл zip + слоят
 # отделно (XR_APILAYER_PRACINGLAB.dll).
@@ -9,8 +10,8 @@ name: Release
 # версия): всяко подписване се одобрява на ръка в SignPath. Два пъти: exe + DLL (преди да влязат в инсталатора и
 # zip-а), после инсталаторът.
 # 21.12: бета от отворен PR, преди merge: Actions -> Release -> Run workflow (от main), в полето „pr“ номерът на PR-а.
-# Версията е следващата свободна <VERSION на PR-а>-beta.N (packaging/beta.py), публикува се като pre-release: Studio
-# с включена бета програма (About) я предлага като обновяване. Без подпис (SignPath иска одобрение на всяко пускане).
+# Версията е следващата свободна <версията, която PR-ът би получил>-beta.N, публикува се като pre-release: Studio с
+# включена бета програма (About) я предлага като обновяване. Без подпис (SignPath иска одобрение на всяко пускане).
 on:
   pull_request:
     types: [opened, synchronize, reopened, closed]
@@ -22,9 +23,13 @@ on:
         required: false
         default: ""
 
+# 24.12: версиите излизат една по една (обща опашка за мърджнатите): следващата чака тага на предишната, иначе два бързи
+# merge-а щяха да вземат един и същ номер. GitHub пази само последния чакащ: той съдържа и промените на пропуснатите.
+# Затворен без merge PR не влиза в опашката (щеше да изхвърли чакаща версия).
+# Бетите са в своя опашка: да не изместят чакаща версия, а две наведнъж да не вземат един номер.
 concurrency:
-  group: release-${{ github.event.pull_request.number || inputs.pr && format('beta-{0}', inputs.pr) || github.ref }}
-  cancel-in-progress: ${{ github.event.action != 'closed' }}
+  group: ${{ inputs.pr && 'release-beta' || (github.event.pull_request.merged == true || github.event_name == 'workflow_dispatch') && 'release-main' || format('release-pr-{0}', github.event.pull_request.number) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && github.event.action != 'closed' }}
 
 permissions:
   contents: write
@@ -36,9 +41,11 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.v.outputs.version }}
+      since: ${{ steps.v.outputs.since }}
+      changes: ${{ steps.v.outputs.changes }}
+      beta: ${{ steps.v.outputs.beta }}
       publish: ${{ steps.v.outputs.publish }}
       sha: ${{ steps.v.outputs.sha }}
-      beta: ${{ steps.v.outputs.beta }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -50,36 +57,35 @@ jobs:
           ACTION: ${{ github.event.action }}
           PR: ${{ inputs.pr }}
         run: |
-          V=$(cat VERSION | tr -d '[:space:]')
-          BETA=false
-          if [ -n "$PR" ]; then
-            # 21.12: beta from an open PR; its VERSION must be new (not released yet), and it must have the beta
-            # tools (made from main after 21.12, or updated from main)
-            if [ ! -f packaging/beta.py ]; then
-              echo "::error::PR #$PR has no packaging/beta.py: update the PR from main first"
-              exit 1
-            fi
-            if git rev-parse "v$V" >/dev/null 2>&1; then
-              echo "::error::PR #$PR has no new version (v$V is already out): bump VERSION in the PR first"
-              exit 1
-            fi
-            V=$(python3 packaging/beta.py next "$V" $(git tag -l "v$V-beta.*"))
-            BETA=true
+          if [ -n "$PR" ] && [ ! -f packaging/next_version.py ]; then
+            echo "::error::PR #$PR is too old: update it from main first"
+            exit 1
           fi
-          echo "version=$V" >> "$GITHUB_OUTPUT"
+          BETA=false
+          [ -n "$PR" ] && BETA=true
           echo "beta=$BETA" >> "$GITHUB_OUTPUT"
-          # 20.12: what is new (CHANGELOG.md) is required: Studio shows it before it updates (a beta: its version's)
-          python3 packaging/release_notes.py "$V" > /dev/null
+          # a broken file in changes/ stops here, already in the pull request
+          python3 packaging/next_version.py $([ $BETA = true ] && echo plan-beta || echo plan) > plan.txt || { cat plan.txt; exit 1; }
+          cat plan.txt | tee -a "$GITHUB_OUTPUT"
+          V=$(sed -n 's/^version=//p' plan.txt)
+          N=$(sed -n 's/^changes=//p' plan.txt)
           echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
           if [ "$BETA" = "true" ]; then
+            if [ "$N" = "0" ]; then
+              echo "::error::PR #$PR adds no file in changes/: nothing to test as a beta (changes/README.md)"
+              exit 1
+            fi
             echo "publish=true" >> "$GITHUB_OUTPUT"
             echo "Beta $V from PR #$PR (pre-release)."
           elif [ "$EVENT" = "pull_request" ] && [ "$ACTION" != "closed" ]; then
             echo "publish=false" >> "$GITHUB_OUTPUT"
-            echo "Open PR: build only, no release."
-          elif git rev-parse "v$V" >/dev/null 2>&1; then
+            echo "Open PR: build only, no release. If it were merged now: $V."
+            if [ "$N" = "0" ] && ! git diff --quiet HEAD^1 HEAD -- studio/pracing_mr layer/src layer/include; then
+              echo "::warning::This changes the program but adds no file in changes/: after the merge nothing is released (changes/README.md)"
+            fi
+          elif [ "$N" = "0" ]; then
             echo "publish=false" >> "$GITHUB_OUTPUT"
-            echo "Tag v$V already exists - bump VERSION to publish a release."
+            echo "No new files in changes/ since the last release: nothing to publish."
           else
             echo "publish=true" >> "$GITHUB_OUTPUT"
           fi
@@ -95,12 +101,13 @@ jobs:
       - uses: actions/checkout@v5
         with:
           ref: ${{ needs.version.outputs.sha }}
+          fetch-depth: 0
       - uses: actions/setup-python@v6
         with:
           python-version: "3.13"
-      - name: Beta version (VERSION and Studio's __version__)
-        if: needs.version.outputs.beta == 'true'
-        run: python packaging/beta.py set "${{ needs.version.outputs.version }}"
+      - name: Version (VERSION, Studio's __version__, CHANGELOG.md)
+        if: needs.version.outputs.changes != '0'
+        run: python packaging/next_version.py stamp "${{ needs.version.outputs.version }}" "${{ needs.version.outputs.since }}"
       - name: Layer (build + tests)
         run: |
           cmake -S layer -B build -A x64
@@ -167,6 +174,12 @@ jobs:
         run: Copy-Item -Force dist\signed-setup\*-setup.exe dist\
       - name: Layer alone (for the update check; the same, signed, DLL as in the installer)
         run: Copy-Item dist\PRacingStudio\layer\XR_APILAYER_PRACINGLAB.dll dist\
+      # 19.12: копия без версия в името: сайтът сочи releases/latest/download/PRacingStudio-setup.exe и винаги дава
+      # последната стабилна, без да се билдва наново (pracinglab.com/pracing-mr/)
+      - name: Fixed names for the site
+        run: |
+          Copy-Item (Get-Item dist\*-setup.exe).FullName dist\PRacingStudio-setup.exe
+          Copy-Item (Get-Item dist\*-portable.zip).FullName dist\PRacingStudio-portable.zip
       - uses: actions/upload-artifact@v5
         with:
           name: windows
@@ -183,6 +196,7 @@ jobs:
       - uses: actions/checkout@v5
         with:
           ref: ${{ needs.version.outputs.sha }}
+          fetch-depth: 0
           path: src
       - uses: actions/download-artifact@v5
         with:
@@ -194,7 +208,8 @@ jobs:
           V=${{ needs.version.outputs.version }}
           # download-artifact v5: един артефакт се разархивира направо в out/ (v4 - в out/<име>/)
           mapfile -t FILES < <(find out -type f)
-          # 20.12: the notes start with the lines from CHANGELOG.md (Studio shows them); GitHub's list of PRs after them
+          # 20.12: the notes start with the lines from changes/ (Studio shows them); GitHub's list of PRs after them
+          python3 src/packaging/next_version.py stamp "$V" "${{ needs.version.outputs.since }}"
           python3 src/packaging/release_notes.py "$V" src/CHANGELOG.md > notes.md
           if [ "${{ needs.version.outputs.beta }}" = "true" ]; then
             # 21.12: Studio shows this line first: a test build, not a release yet

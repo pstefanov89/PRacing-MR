@@ -9,11 +9,13 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+# SignPath Foundation: the download pages link to the code signing policy. Not a "- " line: Studio does not show it.
+FOOTER = ("[Code signing policy](https://github.com/pstefanov89/PRacing-MR#code-signing-policy) | "
+          "[Privacy](https://github.com/pstefanov89/PRacing-MR#privacy)")
 
 
 def section(text: str, version: str) -> list[str]:
-    """The "- " lines under "## <version>", up to the next "## ". 21.12: a beta (0.20.0-beta.2) without its own
-    section takes the lines of its version (0.20.0): it is a test build of the same changes."""
+    """The "- " lines under "## <version>", up to the next "## "."""
     out, inside = [], False
     for line in text.splitlines():
         if line.startswith("## "):
@@ -21,8 +23,6 @@ def section(text: str, version: str) -> list[str]:
             continue
         if inside and line.strip().startswith("- ") and line.strip()[2:].strip():
             out.append(line.strip())
-    if not out and "-" in version:
-        return section(text, version.split("-")[0])
     return out
 
 
@@ -33,7 +33,7 @@ def main(argv: list[str]) -> int:
     if not lines:
         print(f"CHANGELOG.md has no lines for {version}: add a '## {version}' section", file=sys.stderr)
         return 1
-    sys.stdout.write("\n".join(lines) + "\n")
+    sys.stdout.write("\n".join(lines) + "\n\n" + FOOTER + "\n")
     return 0
 
 
