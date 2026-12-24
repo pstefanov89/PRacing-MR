@@ -39,7 +39,9 @@ jobs:
     steps:
       - uses: actions/checkout@v5
         with:
-          ref: ${{ github.event.pull_request.merge_commit_sha || github.sha }}
+          # 24.12: merge_commit_sha only after the merge: for an open PR the event still has the merge of the previous
+          # push (the build was one commit behind); github.sha is the current one
+          ref: ${{ github.event.pull_request.merged == true && github.event.pull_request.merge_commit_sha || github.sha }}
           fetch-depth: 0
       - id: v
         env:
