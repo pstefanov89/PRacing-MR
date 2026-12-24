@@ -94,6 +94,8 @@ def test_studio_beta_toggle(tmp_path, monkeypatch):
     app = QApplication.instance() or QApplication([])
     cfg = StudioSettings()
     path = tmp_path / "s.json"
+    # 24.12: официална версия; билдът на PR пуска тестовете с номер на тестова, а там списъкът нарочно остава
+    monkeypatch.setattr("pracing_mr.gui.__version__", "0.19.1")
     win = MainWindow(cfg, Engine(cfg, block=shm.SharedBlock(), api=FakeApi()), settings_path=path,
                      check_updates=False)
     rels = [{"tag_name": "v99.0.0-beta.1", "html_url": "https://gh/b", "prerelease": True}]
@@ -109,6 +111,9 @@ def test_studio_beta_toggle(tmp_path, monkeypatch):
     assert win.update_url(win._update) == "https://gh/b"          # бетата - от GitHub, не от сайта
     win.on_beta_toggled(False, fetch=lambda: rels)
     assert win.test_builds_button.isHidden()
+    monkeypatch.setattr("pracing_mr.gui.__version__", "0.20.0-pr.21.143")
+    win.on_beta_toggled(False, fetch=lambda: [])
+    assert not win.test_builds_button.isHidden()                  # от тестова версия: път назад и без бета програмата
     assert not StudioSettings.load(path).beta and win.update_button.isHidden()
     win.close()
     app.processEvents()
