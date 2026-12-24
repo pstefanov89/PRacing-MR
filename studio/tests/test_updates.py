@@ -104,9 +104,11 @@ def test_studio_beta_toggle(tmp_path, monkeypatch):
     win.beta_check.blockSignals(False)
     win.on_beta_toggled(True, fetch=lambda: rels)
     assert StudioSettings.load(path).beta                         # записано веднага
+    assert not win.test_builds_button.isHidden()                  # 24.12: списъкът с тестови версии
     assert not win.update_button.isHidden() and "99.0.0-beta.1" in win.update_button.text()
     assert win.update_url(win._update) == "https://gh/b"          # бетата - от GitHub, не от сайта
     win.on_beta_toggled(False, fetch=lambda: rels)
+    assert win.test_builds_button.isHidden()
     assert not StudioSettings.load(path).beta and win.update_button.isHidden()
     win.close()
     app.processEvents()

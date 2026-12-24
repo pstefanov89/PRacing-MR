@@ -150,11 +150,10 @@ updates. No file: nothing is released. `VERSION`, `__version__` and [CHANGELOG.m
 not raised by hand: the build fills them in (`packaging/next_version.py`), so Studio run from source shows an older
 number.
 
-**A beta of an open pull request**, before it is merged: **Actions → Release → Run workflow** (on `main`), with the PR's
-number in **pr**. It is released as a GitHub pre-release with the next free `-beta.N` of the version the PR would get,
-unsigned. Studio in the beta program offers it as an update; a fix goes into the same PR and the next run makes the next
-beta. If another pull request is merged first, its version replaces the beta: make a new beta after updating the PR from
-`main`.
+**Test builds:** every open pull request with a file in `changes/` gets a test build by itself, replaced with each new
+commit and removed when the pull request is closed. In Studio, with **Join the beta program** on, **About → Test builds**
+lists them: **Install** puts one on this PC, and the official version is one click away in the same list. Studio never
+offers a test build by itself.
 
 Reports and usage data are signed with a key that only the release build has (Actions secret `PRACING_REPORT_KEY`;
 the site checks it). Studio built or run from source cannot send them unless you set that variable yourself.

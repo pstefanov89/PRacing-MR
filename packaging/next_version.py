@@ -6,7 +6,6 @@ is new and how big it is. The next version = the last released one (git tag) plu
 since then. Nothing is written back to main: the build stamps the number into its own copy.
 
     python packaging/next_version.py plan                       -> version=, since=, changes= (for $GITHUB_OUTPUT)
-    python packaging/next_version.py plan-beta                  -> the same for a beta: 0.20.0-beta.1, -beta.2, ...
     python packaging/next_version.py stamp <version> <since>    -> VERSION, __version__, a CHANGELOG.md section
 """
 from __future__ import annotations
@@ -65,21 +64,11 @@ def bump(version: str, step: str) -> str:
     return f"{major}.{minor + 1}.0" if step == "feature" else f"{major}.{minor}.{patch + 1}"
 
 
-def next_beta(version: str, tags: list[str]) -> str:
-    """21.12: a beta of an open pull request: the first free number after the tagged betas of this version."""
-    pattern = re.compile(rf"v{re.escape(version)}-beta\.(\d+)")
-    used = [int(m.group(1)) for t in tags if (m := pattern.fullmatch(t.strip()))]
-    return f"{version}-beta.{max(used, default=0) + 1}"
-
-
-def plan(root: Path = ROOT, beta: bool = False) -> dict[str, str]:
+def plan(root: Path = ROOT) -> dict[str, str]:
     """The next version; without new files it is the last release itself and changes=0 (nothing to publish)."""
-    tags = git(root, "tag", "--list", "v*").splitlines()
-    since = last_release(tags)
+    since = last_release(git(root, "tag", "--list", "v*").splitlines())
     changes = new_changes(root, since)
     version = bump(since, changes[0][0]) if changes else since.lstrip("v")
-    if beta and changes:
-        version = next_beta(version, tags)
     return {"version": version, "since": since, "changes": str(len(changes))}
 
 
@@ -103,8 +92,8 @@ def stamp(version: str, since: str, root: Path = ROOT) -> None:
 
 def main(argv: list[str]) -> int:
     try:
-        if argv[1:] in (["plan"], ["plan-beta"]):
-            print("\n".join(f"{k}={v}" for k, v in plan(beta=argv[1] == "plan-beta").items()))
+        if argv[1:] == ["plan"]:
+            print("\n".join(f"{k}={v}" for k, v in plan().items()))
             return 0
         if len(argv) == 4 and argv[1] == "stamp":
             stamp(argv[2], argv[3])

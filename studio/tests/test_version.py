@@ -141,19 +141,3 @@ def test_change_files_in_this_branch_are_valid(nv):
     for p in folder.glob("*.md"):
         if p.name != "README.md":
             nv.parse_change(p.read_text(encoding="utf-8"), p.name)
-
-
-def test_beta_of_an_open_pull_request(nv, repo):
-    # 21.12: бета от отворен PR; 24.12: от версията, която PR-ът би получил сега
-    root, git, merge = repo
-    assert nv.plan(root, beta=True)["changes"] == "0"  # без файл в changes/: release.yml спира с грешка
-    merge("a.md", "feature\n- A\n")
-    assert nv.plan(root, beta=True)["version"] == "0.20.0-beta.1"
-    for tag in ("v0.20.0-beta.1", "v0.20.0-beta.3", "v0.19.2-beta.9", "v0.20.0-beta.x"):
-        git("tag", tag)
-    p = nv.plan(root, beta=True)
-    assert p["version"] == "0.20.0-beta.4" and p["since"] == "v0.19.1"
-    nv.stamp(p["version"], p["since"], root)
-    assert (root / "VERSION").read_text(encoding="ascii") == "0.20.0-beta.4\n"
-    assert "## 0.20.0-beta.4\n\n- A\n" in (root / "CHANGELOG.md").read_text(encoding="utf-8")
-    assert nv.plan(root)["version"] == "0.20.0"  # истинската версия след merge
