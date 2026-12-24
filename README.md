@@ -80,7 +80,7 @@ wheel buttons, in Studio under **Controls** (the overlay's arrows and Ctrl+Enter
 ## Updates
 
 Studio tells you when a new version is out: **New version ...** at the top. Click it to see what is new
-([CHANGELOG.md](CHANGELOG.md)), then **Update now**: Studio downloads the new version with a progress bar, installs
+([all versions](https://github.com/pstefanov89/PRacing-MR/releases)), then **Update now**: Studio downloads the new version with a progress bar, installs
 it (Windows asks for permission) and starts again. Your settings and wheel model stay. **Later** changes nothing.
 The portable version has **Download** instead, which opens the download page.
 
@@ -141,11 +141,14 @@ game. If you change the shared memory layout in
 `studio/pracing_mr/shm.py`, change `layer/include/pracing/shm_layout.h` too and run
 `python studio/tests/test_shm.py --regen`.
 
-Build the Windows app with `packaging\build_studio.ps1` (details in [docs/STUDIO.md](docs/STUDIO.md)). The version
-is in `VERSION` and `studio/pracing_mr/__init__.py`: raise both together. A version with a dash (`0.15.0-beta.1`)
-is released as a GitHub pre-release, which only the beta program sees. Each new version also gets a section in
-[CHANGELOG.md](CHANGELOG.md), a few lines for the people who use it: the release takes its notes from there
-(`packaging/release_notes.py`), Studio shows them before it updates, and the build stops if the section is missing.
+Build the Windows app with `packaging\build_studio.ps1` (details in [docs/STUDIO.md](docs/STUDIO.md)).
+
+**Versions:** a pull request does not carry a version number, so pull requests can be merged in any order. It adds one
+small file in [changes/](changes/README.md): `feature` or `fix`, and a few lines for the people who use it. When it is
+merged, the release takes the last released version, picks the next one and builds it; Studio shows the lines before it
+updates. No file: nothing is released. `VERSION`, `__version__` and [CHANGELOG.md](CHANGELOG.md) in the repository are
+not raised by hand: the build fills them in (`packaging/next_version.py`), so Studio run from source shows an older
+number.
 
 Reports and usage data are signed with a key that only the release build has (Actions secret `PRACING_REPORT_KEY`;
 the site checks it). Studio built or run from source cannot send them unless you set that variable yourself.
