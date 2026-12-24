@@ -30,7 +30,9 @@ AppSupportURL=https://github.com/pstefanov89/PRacing-MR/issues
 AppUpdatesURL=https://pracinglab.com/en/pracing-mr/
 AppCopyright=GNU GPL v3
 VersionInfoVersion={#AppNumVersion}
-VersionInfoProductName=PRacing MR Studio
+VersionInfoProductName=PRacing MR
+; the same text as in the exe and the layer DLL (x.y.z.0): SignPath checks that they match
+VersionInfoProductTextVersion={#AppNumVersion}.0
 DefaultDirName={autopf}\PRacing MR Studio
 DefaultGroupName=PRacing MR
 DisableProgramGroupPage=yes

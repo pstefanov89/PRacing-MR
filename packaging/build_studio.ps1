@@ -65,7 +65,7 @@ try {
         --windows-icon-from-ico=pracing_mr\assets\pracing.ico `
         --noinclude-pytest-mode=nofollow --noinclude-setuptools-mode=nofollow `
         @excludeArgs `
-        --company-name="PRacingLab" --product-name="PRacing MR Studio" `
+        --company-name="PRacingLab" --product-name="PRacing MR" --file-description="PRacing MR Studio" `
         --file-version=$numVersion --product-version=$numVersion `
         --output-dir=$nuitkaOut --output-filename=PRacingStudio.exe `
         pracing_studio.py
@@ -103,4 +103,13 @@ if ($iscc) {
     if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed" }
 } else {
     Write-Host "Inno Setup not found: no installer (portable zip only)"
+}
+
+# 6. SignPath Foundation: every file we sign has the same product name and version (the installer pads with spaces)
+$signed = @((Join-Path $app "PRacingStudio.exe"), (Join-Path $app "layer\XR_APILAYER_PRACINGLAB.dll"))
+if ($iscc) { $signed += Join-Path $dist "PRacingStudio-$version-setup.exe" }
+foreach ($f in $signed) {
+    $v = (Get-Item $f).VersionInfo
+    $got = "$("$($v.ProductName)".Trim()) $("$($v.ProductVersion)".Trim())"
+    if ($got -ne "PRacing MR $numVersion.0") { throw "version info of ${f}: '$got', expected 'PRacing MR $numVersion.0'" }
 }

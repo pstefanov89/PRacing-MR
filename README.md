@@ -49,7 +49,8 @@ and pedals, and a test drive cockpit to set everything up without a game.
    base.
 4. **Cockpit view → Wheel → Model:** choose your wheel's 3D file, check its outer diameter and the preview.
    Then press **Save to game**. No file? Look in **Wheel models...** for your wheel: **Download**, **Load**, **Save to
-   game**. Each wheel remembers its settings, on your PC only.
+   game**. Each wheel remembers its settings, on your PC only. Not there either? See
+   [below](#no-model-of-your-wheel).
 5. In **Virtual Desktop**:
    - turn on passthrough with the **chroma key** colour R 128, G 0, B 128;
    - keep the key tolerance (Similarity) low, about 15–20 %. If a thin line of the key colour shows around the wheel
@@ -84,9 +85,23 @@ wheel buttons, in Studio under **Controls** (the overlay's arrows and Ctrl+Enter
 ## Updates
 
 Studio tells you when a new version is out: **New version ...** at the top. Click it to see what is new
-([CHANGELOG.md](CHANGELOG.md)), then **Update now**: Studio downloads the new version with a progress bar, installs
+([all versions](https://github.com/pstefanov89/PRacing-MR/releases)), then **Update now**: Studio downloads the new version with a progress bar, installs
 it (Windows asks for permission) and starts again. Your settings and wheel model stay. **Later** changes nothing.
 The portable version has **Download** instead, which opens the download page.
+
+## No model of your wheel?
+
+Write to info@pracinglab.com or open an [issue](https://github.com/pstefanov89/PRacing-MR/issues) (that one is public),
+and I'll see if I can help. Tell me the make and model of the wheel.
+
+## Uninstall
+
+- **Installed version:** close the game and Studio, then Windows *Settings → Apps → PRacing MR Studio → Uninstall* (or
+  the uninstall shortcut in the Start menu). It unregisters the OpenXR layer, removes the program and asks whether to
+  delete your settings and wheel model too.
+- **Portable version:** close the game, press **Remove PRacingXR** in Studio (this unregisters the
+  layer; Windows asks for admin), close Studio and delete its folder. Your settings and wheel model are in
+  `%LOCALAPPDATA%\PRacing-MR`: delete that folder too if you do not need them.
 
 ## Beta program
 
@@ -131,23 +146,32 @@ game. If you change the shared memory layout in
 `studio/pracing_mr/shm.py`, change `layer/include/pracing/shm_layout.h` too and run
 `python studio/tests/test_shm.py --regen`.
 
-Build the Windows app with `packaging\build_studio.ps1` (details in [docs/STUDIO.md](docs/STUDIO.md)). The version
-is in `VERSION` and `studio/pracing_mr/__init__.py`: raise both together. A version with a dash (`0.15.0-beta.1`)
-is released as a GitHub pre-release, which only the beta program sees. Each new version also gets a section in
-[CHANGELOG.md](CHANGELOG.md), a few lines for the people who use it: the release takes its notes from there
-(`packaging/release_notes.py`), Studio shows them before it updates, and the build stops if the section is missing.
+Build the Windows app with `packaging\build_studio.ps1` (details in [docs/STUDIO.md](docs/STUDIO.md)).
+
+**Versions:** a pull request does not carry a version number, so pull requests can be merged in any order. It adds one
+small file in [changes/](changes/README.md): `feature` or `fix`, and a few lines for the people who use it. When it is
+merged, the release takes the last released version, picks the next one and builds it; Studio shows the lines before it
+updates. No file: nothing is released. `VERSION`, `__version__` and [CHANGELOG.md](CHANGELOG.md) in the repository are
+not raised by hand: the build fills them in (`packaging/next_version.py`), so Studio run from source shows an older
+number.
 
 Reports and usage data are signed with a key that only the release build has (Actions secret `PRACING_REPORT_KEY`;
 the site checks it). Studio built or run from source cannot send them unless you set that variable yourself.
 
 ## Code signing policy
 
-Windows builds (the installer, `PRacingStudio.exe` and the layer `XR_APILAYER_PRACINGLAB.dll`) are meant to be
-signed. Free code signing provided by [SignPath.io](https://about.signpath.io/), certificate by
-[SignPath Foundation](https://signpath.org/). *(Until the signing is approved, the builds are not signed yet.)*
+Windows builds (the installer, `PRacingStudio.exe` and the layer `XR_APILAYER_PRACINGLAB.dll`) are **not
+code signed**: this is a young free project without a signing certificate. What that means for you:
 
-- Every signed file is built from this repository by GitHub Actions (`.github/workflows/release.yml`); nothing built
-  on a private computer is signed.
+- Windows may show *Windows protected your PC* (SmartScreen) when you start the installer. If you downloaded it from
+  this repository or from [pracinglab.com](https://pracinglab.com/en/pracing-mr/), click *More info → Run anyway*.
+- *Smart App Control* (some Windows 11 PCs) can block unsigned programs completely, without a *Run anyway* button.
+- Every release file is built from this repository by GitHub Actions (`.github/workflows/release.yml`), not on a
+  private computer. The code and the build logs are public, and you can also build it yourself.
+
+If the builds are signed in the future, these rules apply:
+
+- Only files built by GitHub Actions from this repository are signed.
 - Committers and reviewers: [Preslav](https://github.com/pstefanov89) (members of this repository).
 - Approvers: [Preslav](https://github.com/pstefanov89). Each release signing is approved by hand.
 - Only this project's own files are signed. Third-party files that ship with Studio (Python, Qt and the like) keep

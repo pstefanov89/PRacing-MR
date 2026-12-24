@@ -1,0 +1,32 @@
+// Version info of the layer DLL (configured by CMake from the VERSION file). SignPath Foundation asks every signed
+// file to carry the project name and the same product version as the exe and the installer.
+#include <winver.h>
+
+VS_VERSION_INFO VERSIONINFO
+FILEVERSION @PRACING_VERSION_COMMAS@
+PRODUCTVERSION @PRACING_VERSION_COMMAS@
+FILEFLAGSMASK VS_FFI_FILEFLAGSMASK
+FILEFLAGS 0
+FILEOS VOS_NT_WINDOWS32
+FILETYPE VFT_DLL
+FILESUBTYPE VFT2_UNKNOWN
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904b0"
+        BEGIN
+            VALUE "CompanyName", "PRacingLab"
+            VALUE "FileDescription", "PRacing MR OpenXR layer"
+            VALUE "FileVersion", "@PRACING_VERSION_DOTS@"
+            VALUE "InternalName", "XR_APILAYER_PRACINGLAB"
+            VALUE "LegalCopyright", "GNU GPL v3"
+            VALUE "OriginalFilename", "XR_APILAYER_PRACINGLAB.dll"
+            VALUE "ProductName", "PRacing MR"
+            VALUE "ProductVersion", "@PRACING_VERSION_DOTS@"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x409, 1200
+    END
+END

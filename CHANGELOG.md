@@ -1,23 +1,10 @@
 # Changelog
 
 What is new in each version of PRacing MR, written for the people who use it. Studio shows these lines before it
-updates. Every pull request with a new version in `VERSION` adds its section here: the release takes its notes
-from it, and the build stops if the section is missing.
+updates.
 
-## 0.22.0
-
-- Wheel models: a list of models shared by other people, with photos; download the ones you want and choose which to load
-- Share my model: offer your own wheel model to everyone, with brand, model, description and a photo
-- Loading another model keeps your own in the list as "My wheel", so you can always go back to it
-- A new wheel file sets its own diameter when the size is in the file; check it before you save
-- Every wheel remembers its settings and its model size in the game: change the wheel and they come back with it
-- Save to game right after changing a setting saves the new setting (it could save the preview before it)
-- The settings stay on your PC; a shared model goes without your halo
-
-## 0.19.2
-
-- Studio no longer keeps a processor core busy while the Cockpit view page is open
-- A new wheel file opens faster, and the 3D view says "Loading the new model..." until it is ready
+Newer versions than the first one below: see [Releases](https://github.com/pstefanov89/PRacing-MR/releases). Since
+24 December 2026 pull requests add a file in [changes/](changes/README.md) instead of a section here.
 
 ## 0.19.1
 
