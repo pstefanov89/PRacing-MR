@@ -276,6 +276,22 @@ def test_hands_controls(window):
     assert StudioSettings.load(window.settings_path).hands_visible is False
 
 
+def test_gloves_checkbox(window):
+    # 24.12: изключена, пише „experimental“; при силует не важи, но изборът се пази
+    from pracing_mr import hands
+    box = window.gloves_check
+    assert not box.isChecked() and box.isEnabled() and "experimental" in box.text()
+    box.setChecked(True)
+    assert hands.load(settings.hands_path()) == hands.HandStyle(gloves=True)
+    window.hands_mode_combo.setCurrentIndex(window.hands_mode_combo.findData("silhouette"))
+    assert not box.isEnabled() and hands.load(settings.hands_path()).gloves is True
+    window.hands_mode_combo.setCurrentIndex(window.hands_mode_combo.findData("passthrough"))
+    assert box.isEnabled() and box.isChecked()
+    hands.save(hands.HandStyle(), settings.hands_path())  # изключено от overlay-а в играта
+    window._load_hands_widgets()
+    assert not box.isChecked()
+
+
 def test_layer_quality_controls(window):
     from pracing_mr import layer_quality as lq
     assert window.layer_msaa_combo.currentData() == 4

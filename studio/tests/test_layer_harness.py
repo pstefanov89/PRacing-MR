@@ -1081,6 +1081,55 @@ def test_hand_hold_off_disappears_at_once(setup):
     assert "hold 0 ms" in (data / "layer.log").read_text(encoding="utf-8")
 
 
+# --- Ръкавици (24.12, glove_hold.h) ---
+# Лявата ръка държи волана отляво (моделът „right“ е отдясно и не ѝ пречи). +90° = надясно: ръката отива горе.
+GRIP_HAND = (-0.13, 1.2, -0.45)
+GRIP_UP = (0.0, 1.33, -0.45)
+
+
+def hold_wheel_then_lose_it(h, data, **style):
+    hands.save(hands.HandStyle(hold_ms=300, **style), data / "hands.ini")
+    h.sleep(700)
+    h.hand("left", GRIP_HAND)
+    for _ in range(12):  # ~0.4 s хватка
+        assert h.frame([GRIP_HAND])["ours"]
+        h.sleep(30)
+    h.hand("left")
+    for _ in range(12):  # изгубена за ~0.7 s, над hold_ms; кадрите вървят, както в игра
+        h.frame([GRIP_HAND])
+        h.sleep(60)
+
+
+def wheel_to(h, deg):
+    h.studio.write(0, int(time.perf_counter() * 1e6), deg, 0.0, (1 << shm.OBJ_WHEEL) | (1 << shm.OBJ_HANDS))
+
+
+def test_gloves_lost_hand_stays_and_turns_with_the_wheel(setup):
+    h, data = setup
+    hold_wheel_then_lose_it(h, data, gloves=True)
+    assert h.frame([GRIP_HAND, GRIP_UP])["colors"] == [KEY, CLEAR]
+    wheel_to(h, 90.0)
+    assert h.frame([GRIP_HAND, GRIP_UP])["colors"] == [CLEAR, KEY]
+    # Очилата пак я виждат, другаде: важи истинската
+    h.hand("left", HAND_C)
+    assert h.frame([HAND_C, GRIP_UP])["colors"] == [KEY, CLEAR]
+    assert h.quit() == 0
+    log = (data / "layer.log").read_text(encoding="utf-8")
+    for expected in ["gloves on", "gloves: left hand lost on the wheel, held there", "gloves: left hand let go after",
+                     "gloves: held on the wheel this session: left 1 times"]:
+        assert expected in log, expected
+
+
+@pytest.mark.parametrize("style", [dict(gloves=False), dict(gloves=True, mode="silhouette")])
+def test_gloves_off_or_silhouette_hand_disappears(setup, style):
+    # Без отметката: както досега (hold_ms, после я няма). При силует: призракът щеше да се вижда, затова изчезва
+    h, data = setup
+    hold_wheel_then_lose_it(h, data, **style)
+    assert h.frame([GRIP_HAND])["colors"] == [CLEAR]
+    assert h.quit() == 0
+    assert "lost on the wheel" not in (data / "layer.log").read_text(encoding="utf-8")
+
+
 def test_fov_crop_outer_inner_separately(tmp_path):
     """27.11: навън и навътре поотделно. Лявото око: навън (вляво) 50 %, навътре (вдясно) цялото -> ширината
     пада по сбора на тангентите (0.5 + 1) / 2 = 0.75; Studio вижда в fov_state.ini какво сме дали."""

@@ -17,6 +17,7 @@ def test_golden_roundtrip():
     assert (s.mode, s.color, s.opacity) == ("silhouette", (40, 42, 48), pytest.approx(0.55))
     assert s.hold_ms == 450  # v0.9.8: задържане при изгубена ръка (ръкавици)
     assert s.finger_mm == pytest.approx(-4.5)  # 16.12: дължина на пръстите
+    assert s.gloves is True  # 24.12: ръкавици (експериментално)
     assert hands.format_style(s) == text
 
 
@@ -51,7 +52,8 @@ def test_save_load(tmp_path):
     # v0.4: файлът винаги пише и режима, цвета и прозрачността (подразбиращите се тук; v0.4.1: плътност 0.50,
     # защото плътните виртуални ръце не харесаха в очилата; v0.5: 0.30 за силуета като на Quest)
     assert p.read_text(encoding="ascii") == ("[hands]\nmargin_mm = 7.5\nmode = passthrough\n"
-                                             "color = 210 214 222\nopacity = 0.30\nhold_ms = 300\nfinger_mm = 0.0\n")  # v0.9.8: + hold_ms; 16.12: + finger_mm
+                                             "color = 210 214 222\nopacity = 0.30\nhold_ms = 300\nfinger_mm = 0.0\n"  # v0.9.8: + hold_ms; 16.12: + finger_mm
+                                             "gloves = 0\n")  # 24.12: + gloves, изключено
     assert hands.load(p).margin_mm == 7.5
     assert not (tmp_path / "sub" / "hands.tmp").exists()
 
@@ -71,3 +73,10 @@ def test_finger_length_clamped_and_old_file_is_zero():
     assert hands.parse_style("[hands]\nfinger_mm = -99\n").finger_mm == hands.MIN_FINGER_MM
     assert hands.parse_style("[hands]\nfinger_mm = 99\n").finger_mm == hands.MAX_FINGER_MM
     assert "finger_mm = 0.0\n" in hands.format_style(hands.HandStyle(finger_mm=-0.0))
+
+
+def test_gloves_off_by_default_and_in_old_files():
+    # 24.12: експериментално, само ако човекът го включи; файл отпреди това = изключено
+    assert hands.HandStyle().gloves is False
+    assert hands.parse_style("[hands]\nmargin_mm = 4.0\n").gloves is False
+    assert hands.parse_style("[hands]\ngloves = 1\n").gloves is True

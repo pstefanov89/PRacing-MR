@@ -893,6 +893,16 @@ class MainWindow(QMainWindow):
                                       "instead of blinking. With gloves also use a bigger margin (6–10 mm). "
                                       "Finger length below 0 shortens the fingertips if they reach past your fingers."))
 
+        # 24.12: ръкавици (идея на потребителя): изгубена ръка на волана остава на него и завива с него
+        gloves = theme.Card("Gloves")
+        self.gloves_check = QCheckBox("Keep lost hands on the wheel (experimental)")
+        self.gloves_check.toggled.connect(self.on_hands_style_changed)
+        gloves.body.addWidget(self.gloves_check)
+        gloves.body.addWidget(theme.hint("For driving with gloves: when the headset loses a hand that was holding the "
+                                         "wheel, it stays visible there and turns with the wheel until the headset "
+                                         "sees it again. Only for real hands, not for the silhouette. The wheel model "
+                                         "must sit on the real wheel."))
+
         look = theme.Card("Silhouette look")
         self.hands_color = hands.HandStyle().color
         self.hands_color_button = theme.button("")
@@ -906,7 +916,7 @@ class MainWindow(QMainWindow):
         grid.addWidget(field("Fill inside", self.hands_opacity_spin), 0, 1)
         look.body.addLayout(grid)
         look.body.addWidget(theme.hint("Only for the silhouette: the real hands come from the camera."))
-        return [("Look", section(box, look)), ("Visibility", section(vis))]
+        return [("Look", section(box, gloves, look)), ("Visibility", section(vis))]
 
     def on_hide_hands_changed(self, on: bool) -> None:
         if not self._loading:
@@ -997,7 +1007,8 @@ class MainWindow(QMainWindow):
                                mode=self.hands_mode_combo.currentData(), color=tuple(self.hands_color),
                                opacity=self.hands_opacity_spin.value() / 100.0,
                                hold_ms=self.hands_hold_spin.value(),
-                               finger_mm=float(self.hands_finger_spin.value()))
+                               finger_mm=float(self.hands_finger_spin.value()),
+                               gloves=self.gloves_check.isChecked())
 
     def _hands_file_mtime(self):
         try:
@@ -1016,10 +1027,12 @@ class MainWindow(QMainWindow):
         self.hands_opacity_spin.setValue(round(hs.opacity * 100))
         self.hands_hold_spin.setValue(hs.hold_ms)
         self.hands_finger_spin.setValue(hs.finger_mm)
+        self.gloves_check.setChecked(hs.gloves)
         self.set_hands_color(hs.color)
         virtual = hs.mode != "passthrough"
         self.hands_color_button.setEnabled(virtual)
         self.hands_opacity_spin.setEnabled(virtual)
+        self.gloves_check.setEnabled(not virtual)
         self._hands_mtime = self._hands_file_mtime()
         self._loading = was
 
@@ -1028,6 +1041,7 @@ class MainWindow(QMainWindow):
         virtual = self.hands_mode_combo.currentData() != "passthrough"
         self.hands_color_button.setEnabled(virtual)
         self.hands_opacity_spin.setEnabled(virtual)
+        self.gloves_check.setEnabled(not virtual)
         if not self._loading:
             hands.save(self.hands_style_from_widgets(), settings.hands_path())
             self._hands_mtime = self._hands_file_mtime()

@@ -4,6 +4,11 @@ What is new in each version of PRacing MR, written for the people who use it. St
 updates. Every pull request with a new version in `VERSION` adds its section here: the release takes its notes
 from it, and the build stops if the section is missing.
 
+## 0.24.0
+
+- Gloves (experimental, off by default): a hand that the headset loses while it holds the wheel stays visible and turns with the wheel
+- Turn it on in Studio (Hands, Gloves) or in the overlay (Ctrl+F12, tab Hands); it works with the real hands, not with the silhouette
+
 ## 0.19.1
 
 - Anonymous usage data: Studio asks in a small window instead of the bar at the top (easy to miss)
