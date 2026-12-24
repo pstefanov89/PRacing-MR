@@ -1,13 +1,10 @@
 # Changelog
 
 What is new in each version of PRacing MR, written for the people who use it. Studio shows these lines before it
-updates. Every pull request with a new version in `VERSION` adds its section here: the release takes its notes
-from it, and the build stops if the section is missing.
+updates.
 
-## 0.19.2
-
-- Studio no longer keeps a processor core busy while the Cockpit view page is open
-- A new wheel file opens faster, and the 3D view says "Loading the new model..." until it is ready
+Newer versions than the first one below: see [Releases](https://github.com/pstefanov89/PRacing-MR/releases). Since
+24 December 2026 pull requests add a file in [changes/](changes/README.md) instead of a section here.
 
 ## 0.19.1
 
