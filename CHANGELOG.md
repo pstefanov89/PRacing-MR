@@ -4,6 +4,13 @@ What is new in each version of PRacing MR, written for the people who use it. St
 updates. Every pull request with a new version in `VERSION` adds its section here: the release takes its notes
 from it, and the build stops if the section is missing.
 
+## 0.23.0
+
+- New performance panel in the game: fps, 1% low, CPU and GPU frame time and headroom, what limits you, a frame time graph with your headset's limit, video memory, temperature and more
+- You choose what it shows (Small, Medium, Full or each line) in Studio, Image & performance, or in the overlay
+- It can stay in the cockpit, so it is gone when you turn away, or turn with your head
+- Ctrl+Alt+F shows and hides it, or a button on your wheel (Controls)
+
 ## 0.19.1
 
 - Anonymous usage data: Studio asks in a small window instead of the bar at the top (easy to miss)

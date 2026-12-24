@@ -14,6 +14,7 @@
 //   Ctrl+Alt+H              показва/скрива ръцете
 //   Ctrl+Alt+P              пауза на целия слой (кадърът на играта минава непипнат) вкл./изкл.
 //   Ctrl+Alt+Space          Recenter: воланът при седалката (seat.h)
+//   Ctrl+Alt+F              панелът с производителността (perf.h) вкл./изкл.
 // 16.12: запасът и видът на ръцете, презареждането на модела и рамката са махнати от клавишите (overlay / сами).
 // Ръцете за играта (12.12, layer.ini hide_hands, game_hands.h): играта не вижда ставите на ръцете, нито жестовете,
 // които VD дава като контролер. 12.12: местенето на волана с контролер е махнато (жестът на ръката го хващаше).
@@ -38,8 +39,10 @@
 #include <unordered_map>
 #include <vector>
 
+#include "gpu_frame_timer.h"
 #include "log.h"
 #include "overlay_draw.h"
+#include "perf_watch.h"
 #include "pracing/actions.h"
 #include "pracing/game_hands.h"
 #include "pracing/fov_border.h"
@@ -51,6 +54,7 @@
 #include "pracing/legacy_files.h"
 #include "pracing/obj_mesh.h"
 #include "pracing/overlay_menu.h"
+#include "pracing/perf.h"
 #include "pracing/shm_layout.h"
 #include "pracing/seat.h"
 #include "pracing/space_watch.h"
@@ -106,6 +110,9 @@ struct NextFns {
   PFN_xrCreateHandTrackerEXT CreateHandTrackerEXT;
   PFN_xrDestroyHandTrackerEXT DestroyHandTrackerEXT;
   PFN_xrLocateHandJointsEXT LocateHandJointsEXT;
+  // Производителност (perf.h); по желание
+  PFN_xrWaitFrame WaitFrame;
+  PFN_xrBeginFrame BeginFrame;
   // Емулиран поглед (gaze.h); по желание
   PFN_xrSuggestInteractionProfileBindings SuggestInteractionProfileBindings;
   PFN_xrCreateActionSpace CreateActionSpace;
@@ -159,6 +166,8 @@ bool LoadAllNext() {
   auto opt = [](const char* name, auto* fn) {
     if (XR_FAILED(g_next_gipa(g_instance, name, reinterpret_cast<PFN_xrVoidFunction*>(fn)))) *fn = nullptr;
   };
+  opt("xrWaitFrame", &g_next.WaitFrame);
+  opt("xrBeginFrame", &g_next.BeginFrame);
   opt("xrSuggestInteractionProfileBindings", &g_next.SuggestInteractionProfileBindings);
   opt("xrCreateActionSpace", &g_next.CreateActionSpace);
   opt("xrGetActionStatePose", &g_next.GetActionStatePose);
@@ -298,10 +307,34 @@ struct Session {
   HandStyle hand_style;
   std::vector<Vec3> hand_tris, hand_normals;
   int gesture_changes[2] = {0, 0};  // ръцете за играта: колко пъти е сменяно (за лога)
+  // 24.12: панелът с производителността (perf.h): свой малък quad слой, картината се сменя два пъти в секунда
+  PerfConfig perf;
+  uint64_t perf_stamp = 0;
+  PerfWatch perf_watch;
+  GpuFrameTimer perf_gpu;
+  std::vector<float> perf_gpu_ms;
+  LUID adapter{};               // видеокартата на играта (за датчиците)
+  int64_t format = 0;           // форматът на нашите swapchain-и
+  Eye perf_sc;                  // правят се при първото включване
+  std::vector<ID3D11Texture2D*> perf_images;
+  Microsoft::WRL::ComPtr<ID3D11DeviceContext> perf_ctx;
+  int perf_w = 0, perf_h = 0;   // картината в swapchain-а; 0 = още няма
+  bool perf_failed = false;     // без панел до края на сесията (играта и воланът не страдат)
+  SeatFrame perf_seat;          // за закачения в кокпита: къде седи човекът
+  bool perf_seat_valid = false, perf_here = false;  // here: „сложи го, където гледам“ (чака поза на главата)
+  double perf_last_end = 0;
+  XrTime perf_last_display = 0;
+  double perf_layer_cpu_ms = 0;  // плаващо средно на цената на нашия слой
 };
 
 std::mutex g_mutex;
 std::unique_ptr<Session> g_session;
+
+// Времената от куките на кадъра (идват и от други нишки на играта: отделен mutex, никога около викане надолу)
+std::mutex g_clock_mutex;
+CpuFrameClock g_clock;
+std::atomic<int64_t> g_period_ns{0};  // predictedDisplayPeriod: 1/херците на очилата
+std::atomic<bool> g_perf_on{false};
 
 Pose ToPose(const XrPosef& p) {
   return {{p.orientation.x, p.orientation.y, p.orientation.z, p.orientation.w},
@@ -434,6 +467,8 @@ void Recenter(Session& s, const Pose& head, const char* why) {
   s.seat = now_seat;
   s.seat_valid = true;
   SaveSeat(s);
+  s.perf_seat = now_seat;  // и панелът с производителността, ако е в кокпита
+  s.perf_seat_valid = true;
 }
 
 // Отваря споделената памет на студиото (опит веднъж в секунда, докато студиото не тръгне).
@@ -535,6 +570,33 @@ void SavePanelPlace(Session& s) {
   f << FormatPanelPlace(s.panel);
 }
 
+// 24.12: perf.ini: пишат го Studio и overlay-ът
+void LoadPerf(Session& s) {
+  std::string text, path = DataPath("perf.ini");
+  s.perf_stamp = FileStamp(path);
+  PerfConfig c;
+  if (ReadFile(path, &text) && !ParsePerf(text, &c)) {
+    Log("perf.ini unreadable: defaults");
+    c = PerfConfig{};
+  }
+  if (c.on != s.perf.on) Log("performance panel %s", c.on ? "on" : "off");
+  s.perf = c;
+  if (s.perf_watch.Running()) s.perf_watch.SetConfig(c);
+}
+
+void SavePerf(Session& s) {
+  const std::string path = DataPath("perf.ini"), tmp = path + ".tmp";
+  bool ok = false;
+  {
+    std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
+    f << FormatPerf(s.perf);
+    ok = static_cast<bool>(f);
+  }
+  if (!ok || !MoveFileExA(tmp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING)) Log("perf.ini write FAILED");
+  s.perf_stamp = FileStamp(path);
+  if (s.perf_watch.Running()) s.perf_watch.SetConfig(s.perf);
+}
+
 void SaveHandStyle(Session& s) {
   std::string path = DataPath("hands.ini");
   {
@@ -616,6 +678,7 @@ void WatchFiles(Session& s) {
   if (FileStamp(DataPath("hands.ini")) != s.hands_stamp) LoadHandStyle(s);
   if (FileStamp(DataPath("bindings.ini")) != s.bindings_stamp) LoadBindings(s);
   if (FileStamp(DataPath("fov.ini")) != s.fov_stamp) LoadBorderColor(s);
+  if (FileStamp(DataPath("perf.ini")) != s.perf_stamp) LoadPerf(s);
   if (s.studio_alive && !s.out_of_car && FileStamp(DataPath("helmet.rgba")) != s.helmet_stamp) LoadHelmet(s);
   WatchGaze();
 }
@@ -741,9 +804,14 @@ void DestroyResources(Session& s) {
   if (s.shm_map) CloseHandle(s.shm_map);
   s.shm_view = nullptr;
   s.shm_map = nullptr;
+  g_perf_on = false;
+  s.perf_watch.Stop();
+  s.perf_gpu.Release();
+  s.perf_images.clear();
   s.renderer.ReleaseTargets();
   if (s.on12_ctx) s.on12_ctx->Flush();
-  for (Eye& e : s.eyes) {
+  for (Eye* sc : {&s.eyes[0], &s.eyes[1], &s.perf_sc}) {
+    Eye& e = *sc;
     e.wrapped.clear();  // D3D12: обвивките преди runtime-ът да унищожи ресурсите
     if (e.swapchain != XR_NULL_HANDLE) g_next.DestroySwapchain(e.swapchain);
     e.swapchain = XR_NULL_HANDLE;
@@ -767,7 +835,9 @@ int64_t PickFormat(XrSession session) {
   return 0;
 }
 
-bool CreateTarget(Session& s, int target, int32_t width, int32_t height, int64_t format, Eye& e) {
+// Swapchain на нашия слой и изображенията му като D3D11 текстури (при D3D12: обвити).
+bool CreateImages(Session& s, const char* target, int32_t width, int32_t height, int64_t format, Eye& e,
+                  std::vector<ID3D11Texture2D*>* out) {
   e.width = width;
   e.height = height;
   XrSwapchainCreateInfo ci{XR_TYPE_SWAPCHAIN_CREATE_INFO};
@@ -781,7 +851,7 @@ bool CreateTarget(Session& s, int target, int32_t width, int32_t height, int64_t
   ci.mipCount = 1;
   XrResult r = g_next.CreateSwapchain(s.handle, &ci, &e.swapchain);
   if (XR_FAILED(r)) {
-    Log("xrCreateSwapchain target %d failed (%d)", target, static_cast<int>(r));
+    Log("xrCreateSwapchain %s failed (%d)", target, static_cast<int>(r));
     return false;
   }
   uint32_t count = 0;
@@ -790,7 +860,7 @@ bool CreateTarget(Session& s, int target, int32_t width, int32_t height, int64_t
     std::vector<XrSwapchainImageD3D12KHR> images12(count, {XR_TYPE_SWAPCHAIN_IMAGE_D3D12_KHR});
     if (XR_FAILED(g_next.EnumerateSwapchainImages(e.swapchain, count, &count,
                                                   reinterpret_cast<XrSwapchainImageBaseHeader*>(images12.data())))) {
-      Log("xrEnumerateSwapchainImages (D3D12) target %d failed", target);
+      Log("xrEnumerateSwapchainImages (D3D12) %s failed", target);
       return false;
     }
     e.wrapped.clear();
@@ -803,23 +873,31 @@ bool CreateTarget(Session& s, int target, int32_t width, int32_t height, int64_t
       HRESULT hr = s.on12->CreateWrappedResource(img.texture, &rf, D3D12_RESOURCE_STATE_RENDER_TARGET,
                                                  D3D12_RESOURCE_STATE_RENDER_TARGET, IID_PPV_ARGS(&tex));
       if (FAILED(hr)) {
-        Log("CreateWrappedResource target %d failed 0x%08lx", target, static_cast<unsigned long>(hr));
+        Log("CreateWrappedResource %s failed 0x%08lx", target, static_cast<unsigned long>(hr));
         return false;
       }
       textures.push_back(tex.Get());
       e.wrapped.push_back(tex);
     }
-    return s.renderer.SetTargets(target, textures, static_cast<DXGI_FORMAT>(format), width, height);
+    *out = textures;
+    return true;
   }
   std::vector<XrSwapchainImageD3D11KHR> images(count, {XR_TYPE_SWAPCHAIN_IMAGE_D3D11_KHR});
   if (XR_FAILED(g_next.EnumerateSwapchainImages(e.swapchain, count, &count,
                                                 reinterpret_cast<XrSwapchainImageBaseHeader*>(images.data())))) {
-    Log("xrEnumerateSwapchainImages target %d failed", target);
+    Log("xrEnumerateSwapchainImages %s failed", target);
     return false;
   }
   std::vector<ID3D11Texture2D*> textures;
   for (auto& img : images) textures.push_back(img.texture);
-  return s.renderer.SetTargets(target, textures, static_cast<DXGI_FORMAT>(format), width, height);
+  *out = textures;
+  return true;
+}
+
+bool CreateTarget(Session& s, int target, int32_t width, int32_t height, int64_t format, Eye& e) {
+  std::vector<ID3D11Texture2D*> textures;
+  return CreateImages(s, target == 0 ? "left eye" : "right eye", width, height, format, e, &textures) &&
+         s.renderer.SetTargets(target, textures, static_cast<DXGI_FORMAT>(format), width, height);
 }
 
 // Качество на нашия слой (layer_quality.h, MSAA): чете се веднъж при старта, като swapchain-а.
@@ -914,6 +992,9 @@ bool InitSession(Session& s, XrSystemId system, ID3D11Device* device, bool own_d
                       static_cast<int32_t>(vcv[i].recommendedImageRectHeight), format, s.eyes[i]))
       return false;
   }
+  s.format = format;
+  device->GetImmediateContext(&s.perf_ctx);
+  LoadPerf(s);
   LoadPlacement(s);
   LoadSeat(s);
   LoadBindings(s);
@@ -948,6 +1029,7 @@ OverlayTarget OverlayTargetOf(Session& s) {
   t.min_finger_m = kMinFingerM;
   t.max_finger_m = kMaxFingerM;
   t.panel = &s.panel;
+  t.perf = &s.perf;
   t.has_saved = s.has_saved_pose;
   t.fov_edit = &s.fov_edit;
   t.fov_running = &g_crop;
@@ -1025,6 +1107,11 @@ void HandleHotkeys(Session& s, double now) {
   if (pressed(kActHandsToggle)) {
     s.hands_visible = !s.hands_visible;
     Log("hands %s", s.hands_visible ? "shown" : "hidden");
+  }
+  if (pressed(kActPerfToggle)) {
+    s.perf.on = !s.perf.on;
+    SavePerf(s);
+    Log("performance panel %s", s.perf.on ? "on" : "off");
   }
   if (pressed(kActPause)) {
     s.paused = !s.paused;
@@ -1110,6 +1197,8 @@ void HandleHotkeys(Session& s, double now) {
         Log("fov saved%s: outer %.3f inner %.3f up %.3f down %.3f (applies after the game restarts)",
             ok ? "" : " FAILED", c.outer, c.inner, c.up, c.down);
       }
+      if (ch & kOvPerfHere) s.perf_here = true;
+      if (ch & kOvPerf) SavePerf(s);
       if (ch & kOvPanel) {
         SavePanelPlace(s);
         Log("overlay panel: (%.2f, %.2f) at %.1f m, half width %.2f, opacity %.2f, timeout %.0f s", s.panel.x, s.panel.y,
@@ -1270,6 +1359,8 @@ bool RenderLayer(Session& s, XrTime time, bool wheel_on, bool hands_on, const Xr
     SavePlacement(s);
     s.seat = SeatFromHead(head);  // наместен от мястото за каране: това е и седалката
     s.seat_valid = true;
+    s.perf_seat = s.seat;
+    s.perf_seat_valid = true;
     SaveSeat(s);
     Log("wheel placed in front of the head at (%.3f, %.3f, %.3f), yaw %.1f", s.wheel.p.x, s.wheel.p.y, s.wheel.p.z, s.wheel.yaw_deg);
   }
@@ -1437,6 +1528,18 @@ XrResult XRAPI_CALL Hook_xrCreateSession(XrInstance instance, const XrSessionCre
     device = dev11.Get();
     Log("D3D12 session: drawing through D3D11On12 on the game's queue");
   }
+  if (binding12 && !binding) {
+    s->adapter = binding12->device->GetAdapterLuid();
+    s->perf_gpu.Init12(binding12->device, binding12->queue);
+  } else {
+    Microsoft::WRL::ComPtr<IDXGIDevice> dxgi;
+    Microsoft::WRL::ComPtr<IDXGIAdapter> adapter;
+    DXGI_ADAPTER_DESC desc{};
+    if (SUCCEEDED(device->QueryInterface(IID_PPV_ARGS(&dxgi))) && SUCCEEDED(dxgi->GetAdapter(&adapter)) &&
+        SUCCEEDED(adapter->GetDesc(&desc)))
+      s->adapter = desc.AdapterLuid;
+    s->perf_gpu.Init11(device);
+  }
   if (InitSession(*s, info->systemId, device, s->on12 != nullptr)) {
     g_on12 = s->on12;
     g_session = std::move(s);
@@ -1485,6 +1588,7 @@ void FollowSpaceShift(Session& s, const Pose& shift) {
     s.seat = ShiftSeat(shift, s.seat);
     SaveSeat(s);
   }
+  if (s.perf_seat_valid) s.perf_seat = ShiftSeat(shift, s.perf_seat);
   WheelPlacement saved;
   if (ReadSavedPose(&saved)) {  // по файла: може да е записан и от друго пускане
     std::ofstream f(DataPath("wheel_pose_saved.ini"), std::ios::binary | std::ios::trunc);
@@ -1542,17 +1646,197 @@ XrResult XRAPI_CALL Hook_xrPollEvent(XrInstance instance, XrEventDataBuffer* buf
   return r;
 }
 
+// --- Панелът с производителността (perf.h) ---
+
+// Викане надолу, което може да чака: времето в него не е работа на процесора за кадъра.
+template <class F>
+XrResult Blocking(F call) {
+  const double t = NowSeconds();
+  const XrResult r = call();
+  std::lock_guard<std::mutex> lock(g_clock_mutex);
+  g_clock.Blocked(NowSeconds() - t, GetCurrentThreadId());
+  return r;
+}
+
+XrResult NextEndFrame(XrSession session, const XrFrameEndInfo* info) {
+  return Blocking([&] { return g_next.EndFrame(session, info); });
+}
+
+XrResult XRAPI_CALL Hook_xrWaitFrame(XrSession session, const XrFrameWaitInfo* info, XrFrameState* state) {
+  {
+    std::lock_guard<std::mutex> lock(g_clock_mutex);
+    g_clock.WaitEnter(NowSeconds());
+  }
+  const XrResult r = g_next.WaitFrame(session, info, state);
+  if (XR_SUCCEEDED(r) && state->predictedDisplayPeriod > 0) g_period_ns = state->predictedDisplayPeriod;
+  std::lock_guard<std::mutex> lock(g_clock_mutex);
+  g_clock.WaitExit(NowSeconds(), GetCurrentThreadId());
+  return r;
+}
+
+XrResult XRAPI_CALL Hook_xrBeginFrame(XrSession session, const XrFrameBeginInfo* info) {
+  const XrResult r = Blocking([&] { return g_next.BeginFrame(session, info); });
+  if (XR_SUCCEEDED(r) && g_perf_on) {
+    std::lock_guard<std::mutex> lock(g_mutex);
+    if (g_session && g_session->handle == session) g_session->perf_gpu.Begin();
+  }
+  std::lock_guard<std::mutex> lock(g_clock_mutex);
+  g_clock.BeginExit(NowSeconds(), GetCurrentThreadId());
+  return r;
+}
+
+XrResult XRAPI_CALL Hook_xrWaitSwapchainImage(XrSwapchain sc, const XrSwapchainImageWaitInfo* info) {
+  return Blocking([&] { return g_next.WaitSwapchainImage(sc, info); });
+}
+
+// Всеки кадър, преди нашето рисуване: времената на играта към панела; пуска и спира нишката му.
+void MeasureFrame(Session& s, const XrFrameEndInfo* info, double now) {
+  float cpu = 0;
+  {
+    std::lock_guard<std::mutex> lock(g_clock_mutex);
+    cpu = g_clock.EndEnter(now);
+  }
+  const bool on = s.perf.on && !s.perf_failed;
+  if (on != s.perf_watch.Running()) {
+    if (on) {
+      s.perf_watch.Start(s.adapter, s.perf);
+    } else {
+      s.perf_watch.Stop();
+      s.perf_w = s.perf_h = 0;
+    }
+    g_perf_on = on;
+    s.perf_last_end = 0;
+  }
+  s.perf_gpu.End();
+  if (!on) return;
+  s.perf_gpu_ms.clear();
+  s.perf_gpu.Poll(&s.perf_gpu_ms);
+  for (float ms : s.perf_gpu_ms) s.perf_watch.Gpu(ms);
+
+  const int64_t period = g_period_ns;
+  PerfInfo i;
+  i.hz = period > 0 ? static_cast<float>(1e9 / static_cast<double>(period)) : 0;
+  i.d3d12 = s.on12 != nullptr;
+  i.layer_cpu_ms = static_cast<float>(s.perf_layer_cpu_ms);
+  i.layer_gpu_ms = static_cast<float>(s.renderer.LastGpuMs());
+  for (uint32_t k = 0; k < info->layerCount; ++k) {
+    if (info->layers[k]->type != XR_TYPE_COMPOSITION_LAYER_PROJECTION) continue;
+    const auto* p = reinterpret_cast<const XrCompositionLayerProjection*>(info->layers[k]);
+    if (!p->viewCount) continue;
+    i.width = static_cast<uint32_t>(p->views[0].subImage.imageRect.extent.width);
+    i.height = static_cast<uint32_t>(p->views[0].subImage.imageRect.extent.height);
+    break;
+  }
+  if (s.perf_last_end > 0) {
+    PerfFrame f;
+    f.interval_ms = static_cast<float>((now - s.perf_last_end) * 1000.0);
+    f.cpu_ms = cpu;
+    if (period > 0 && s.perf_last_display > 0 && info->displayTime > s.perf_last_display)
+      f.periods = static_cast<int>((info->displayTime - s.perf_last_display + period / 2) / period);
+    s.perf_watch.Frame(f, i);
+  }
+  s.perf_last_end = now;
+  s.perf_last_display = info->displayTime;
+}
+
+// Новата картина в swapchain-а; false = провал (панелът се спира до края на сесията).
+bool UploadPerfImage(Session& s, const PerfImage& img) {
+  if (s.perf_sc.swapchain == XR_NULL_HANDLE) {
+    if (!CreateImages(s, "performance panel", kPerfImageWidth, kPerfImageMaxHeight, s.format, s.perf_sc, &s.perf_images))
+      return false;
+    Log("performance panel: %dx%d, %zu images", kPerfImageWidth, kPerfImageMaxHeight, s.perf_images.size());
+  }
+  uint32_t index = 0;
+  XrSwapchainImageAcquireInfo ai{XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO};
+  XrSwapchainImageWaitInfo wi{XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO};
+  wi.timeout = 100'000'000;
+  if (XR_FAILED(g_next.AcquireSwapchainImage(s.perf_sc.swapchain, &ai, &index)) || index >= s.perf_images.size() ||
+      g_next.WaitSwapchainImage(s.perf_sc.swapchain, &wi) != XR_SUCCESS)
+    return false;
+  ID3D11Resource* tex = s.perf_images[index];
+  const D3D11_BOX box{0, 0, 0, static_cast<UINT>(img.width), static_cast<UINT>(img.height), 1};
+  std::vector<uint8_t> bgra;
+  const uint8_t* data = img.rgba.data();
+  if (s.format == DXGI_FORMAT_B8G8R8A8_UNORM_SRGB) {
+    bgra = img.rgba;
+    for (size_t p = 0; p + 3 < bgra.size(); p += 4) std::swap(bgra[p], bgra[p + 2]);
+    data = bgra.data();
+  }
+  if (s.on12) s.on12->AcquireWrappedResources(&tex, 1);
+  s.perf_ctx->UpdateSubresource(tex, 0, &box, data, static_cast<UINT>(img.width) * 4, 0);
+  if (s.on12) {
+    s.on12->ReleaseWrappedResources(&tex, 1);
+    s.on12_ctx->Flush();
+  }
+  XrSwapchainImageReleaseInfo ri{XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
+  if (XR_FAILED(g_next.ReleaseSwapchainImage(s.perf_sc.swapchain, &ri))) return false;
+  s.perf_w = img.width;
+  s.perf_h = img.height;
+  return true;
+}
+
+// Къде седи човекът, за закачения в кокпита панел. Седалката от предишно пускане може да е остаряла (очилата са
+// сменили пространството): ако главата е далеч от нея, за седалка се взима сегашното място на главата.
+bool PerfSeat(Session& s, XrTime time) {
+  if (s.perf_seat_valid) return true;
+  Pose head;
+  if (!LocateHead(s, time, &head) || (head.p.x == 0 && head.p.y == 0 && head.p.z == 0)) return false;
+  const SeatFrame here = SeatFromHead(head);
+  float dp = 0, dr = 0;
+  PoseDelta(SeatPose(here), SeatPose(s.seat), &dp, &dr);
+  s.perf_seat = s.seat_valid && dp < 0.6f && dr < 60.0f ? s.seat : here;
+  return s.perf_seat_valid = true;
+}
+
+// Слоят на панела за този кадър; false = няма какво да се покаже.
+bool PerfQuad(Session& s, XrTime time, XrCompositionLayerQuad* q) {
+  if (!s.perf_watch.Running()) return false;
+  PerfImage img;
+  if (s.perf_watch.TakeImage(&img) && !UploadPerfImage(s, img)) {
+    Log("performance panel: cannot update its image, off for this session");
+    s.perf_failed = true;
+    return false;
+  }
+  if (!s.perf_w) return false;
+  if (s.perf_here) {
+    Pose head;
+    if (PerfSeat(s, time) && LocateHead(s, time, &head)) {
+      PlacePerfWhereLooking(&s.perf, SeatPose(s.perf_seat), head);
+      s.perf_here = false;
+      SavePerf(s);
+      Log("performance panel placed where you look: %.1f deg right, %.1f deg up, %.2f m", s.perf.cockpit_side,
+          s.perf.cockpit_up, s.perf.distance_m);
+    }
+  }
+  const bool head_fixed = s.perf.head && s.view_space != XR_NULL_HANDLE;
+  if (!head_fixed && !PerfSeat(s, time)) return false;
+  Pose pose = PerfLocalPose(s.perf);
+  if (!head_fixed) pose = ComposePose(SeatPose(s.perf_seat), pose);
+  const float w = PerfWidthM(s.perf);
+  *q = {XR_TYPE_COMPOSITION_LAYER_QUAD};
+  q->layerFlags = XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;
+  q->space = head_fixed ? s.view_space : s.space;
+  q->eyeVisibility = XR_EYE_VISIBILITY_BOTH;
+  q->subImage.swapchain = s.perf_sc.swapchain;
+  q->subImage.imageRect = {{0, 0}, {s.perf_w, s.perf_h}};
+  q->pose = ToXrPose(pose);
+  q->size = {w, w * static_cast<float>(s.perf_h) / static_cast<float>(s.perf_w)};
+  return true;
+}
+
 XrResult XRAPI_CALL Hook_xrEndFrame(XrSession session, const XrFrameEndInfo* info) {
+  const double entered = NowSeconds();
   std::lock_guard<std::mutex> lock(g_mutex);
   Session* s = g_session.get();
   if (!s || s->handle != session || s->failed || info->layerCount + 1 > s->max_layers)
-    return g_next.EndFrame(session, info);
+    return NextEndFrame(session, info);
 
   double now = NowSeconds();
+  MeasureFrame(*s, info, entered);
   WatchSpaces(*s, info->displayTime);
   HandleHotkeys(*s, now);
   UpdateGestures(*s, info->displayTime);
-  if (s->paused) return g_next.EndFrame(session, info);  // пауза: кадърът на играта точно както е
+  if (s->paused) return NextEndFrame(session, info);  // пауза: кадърът на играта точно както е
   WatchFiles(*s);
   UpdateStudio(*s, now);
   if (s->frames % 900 == 0) {
@@ -1567,6 +1851,12 @@ XrResult XRAPI_CALL Hook_xrEndFrame(XrSession session, const XrFrameEndInfo* inf
         static_cast<unsigned long long>(g_app_hand_calls.load()),
         static_cast<unsigned long long>(g_app_hand_active.load()));
     LogLayerCost(*s, s->frames ? "last 900 frames" : nullptr);
+    if (s->perf_watch.Running() && s->frames) {
+      const PerfNumbers n = s->perf_watch.Numbers();
+      Log("performance: %.1f fps, 1%% low %.1f, %.0f Hz%s, CPU %.1f ms, GPU %.1f ms, dropped %d in 30 s, GPU load %.0f %%, "
+          "busiest core %.0f %%, video memory %.1f of %.1f GB", n.fps, n.low, n.hz, n.half_rate ? " (half rate)" : "",
+          n.cpu_ms, n.gpu_ms, n.dropped, n.gpu_load, n.cpu_core, n.vram_used_gb, n.vram_total_gb);
+    }
   }
   ++s->frames;
 
@@ -1678,20 +1968,36 @@ XrResult XRAPI_CALL Hook_xrEndFrame(XrSession session, const XrFrameEndInfo* inf
     s->cpu_max_ms = (std::max)(s->cpu_max_ms, ms);
     ++s->cpu_frames;
   }
-  if (!ours && !app_changed) return g_next.EndFrame(session, info);
+  if (!ours) s->renderer.ClearLastGpuMs();
+  XrCompositionLayerQuad perf_quad;
+  // играта не праща нищо (зареждане): и панелът чака; +2 = нашият слой и панелът
+  const bool perf = info->layerCount > 0 && info->layerCount + 2 <= s->max_layers &&
+                    PerfQuad(*s, info->displayTime, &perf_quad);
+  s->perf_layer_cpu_ms += 0.05 * ((NowSeconds() - now) * 1000.0 - s->perf_layer_cpu_ms);
+  if (!ours && !app_changed && !perf) return NextEndFrame(session, info);
 
   if (ours && games)
     layers[app_proj_index] = reinterpret_cast<const XrCompositionLayerBaseHeader*>(&layer);  // вместо играта
   else if (ours)
     layers.push_back(reinterpret_cast<const XrCompositionLayerBaseHeader*>(&layer));
+  if (perf) layers.push_back(reinterpret_cast<const XrCompositionLayerBaseHeader*>(&perf_quad));  // най-отгоре
   XrFrameEndInfo modified = *info;
   modified.layerCount = static_cast<uint32_t>(layers.size());
   modified.layers = layers.data();
 
-  XrResult r = g_next.EndFrame(session, &modified);
+  XrResult r = NextEndFrame(session, &modified);
+  if (XR_FAILED(r) && perf) {  // първо без панела: воланът да остане
+    --modified.layerCount;
+    const XrResult without = NextEndFrame(session, &modified);
+    if (XR_SUCCEEDED(without)) {
+      Log("xrEndFrame rejected the performance panel (%d): off for this session", static_cast<int>(r));
+      s->perf_failed = true;
+      return without;
+    }
+  }
   if (XR_FAILED(r)) {
     // Ако без нашия слой минава, виновен е нашият: изключваме го до края на сесията.
-    XrResult plain = g_next.EndFrame(session, info);
+    XrResult plain = NextEndFrame(session, info);
     if (XR_SUCCEEDED(plain)) {
       Log("xrEndFrame rejected our layer (%d); disabling", static_cast<int>(r));
       s->failed = true;
@@ -2348,6 +2654,9 @@ XrResult XRAPI_CALL Layer_xrGetInstanceProcAddr(XrInstance instance, const char*
     if (n == "xrCreateSession") *fn = reinterpret_cast<PFN_xrVoidFunction>(&Hook_xrCreateSession);
     else if (n == "xrDestroySession") *fn = reinterpret_cast<PFN_xrVoidFunction>(&Hook_xrDestroySession);
     else if (n == "xrEndFrame") *fn = reinterpret_cast<PFN_xrVoidFunction>(&Hook_xrEndFrame);
+    else if (n == "xrWaitFrame" && g_next.WaitFrame) *fn = reinterpret_cast<PFN_xrVoidFunction>(&Hook_xrWaitFrame);
+    else if (n == "xrBeginFrame" && g_next.BeginFrame) *fn = reinterpret_cast<PFN_xrVoidFunction>(&Hook_xrBeginFrame);
+    else if (n == "xrWaitSwapchainImage") *fn = reinterpret_cast<PFN_xrVoidFunction>(&Hook_xrWaitSwapchainImage);
     else if (n == "xrPollEvent" && g_next.PollEvent) *fn = reinterpret_cast<PFN_xrVoidFunction>(&Hook_xrPollEvent);
     else if (n == "xrDestroyInstance") *fn = reinterpret_cast<PFN_xrVoidFunction>(&Hook_xrDestroyInstance);
     else if (n == "xrLocateViews") *fn = reinterpret_cast<PFN_xrVoidFunction>(&Hook_xrLocateViews);

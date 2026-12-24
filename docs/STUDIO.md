@@ -121,10 +121,17 @@ PRacingXR“** най-горе в Studio: копира DLL-а в `%LOCALAPPDATA%
 | `fov.ini` | Studio (раздел Поле) и overlay-ът (таб View, Save) | слоят, при старта на играта; Studio, сам |
 | `layer.ini` | Studio (Качество на слоя) | слоят, при старта на играта |
 | `bindings.ini` | Studio (Клавиши и бутони) | слоят, презарежда сам |
+| `perf.ini` | Studio (Image & performance) и играта (Ctrl+Alt+F, табовете Stats и Stats list) | и двамата, презареждат сами |
 | `display_fov.ini` | слоят (полето на очилата) | Studio (градуси и резолюция в раздел Поле) |
 | `wheel_pose_saved.ini`, `overlay.ini`, `seat.ini`, `fov_state.ini` | слоят (Save, overlay-ът, Recenter, кой реже полето) | слоят; `fov_state` и Studio |
 | `gaze.ini` | Studio | слоят |
 | `layer.log` | слоят | Studio показва последния ред долу |
+
+Панелът с производителността (24.12, `perf.h`, `perf_watch.cpp`): отделен quad слой 512 px, рисува се от своя нишка
+два пъти в секунда (на кадър само се подава). CPU времето е от куките на xrWaitFrame/xrBeginFrame/xrEndFrame без
+чакането в runtime-а; GPU времето е от отметки в опашката на играта, ограничено до това, което Windows отчита, че
+картата е работила за процеса (`GPU Engine`). NVIDIA: `nvml.dll`; без него (`PRACING_NO_NVML=1` за проба): само
+натоварване и памет. AMD с температура и ватове, HWiNFO и VectorXR: по-късно.
 
 Файловете с настройки са INI (17.12; до тогава `.txt`): секция `[име]` и редове `ключ = стойност`, напр. `layer.ini`:
 `[layer]`, `msaa = 1`, `edge = 1`, `key = 0 0 180`, `hide_hands = 1`. Коментари с `;`. Стари `.txt` се пренасят сами

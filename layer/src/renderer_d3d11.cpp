@@ -826,6 +826,7 @@ void D3D11Renderer::PollGpuTimers() {
     if (dj.Disjoint || dj.Frequency == 0 || b < a) continue;
     double ms = static_cast<double>(b - a) * 1000.0 / static_cast<double>(dj.Frequency);
     gpu_sum_ms_ += ms;
+    gpu_last_ms_ = ms;
     gpu_max_ms_ = (std::max)(gpu_max_ms_, ms);
     ++gpu_frames_;
   }

@@ -21,6 +21,11 @@
 //   appinput [touch]  -> като игра с действия: свой набор (по желание с връзка за touch контролера), закача го през
 //                        слоя и после всеки frame вика xrSyncActions през слоя; печата
 //                        "appinput attach=.. sets=.. touch_bindings=.." (какво е стигнало до runtime-а)
+//   frames <n> <cpu_ms> <period_ms> [skip] [gpu] -> n кадъра като игра: xrWaitFrame (до следващия „vsync“), xrBeginFrame,
+//                        cpu_ms работа, xrEndFrame; skip = през колко опреснявания (2 = половин честота),
+//                        gpu = копия на текстура 4096x4096 (работа за картата). Печата
+//                        "quad=<none|view|room> pos=x,y,z normal=x,y,z size=w,h image=WxH" (панелът, perf.h)
+//   dumpquad <файл.ppm> -> картината на панела; "quadpixel x y" -> цветът ѝ в точка
 //   quit              -> затваря сесията и инстанцията, печата "bye"
 // HARNESS_D3D12=1 (16.12): играта е D3D12 (като AC EVO): XR_KHR_D3D12_enable, D3D12 устройство и опашка в сесията,
 // swapchain-ите са D3D12 ресурси. Стендът сам ги чете/пише през свой D3D11On12 (същите команди и проверки).
@@ -112,6 +117,9 @@ struct Captured {
   XrSwapchain swapchain = XR_NULL_HANDLE;
   XrPosef pose{};
   XrFovf fov{};
+  bool quad = false;  // панелът с производителността, над нашия слой
+  bool quad_view = false;
+  XrCompositionLayerQuad quad_layer{};
   unsigned long long app_flags = 0;  // флаговете на първия слой (на играта), както ги вижда runtime-ът
 } g_last;
 
@@ -394,6 +402,30 @@ XrResult XRAPI_CALL Rt_ReleaseSwapchainImage(XrSwapchain sc, const XrSwapchainIm
   f.released = f.acquired;
   return XR_SUCCESS;
 }
+bool g_reject_quad = false;  // HARNESS_NO_QUAD=1: runtime, който не приема quad слоеве
+double g_period_s = 1.0 / 90;
+int g_skip = 1;
+double NowS() {
+  LARGE_INTEGER f, c;
+  QueryPerformanceFrequency(&f);
+  QueryPerformanceCounter(&c);
+  return static_cast<double>(c.QuadPart) / static_cast<double>(f.QuadPart);
+}
+// Като runtime: връща се на следващия „vsync“ (точно: Sleep закъснява с до 15 ms), с очакваното време на показване
+XrResult XRAPI_CALL Rt_WaitFrame(XrSession, const XrFrameWaitInfo*, XrFrameState* st) {
+  static double last = 0;
+  const double step = g_period_s * g_skip, now = NowS();
+  double next = last + step;
+  if (last <= 0) next = now + step;
+  while (next < now) next += step;
+  while (NowS() < next) YieldProcessor();
+  last = next;
+  st->predictedDisplayPeriod = static_cast<XrDuration>(g_period_s * 1e9);
+  st->predictedDisplayTime = static_cast<XrTime>(next * 1e9);
+  st->shouldRender = XR_TRUE;
+  return XR_SUCCESS;
+}
+XrResult XRAPI_CALL Rt_BeginFrame(XrSession, const XrFrameBeginInfo*) { return XR_SUCCESS; }
 XrResult XRAPI_CALL Rt_EndFrame(XrSession, const XrFrameEndInfo* info) {
   g_last = Captured{};
   g_last.layer_count = info->layerCount;
@@ -401,6 +433,19 @@ XrResult XRAPI_CALL Rt_EndFrame(XrSession, const XrFrameEndInfo* info) {
   if (info->layers[0]->type == XR_TYPE_COMPOSITION_LAYER_PROJECTION)
     g_last.app_flags = reinterpret_cast<const XrCompositionLayerProjection*>(info->layers[0])->layerFlags;
   const auto* last = info->layers[info->layerCount - 1];
+  if (last->type == XR_TYPE_COMPOSITION_LAYER_QUAD) {
+    g_last.quad_layer = *reinterpret_cast<const XrCompositionLayerQuad*>(last);
+    const auto it = g_swapchains.find(reinterpret_cast<uint64_t>(g_last.quad_layer.subImage.swapchain));
+    const XrRect2Di& rc = g_last.quad_layer.subImage.imageRect;
+    if (g_reject_quad || it == g_swapchains.end() || rc.extent.width > it->second.width ||
+        rc.extent.height > it->second.height)
+      return XR_ERROR_LAYER_INVALID;
+    g_last.quad = true;
+    g_last.quad_view = std::find(g_view_spaces.begin(), g_view_spaces.end(),
+                                 reinterpret_cast<uint64_t>(g_last.quad_layer.space)) != g_view_spaces.end();
+    if (info->layerCount == 1) return XR_SUCCESS;
+    last = info->layers[info->layerCount - 2];
+  }
   if (last->type == XR_TYPE_COMPOSITION_LAYER_PROJECTION) {
     const auto* proj = reinterpret_cast<const XrCompositionLayerProjection*>(last);
     if (proj->viewCount == 2 && g_swapchains.count(reinterpret_cast<uint64_t>(proj->views[0].subImage.swapchain))) {
@@ -451,6 +496,7 @@ XrResult XRAPI_CALL Rt_GetInstanceProcAddr(XrInstance, const char* name, PFN_xrV
       FN(LocateViews),            FN(EnumerateViewConfigurationViews), FN(EnumerateSwapchainFormats),
       FN(CreateSwapchain),        FN(DestroySwapchain),        FN(EnumerateSwapchainImages),
       FN(AcquireSwapchainImage),  FN(WaitSwapchainImage),      FN(ReleaseSwapchainImage),
+      FN(WaitFrame),              FN(BeginFrame),
       FN(EndFrame),               FN(GetInstanceProcAddr),     FN(CreateHandTrackerEXT),
       FN(DestroyHandTrackerEXT),  FN(LocateHandJointsEXT),     FN(StringToPath),
       FN(PathToString),           FN(SuggestInteractionProfileBindings), FN(CreateActionSpace),
@@ -576,6 +622,12 @@ int Fail(const char* what) {
 int main(int argc, char** argv) {
   if (argc < 2) return Fail("usage: layer_harness <XR_APILAYER_PRACINGLAB.dll>");
   LoadEyeFov();
+  {
+    char* env = nullptr;
+    size_t len = 0;
+    g_reject_quad = _dupenv_s(&env, &len, "HARNESS_NO_QUAD") == 0 && env && env[0] == '1';
+    std::free(env);
+  }
 
   D3D_FEATURE_LEVEL fl = D3D_FEATURE_LEVEL_11_0;
   {
@@ -918,6 +970,64 @@ int main(int argc, char** argv) {
       std::string path;
       in >> path;
       std::puts(g_last.ours && DumpEye(g_last.swapchain, path) ? "ok" : "error dump");
+    } else if (cmd == "dumpquad") {
+      std::string path;
+      in >> path;
+      std::puts(g_last.quad && DumpEye(g_last.quad_layer.subImage.swapchain, path) ? "ok" : "error dumpquad");
+    } else if (cmd == "quadpixel") {
+      int x = 0, y = 0;
+      uint8_t c[4] = {};
+      in >> x >> y;
+      if (g_last.quad && ReadPixel(g_last.quad_layer.subImage.swapchain, x, y, c))
+        std::printf("%u,%u,%u,%u\n", c[0], c[1], c[2], c[3]);
+      else
+        std::puts("error quadpixel");
+    } else if (cmd == "frames") {
+      int n = 0;
+      double cpu_ms = 0, period_ms = 11.1;
+      g_skip = 1;
+      in >> n >> cpu_ms >> period_ms;
+      if (!(in >> g_skip)) g_skip = 1;
+      int gpu = 0;
+      if (!(in >> gpu)) gpu = 0;
+      ComPtr<ID3D11Texture2D> big[2];
+      if (gpu) {
+        D3D11_TEXTURE2D_DESC td{4096, 4096, 1, 1, DXGI_FORMAT_R8G8B8A8_UNORM, {1, 0}, D3D11_USAGE_DEFAULT,
+                                D3D11_BIND_RENDER_TARGET, 0, 0};
+        for (auto& b : big) g_device->CreateTexture2D(&td, nullptr, &b);
+      }
+      g_period_s = period_ms / 1000;
+      auto wait_frame = reinterpret_cast<PFN_xrWaitFrame>(get("xrWaitFrame"));
+      auto begin_frame = reinterpret_cast<PFN_xrBeginFrame>(get("xrBeginFrame"));
+      XrResult r = XR_SUCCESS;
+      for (int i = 0; i < n && XR_SUCCEEDED(r); ++i) {
+        XrFrameState st{XR_TYPE_FRAME_STATE};
+        r = wait_frame(session, nullptr, &st);
+        if (XR_SUCCEEDED(r)) r = begin_frame(session, nullptr);
+        const double until = NowS() + cpu_ms / 1000;
+        for (int k = 0; k < gpu; ++k) g_ctx->CopyResource(big[k & 1].Get(), big[1 - (k & 1)].Get());
+        g_ctx->Flush();
+        while (NowS() < until) YieldProcessor();
+        XrFrameEndInfo fei{XR_TYPE_FRAME_END_INFO};
+        fei.displayTime = time = st.predictedDisplayTime;
+        fei.environmentBlendMode = XR_ENVIRONMENT_BLEND_MODE_OPAQUE;
+        fei.layerCount = 1;
+        fei.layers = app_layers;
+        if (XR_SUCCEEDED(r)) r = end_frame(session, &fei);
+      }
+      if (XR_FAILED(r)) {
+        std::printf("error frames %d\n", static_cast<int>(r));
+      } else if (!g_last.quad) {
+        std::printf("quad=none ours=%d\n", g_last.ours ? 1 : 0);
+      } else {
+        const XrCompositionLayerQuad& q = g_last.quad_layer;
+        const Vec3 nrm = Rotate({q.pose.orientation.x, q.pose.orientation.y, q.pose.orientation.z, q.pose.orientation.w},
+                                {0, 0, 1});
+        std::printf("quad=%s ours=%d pos=%.4f,%.4f,%.4f normal=%.4f,%.4f,%.4f size=%.4f,%.4f image=%dx%d\n",
+                    g_last.quad_view ? "view" : "room", g_last.ours ? 1 : 0, q.pose.position.x, q.pose.position.y,
+                    q.pose.position.z, nrm.x, nrm.y, nrm.z, q.size.width, q.size.height,
+                    q.subImage.imageRect.extent.width, q.subImage.imageRect.extent.height);
+      }
     } else if (cmd == "hand" || cmd == "joint") {
       std::string side;
       in >> side;

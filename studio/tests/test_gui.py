@@ -297,7 +297,8 @@ def test_bindings_tab_keys_and_buttons(window):
     assert tab.key_buttons["wheel_toggle"].text() == "Ctrl+Alt+M"
     # 16.12: стрелките на overlay-а не са в списъка (клавишите им остават), махнатите действия ги няма
     assert set(tab.key_buttons) == set(bindings.NAMES) - bindings.HIDDEN
-    assert list(tab.key_buttons) == ["wheel_toggle", "overlay", "hands_toggle", "pause", "recenter"]
+    # 24.12: + perf_toggle (панелът с производителността)
+    assert list(tab.key_buttons) == ["wheel_toggle", "overlay", "hands_toggle", "pause", "recenter", "perf_toggle"]
     assert not settings.bindings_path().exists()  # само отварянето не пише
     # клавиш: пише bindings.ini, който слоят чете
     tab.set_key("pause", "F9")
@@ -743,3 +744,35 @@ def test_about_coffee_button_opens_kofi(window, monkeypatch):
     root = Path(__file__).resolve().parents[2]
     assert "ko_fi: pracinglab" in (root / ".github" / "FUNDING.yml").read_text(encoding="utf-8")
     assert gui.KOFI in (root / "README.md").read_text(encoding="utf-8")
+
+
+def test_performance_card_writes_and_follows_the_file(window):
+    # 24.12: картата „Performance in the game“: изглед, отметки, двете места поотделно; промяна от overlay-а в играта
+    # се вижда, а чакащ запис от Studio не се губи
+    from pracing_mr import perf
+    c, path = window.perf_card, settings.perf_path()
+    assert not path.exists() and not c.on_check.isChecked() and c.view_combo.currentText() == "Medium"
+    assert "Ctrl+Alt+F" in c.hint.text()
+    c.on_check.setChecked(True)
+    c.on_view(2)
+    assert all(b.isChecked() for b in c.checks.values())
+    c.checks["gpu_power"].setChecked(False)
+    assert c.view_combo.currentText() == "Custom"
+    c.side_spin.setValue(-40)
+    c.where_combo.setCurrentIndex(1)
+    assert c.side_spin.value() == 12 and c.side_spin.maximum() == perf.HEAD_SIDE[1]
+    c.side_spin.setValue(20)
+    c.save()
+    p = perf.load(path)
+    assert p.on and p.head and p.cockpit[0] == -40 and p.head_at[0] == 20
+    assert p.show == perf.FULL - {"gpu_power"}
+
+    p.head, p.on, p.cockpit = False, False, (15.0, 5.0)      # играта е записала
+    perf.save(p, path)
+    window.slow_tick()
+    assert not c.on_check.isChecked() and c.side_spin.value() == 15 and c.up_spin.value() == 5
+    assert not c.save_timer.isActive()                      # прочетеното не се записва обратно
+    c.width_spin.setValue(25)                               # чака запис; междувременно файлът е сменен
+    perf.save(perf.Perf(), path)
+    window.slow_tick()
+    assert c.width_spin.value() == 25

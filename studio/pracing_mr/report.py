@@ -27,7 +27,7 @@ LOG_FILES = ("layer.log", "layer.prev.log")
 # 20.12: сайтът приема до толкова файла (pracinglab-site, worker/api.js MAX_FILES); при 10 пълният доклад (11) падаше
 SITE_MAX_FILES = 20
 SETTINGS_FILES = ("layer.ini", "fov.ini", "display_fov.ini", "hands.ini", "gaze.ini", "overlay.ini", "bindings.ini",
-                  "seat.ini", "wheel_pose.ini")
+                  "seat.ini", "wheel_pose.ini", "perf.ini")
 
 
 KEY_ENV = "PRACING_REPORT_KEY"   # билдът го пише в _build_key.py; при пускане от кода - тази променлива

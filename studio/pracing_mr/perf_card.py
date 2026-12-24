@@ -1,0 +1,157 @@
+"""Картата „Performance in the game“ в Image & performance (24.12): кои редове показва панелът и къде стои (perf.py).
+
+Всичко важи веднага, и в пуснатата игра. Overlay-ът в играта пише същия файл: sync_from_file го взима обратно.
+"""
+from __future__ import annotations
+
+from PySide6.QtCore import QTimer
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QDoubleSpinBox, QFormLayout, QGridLayout, QLabel, QVBoxLayout,
+                               QWidget)
+
+from . import perf, settings, theme
+
+
+class PerfCard(theme.Card):
+    def __init__(self):
+        super().__init__("Performance in the game (fps, CPU, GPU)")
+        self._loading = True
+        self._stamp = None
+        self.p = perf.Perf()
+        self.on_check = QCheckBox("Show it in the game")
+        self.on_check.toggled.connect(self.changed)
+        self.body.addWidget(self.on_check)
+        self.hint = theme.hint("")
+        self.body.addWidget(self.hint)
+
+        f = QFormLayout()
+        f.setVerticalSpacing(10)
+        self.body.addLayout(f)
+        self.view_combo = QComboBox()
+        self.view_combo.addItems([name for name, _items in perf.VIEWS] + ["Custom"])
+        self.view_combo.activated.connect(self.on_view)
+        f.addRow("Shows", self.view_combo)
+        self.where_combo = QComboBox()
+        self.where_combo.addItem("the cockpit (turn away and it is gone)", False)
+        self.where_combo.addItem("my view (turns with my head)", True)
+        self.where_combo.currentIndexChanged.connect(self.on_where)
+        f.addRow("Stays in", self.where_combo)
+
+        def spin(limits, step, suffix, decimals=1):
+            s = QDoubleSpinBox(minimum=limits[0], maximum=limits[1], singleStep=step, decimals=decimals, suffix=suffix)
+            s.valueChanged.connect(self.changed)
+            return s
+
+        self.side_spin = spin(perf.COCKPIT_SIDE, 1, "°")
+        self.up_spin = spin(perf.COCKPIT_UP, 1, "°")
+        self.distance_spin = spin(perf.DISTANCE, 0.05, " m", 2)
+        self.width_spin = spin(perf.WIDTH, 1, "°")
+        self.opacity_spin = spin((0, 100), 5, " %", 0)
+        f.addRow("Left (−) / right (+)", self.side_spin)
+        f.addRow("Down (−) / up (+)", self.up_spin)
+        f.addRow("Distance", self.distance_spin)
+        f.addRow("Size", self.width_spin)
+        f.addRow("Background", self.opacity_spin)
+
+        rows = QWidget()
+        g = QGridLayout(rows)
+        g.setContentsMargins(0, 6, 0, 0)
+        g.setHorizontalSpacing(18)
+        self.checks: dict[str, QCheckBox] = {}
+        for col, group in enumerate(("Frames", "CPU", "GPU")):
+            v = QVBoxLayout()
+            v.setSpacing(2)
+            v.addWidget(theme.caption(group))
+            for name, label, where in perf.ITEMS:
+                if where != group:
+                    continue
+                short = label.removeprefix(group + " ") if group != "Frames" else label
+                c = QCheckBox(short[:1].upper() + short[1:])
+                c.toggled.connect(self.changed)
+                self.checks[name] = c
+                v.addWidget(c)
+            v.addStretch(1)
+            g.addLayout(v, 0, col)
+        self.body.addWidget(rows)
+        note = QLabel("GPU temperature, power and clock: NVIDIA cards only for now.")
+        self.body.addWidget(theme.role(note, "hint"))
+
+        self.save_timer = QTimer(self, singleShot=True, interval=150)   # не на всяко щракване
+        self.save_timer.timeout.connect(self.save)
+        self.sync_from_file()
+
+    def set_key(self, key: str) -> None:
+        self.hint.setText(f"In the game: {key} shows and hides it; the overlay's Stats tab moves it, also to where you "
+                          "look.")
+
+    # --- настройки <-> контроли ---
+
+    @staticmethod
+    def file_stamp():
+        try:
+            return settings.perf_path().read_bytes()
+        except OSError:
+            return None
+
+    def sync_from_file(self) -> None:
+        self._stamp = self.file_stamp()
+        self.p = perf.load(settings.perf_path()) or perf.Perf()
+        self._show()
+
+    def poll_file(self) -> None:
+        """Overlay-ът в играта е сменил нещо. Докато чака наш запис, не се чете (би върнало старото)."""
+        if not self.save_timer.isActive() and self.file_stamp() != self._stamp:
+            self.sync_from_file()
+
+    def _show(self) -> None:
+        p, self._loading = self.p, True
+        self.on_check.setChecked(p.on)
+        self.view_combo.setCurrentText(perf.view_name(p.show))
+        self.where_combo.setCurrentIndex(1 if p.head else 0)
+        side, up = (perf.HEAD_SIDE, perf.HEAD_UP) if p.head else (perf.COCKPIT_SIDE, perf.COCKPIT_UP)
+        self.side_spin.setRange(*side)
+        self.up_spin.setRange(*up)
+        at = p.head_at if p.head else p.cockpit
+        self.side_spin.setValue(at[0])
+        self.up_spin.setValue(at[1])
+        self.distance_spin.setValue(p.distance_m)
+        self.width_spin.setValue(p.width_deg)
+        self.opacity_spin.setValue(round(p.opacity * 100))
+        for name, c in self.checks.items():
+            c.setChecked(name in p.show)
+        self._loading = False
+
+    def on_view(self, i: int) -> None:
+        if i < len(perf.VIEWS):
+            self.p.show = perf.VIEWS[i][1]
+            self._show()
+            self.save_timer.start()
+        else:
+            self._show()   # „Custom“ не е избор: става сам от отметките
+
+    def on_where(self, *_args) -> None:
+        if not self._loading:
+            self.p.head = self.where_combo.currentData()   # двете места са отделни
+            self._show()
+            self.save_timer.start()
+
+    def changed(self, *_args) -> None:
+        if self._loading:
+            return
+        p = self.p
+        p.on = self.on_check.isChecked()
+        at = (self.side_spin.value(), self.up_spin.value())
+        if p.head:
+            p.head_at = at
+        else:
+            p.cockpit = at
+        p.distance_m = self.distance_spin.value()
+        p.width_deg = self.width_spin.value()
+        p.opacity = self.opacity_spin.value() / 100
+        p.show = frozenset(n for n, c in self.checks.items() if c.isChecked())
+        self.view_combo.setCurrentText(perf.view_name(p.show))
+        self.save_timer.start()
+
+    def save(self) -> None:
+        self.save_timer.stop()
+        perf.save(self.p, settings.perf_path())
+        self._stamp = self.file_stamp()
