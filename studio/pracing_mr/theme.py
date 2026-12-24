@@ -45,8 +45,6 @@ QLabel#cardTitle {{ font-size: 14px; font-weight: 600; }}
 QFrame[role="card"] {{ background: {PANEL}; border: 1px solid {LINE}; border-radius: 12px; }}
 QFrame[role="card"] QLabel {{ background: transparent; }}
 QFrame#layerCard {{ background: {RAISED}; border: 1px solid #2A2F37; border-radius: 10px; }}
-QFrame#consentBar {{ background: {PANEL}; border-bottom: 1px solid {LINE}; }}
-QFrame#consentBar QLabel {{ background: transparent; color: {TEXT_2}; }}
 QFrame#layerCard QLabel {{ background: transparent; }}
 
 QPushButton {{ background: {RAISED}; border: 1px solid {LINE_STRONG}; border-radius: 8px; padding: 8px 14px;

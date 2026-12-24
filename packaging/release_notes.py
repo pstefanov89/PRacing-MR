@@ -9,6 +9,9 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+# SignPath Foundation: the download pages link to the code signing policy. Not a "- " line: Studio does not show it.
+FOOTER = ("[Code signing policy](https://github.com/pstefanov89/PRacing-MR#code-signing-policy) | "
+          "[Privacy](https://github.com/pstefanov89/PRacing-MR#privacy)")
 
 
 def section(text: str, version: str) -> list[str]:
@@ -30,7 +33,7 @@ def main(argv: list[str]) -> int:
     if not lines:
         print(f"CHANGELOG.md has no lines for {version}: add a '## {version}' section", file=sys.stderr)
         return 1
-    sys.stdout.write("\n".join(lines) + "\n")
+    sys.stdout.write("\n".join(lines) + "\n\n" + FOOTER + "\n")
     return 0
 
 
