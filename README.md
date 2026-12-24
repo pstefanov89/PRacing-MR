@@ -45,7 +45,7 @@ and pedals, and a test drive cockpit to set everything up without a game.
 3. **Cockpit view → Wheel → Input:** choose your wheel base and its steering axis, and set lock-to-lock as on the
    base.
 4. **Cockpit view → Wheel → Model:** choose your wheel's 3D file, set its outer diameter and check the preview.
-   Then press **Save to game**.
+   Then press **Save to game**. No model of your wheel? See [below](#no-model-of-your-wheel).
 5. In **Virtual Desktop**:
    - turn on passthrough with the **chroma key** colour R 128, G 0, B 128;
    - keep the key tolerance (Similarity) low, about 15–20 %. If a thin line of the key colour shows around the wheel
@@ -83,6 +83,11 @@ Studio tells you when a new version is out: **New version ...** at the top. Clic
 ([CHANGELOG.md](CHANGELOG.md)), then **Update now**: Studio downloads the new version with a progress bar, installs
 it (Windows asks for permission) and starts again. Your settings and wheel model stay. **Later** changes nothing.
 The portable version has **Download** instead, which opens the download page.
+
+## No model of your wheel?
+
+Write to info@pracinglab.com or open an [issue](https://github.com/pstefanov89/PRacing-MR/issues) (that one is public),
+and I'll see if I can help. Tell me the make and model of the wheel.
 
 ## Uninstall
 
@@ -147,12 +152,18 @@ the site checks it). Studio built or run from source cannot send them unless you
 
 ## Code signing policy
 
-Windows builds (the installer, `PRacingStudio.exe` and the layer `XR_APILAYER_PRACINGLAB.dll`) are meant to be
-signed. Free code signing provided by [SignPath.io](https://about.signpath.io/), certificate by
-[SignPath Foundation](https://signpath.org/). *(Until the signing is approved, the builds are not signed yet.)*
+Windows builds (the installer, `PRacingStudio.exe` and the layer `XR_APILAYER_PRACINGLAB.dll`) are **not
+code signed**: this is a young free project without a signing certificate. What that means for you:
 
-- Every signed file is built from this repository by GitHub Actions (`.github/workflows/release.yml`); nothing built
-  on a private computer is signed.
+- Windows may show *Windows protected your PC* (SmartScreen) when you start the installer. If you downloaded it from
+  this repository or from [pracinglab.com](https://pracinglab.com/en/pracing-mr/), click *More info → Run anyway*.
+- *Smart App Control* (some Windows 11 PCs) can block unsigned programs completely, without a *Run anyway* button.
+- Every release file is built from this repository by GitHub Actions (`.github/workflows/release.yml`), not on a
+  private computer. The code and the build logs are public, and you can also build it yourself.
+
+If the builds are signed in the future, these rules apply:
+
+- Only files built by GitHub Actions from this repository are signed.
 - Committers and reviewers: [Preslav](https://github.com/pstefanov89) (members of this repository).
 - Approvers: [Preslav](https://github.com/pstefanov89). Each release signing is approved by hand.
 - Only this project's own files are signed. Third-party files that ship with Studio (Python, Qt and the like) keep
