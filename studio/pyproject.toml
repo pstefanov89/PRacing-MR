@@ -4,7 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "pracing-mr"
-dynamic = ["version"]
+# not the version of Studio (that is pracing_mr.__version__): a test build is 0.20.0-pr.21.143, which pip refuses
+version = "0"
 requires-python = ">=3.10"
 dependencies = ["numpy"]
 classifiers = ["License :: OSI Approved :: GNU General Public License v3 (GPLv3)"]
@@ -15,9 +16,6 @@ ui = ["PySide6", "scipy", "scikit-image", "trimesh"]
 
 [project.scripts]
 pracing-studio = "pracing_mr.gui:main"
-
-[tool.setuptools.dynamic]
-version = { attr = "pracing_mr.__version__" }
 
 [tool.setuptools.packages.find]
 include = ["pracing_mr*"]
