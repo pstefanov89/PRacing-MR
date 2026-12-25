@@ -670,7 +670,8 @@ def test_smoothing_is_percent(window):
 
 def test_check_for_updates_says_all_three(window):
     from pracing_mr import __version__
-    major, minor, patch = (int(x) for x in __version__.split("."))
+    # 24.12: билдът на PR пуска тестовете с номер като 0.20.0-pr.21.143: сравнява се основата му
+    major, minor, patch = (int(x) for x in __version__.split("-")[0].split("."))
     assert window.on_check_updates(fetch=lambda: {"tag_name": f"v{major}.{minor + 1}.0", "html_url": "u"}) == "new"
     assert "is out" in window.update_result.text() and not window.update_button.isHidden()
     assert window.on_check_updates(fetch=lambda: {"tag_name": f"v{__version__}"}) == "latest"
