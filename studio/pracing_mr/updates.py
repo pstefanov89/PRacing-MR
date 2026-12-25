@@ -23,7 +23,7 @@ REPO = "pstefanov89/PRacing-MR"
 SITE = "https://pracinglab.com/en/pracing-mr/"  # 20.12: страницата на PRacing MR (EN, както Studio)
 # 19.12: бета програмата (About): и предварителните релийзи (таг v0.15.0-beta.1, "pre-release" в GitHub).
 # 20.12: списъкът и без бета програмата (newer() маха предварителните): бележките на всички пропуснати версии
-API_ALL = f"https://api.github.com/repos/{REPO}/releases?per_page=20"
+API_ALL = f"https://api.github.com/repos/{REPO}/releases?per_page=50"  # 24.12: 50, има и тестови версии на отворените PR-и
 TIMEOUT_S = 5.0
 # само оттук (релийзите на нашето репо; GitHub пренасочва към своя сървър за файлове)
 DOWNLOAD_PREFIX = f"https://github.com/{REPO}/releases/download/"
@@ -81,6 +81,8 @@ def version_key(text: str) -> tuple | None:
     nums = (nums + (0, 0, 0))[:3]
     if not pre:
         return nums + (1, 0)
+    if m := re.fullmatch(r"pr\.(\d+)\.(\d+)", pre):   # 24.12: тестова версия на PR: преди бетите и стабилната
+        return nums + (-1, int(m[2]))
     name, _, n = pre.partition(".")
     if name.lower() != "beta":
         return None
@@ -133,6 +135,67 @@ def newest(releases, current: str, beta: bool = False) -> Release | None:
     best = found[0]
     best.notes = tuple(n for r in found for n in r.notes)
     return best
+
+
+@dataclass
+class TestBuild:
+    """24.12: тестова версия на отворен PR (таг test-pr-<номер>, release.yml). Само от списъка в About."""
+    __test__ = False   # не е тест на pytest
+    number: int
+    title: str
+    built: str         # „2026-12-24 21:55“ (UTC), от GitHub
+    release: Release
+
+
+def _release_of(raw: dict, version: str, beta: bool) -> Release:
+    lines = release_notes(raw.get("body"))
+    return Release(version, str(raw.get("html_url", f"https://github.com/{REPO}/releases")), beta,
+                   *installer_asset(raw, version), notes=((version, lines),) if lines else ())
+
+
+def test_builds(releases) -> list[TestBuild]:
+    """Тестовите версии с инсталатор, от най-новия PR надолу. Всичко друго (стабилни, бети, счупени) се пропуска."""
+    out = []
+    for raw in releases or []:
+        if not isinstance(raw, dict) or raw.get("draft") or not raw.get("prerelease"):
+            continue
+        tag = re.fullmatch(r"test-pr-(\d+)", str(raw.get("tag_name", "")))
+        if not tag:
+            continue
+        for a in raw.get("assets") or []:
+            name = re.fullmatch(rf"PRacingStudio-(\d+\.\d+\.\d+-pr\.{tag[1]}\.\d+)-setup\.exe",
+                                str(a.get("name", "")) if isinstance(a, dict) else "")
+            if not name:
+                continue
+            rel = _release_of(raw, name[1], True)
+            if rel.installer_url:
+                title = re.sub(r"^Test build #\d+:\s*", "", str(raw.get("name") or "")) or f"Pull request #{tag[1]}"
+                built = str(a.get("created_at") or raw.get("published_at") or "")[:16].replace("T", " ")
+                out.append(TestBuild(int(tag[1]), title, built, rel))
+            break
+    return sorted(out, key=lambda b: b.number, reverse=True)
+
+
+test_builds.__test__ = False
+
+
+def official(releases) -> Release | None:
+    """Най-новата стабилна версия, независимо коя е пусната сега (връщане от тестова версия)."""
+    found = [r for r in releases or [] if isinstance(r, dict) and not r.get("draft") and not r.get("prerelease")
+             and parse_version(str(r.get("tag_name", "")))]
+    if not found:
+        return None
+    best = max(found, key=lambda r: version_key(str(r["tag_name"])))
+    return _release_of(best, str(best["tag_name"]).lstrip("vV"), False)
+
+
+def test_number(version: str) -> int | None:
+    """„0.20.0-pr.21.143“ -> 21 (това Studio е тестова версия); иначе None."""
+    m = re.fullmatch(r"\d+\.\d+\.\d+-pr\.(\d+)\.\d+", version)
+    return int(m[1]) if m else None
+
+
+test_number.__test__ = False
 
 
 def fetch_latest(timeout: float = TIMEOUT_S, beta: bool = False):

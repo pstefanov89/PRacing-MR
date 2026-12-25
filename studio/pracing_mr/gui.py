@@ -24,6 +24,7 @@ from . import (__version__, bindings, game_state, hands, install_choices, joysti
                layer_quality, migrate, model_history, model_import, placement, settings, shm, telemetry, theme,
                updates, wheel_mesh)
 from .report_dialog import PreviewDialog, ReportDialog
+from .test_builds_dialog import TestBuildsDialog
 from .update_dialog import UpdateDialog
 from .consent_dialog import ConsentDialog
 from .bindings_tab import BindingsTab
@@ -471,6 +472,13 @@ class MainWindow(QMainWindow):
         self.whats_new_dialog = dlg
         return dlg
 
+    def on_test_builds(self, fetch=None) -> TestBuildsDialog:
+        dlg = TestBuildsDialog(self, __version__, self._can_self_update(), fetch)
+        dlg.install_requested.connect(self.update_now)
+        dlg.show()
+        self.test_builds_dialog = dlg
+        return dlg
+
     def update_now(self, r) -> None:
         if r.installer_url and self._can_self_update():
             self.start_self_update(r)
@@ -677,7 +685,17 @@ class MainWindow(QMainWindow):
         self.beta_check = QCheckBox("Join the beta program")
         self.beta_check.setChecked(self.cfg.beta)
         self.beta_check.toggled.connect(self.on_beta_toggled)
-        hero.body.addWidget(self.beta_check)
+        # 24.12: отворените PR-и като тестови версии, от списък (само в бета програмата)
+        self.test_builds_button = theme.button("Test builds")
+        self.test_builds_button.setToolTip("Try a feature that is not released yet, or go back to the official version")
+        self.test_builds_button.clicked.connect(lambda: self.on_test_builds())
+        # от тестова версия пътят назад остава и без бета програмата
+        self.test_builds_button.setVisible(self.cfg.beta or updates.test_number(__version__) is not None)
+        brow = QHBoxLayout()
+        brow.addWidget(self.beta_check)
+        brow.addWidget(self.test_builds_button)
+        brow.addStretch(1)
+        hero.body.addLayout(brow)
         hero.body.addWidget(theme.hint("Get new features before everyone else. They may still have problems: "
                                        "please report them."))
         # 20.12: SignPath иска мрежовите неща да могат да се изключат; Check for updates работи и без това
@@ -817,6 +835,7 @@ class MainWindow(QMainWindow):
         """Записва се веднага; проверката тръгва пак (с бетата или без нея)."""
         self.cfg.beta = bool(on)
         self.save_settings()
+        self.test_builds_button.setVisible(self.cfg.beta or updates.test_number(__version__) is not None)
         self._update = None
         self.update_button.hide()
         self.on_check_updates(fetch)
