@@ -9,6 +9,9 @@ name: Release
 # Actions няма променлива SIGNPATH_ORGANIZATION_ID и secret SIGNPATH_API_TOKEN. Само при публикуване (merge с нова
 # версия): всяко подписване се одобрява на ръка в SignPath. Два пъти: exe + DLL (преди да влязат в инсталатора и
 # zip-а), после инсталаторът.
+# 24.12 (потребителят: „да избирам PR-ите от Studio, без номера на ръка“): всеки отворен PR от това репо с файл в changes/
+# има тестова версия: pre-release с таг test-pr-<номер>, подменя се при всеки нов commit и се трие, щом PR-ът се затвори.
+# Studio с включена бета програма ги показва в списък (About -> Test builds); сама никога не ги предлага. Без подпис.
 on:
   pull_request:
     types: [opened, synchronize, reopened, closed]
@@ -24,6 +27,7 @@ concurrency:
 
 permissions:
   contents: write
+  pull-requests: read   # test-build: is the pull request still open
 
 jobs:
   version:
@@ -35,6 +39,7 @@ jobs:
       since: ${{ steps.v.outputs.since }}
       changes: ${{ steps.v.outputs.changes }}
       publish: ${{ steps.v.outputs.publish }}
+      test: ${{ steps.v.outputs.test }}
       sha: ${{ steps.v.outputs.sha }}
     steps:
       - uses: actions/checkout@v5
@@ -47,10 +52,14 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
           ACTION: ${{ github.event.action }}
+          PR: ${{ github.event.pull_request.number }}
+          # a pull request from a fork has no right to publish anything
+          OURS: ${{ github.event.pull_request.head.repo.full_name == github.repository }}
         run: |
           # a broken file in changes/ stops here, already in the pull request
           python3 packaging/next_version.py plan > plan.txt || { cat plan.txt; exit 1; }
           cat plan.txt | tee -a "$GITHUB_OUTPUT"
+          TEST=false
           V=$(sed -n 's/^version=//p' plan.txt)
           N=$(sed -n 's/^changes=//p' plan.txt)
           echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
@@ -60,12 +69,18 @@ jobs:
             if [ "$N" = "0" ] && ! git diff --quiet HEAD^1 HEAD -- studio/pracing_mr layer/src layer/include; then
               echo "::warning::This changes the program but adds no file in changes/: after the merge nothing is released (changes/README.md)"
             fi
+            if [ "$N" != "0" ] && [ "$OURS" = "true" ]; then
+              # 0.20.0-pr.21.143: PR 21, build 143; Studio puts it before 0.20.0
+              TEST=true
+              echo "version=$V-pr.$PR.$GITHUB_RUN_NUMBER" >> "$GITHUB_OUTPUT"
+            fi
           elif [ "$N" = "0" ]; then
             echo "publish=false" >> "$GITHUB_OUTPUT"
             echo "No new files in changes/ since the last release: nothing to publish."
           else
             echo "publish=true" >> "$GITHUB_OUTPUT"
           fi
+          echo "test=$TEST" >> "$GITHUB_OUTPUT"
 
   windows:
     needs: version
@@ -194,4 +209,46 @@ jobs:
           case "$V" in *-*) PRE=(--prerelease) ;; esac
           gh release create "v$V" "${FILES[@]}" --repo "${{ github.repository }}" \
             --target "${{ needs.version.outputs.sha }}" "${PRE[@]}" \
-            --title "PRacing MR v$V" --notes-file notes.md --generate-notes
+            --title "PRacing MR v$V" --notes-file notes.md --generate-notes --notes-start-tag "${{ needs.version.outputs.since }}"
+
+  test-build:
+    needs: [version, windows]
+    if: needs.version.outputs.test == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ needs.version.outputs.sha }}
+          fetch-depth: 0
+      - uses: actions/download-artifact@v5
+        with:
+          path: out
+      - name: Replace the test build of this pull request
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          V: ${{ needs.version.outputs.version }}
+          PR: ${{ github.event.pull_request.number }}
+          TITLE: ${{ github.event.pull_request.title }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          if [ "$(gh pr view "$PR" --json state --jq .state)" != "OPEN" ]; then
+            echo "The pull request is closed: no test build."
+            exit 0
+          fi
+          python3 packaging/next_version.py stamp "$V" "${{ needs.version.outputs.since }}"
+          python3 packaging/release_notes.py "$V" CHANGELOG.md > notes.md
+          printf '\nTest build of pull request #%s, not released yet. It can have problems.\n' "$PR" >> notes.md
+          gh release delete "test-pr-$PR" --cleanup-tag --yes || true
+          gh release create "test-pr-$PR" "$(find out -name "PRacingStudio-$V-setup.exe")" --prerelease \
+            --target "$HEAD" --title "Test build #$PR: $TITLE" --notes-file notes.md
+
+  remove-test-build:
+    if: github.event_name == 'pull_request' && github.event.action == 'closed'
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release delete "test-pr-${{ github.event.pull_request.number }}" --cleanup-tag --yes || echo "No test build."
