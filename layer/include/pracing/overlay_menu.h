@@ -29,6 +29,10 @@ namespace pracing {
 // вижда стаята (15.12, потребителят предпочита така)
 constexpr float kMinWheelScale = 0.80f, kMaxWheelScale = 1.10f;
 
+// Колко реда побира панелът (под табовете): редовете на най-дългия таб и мигащата подсказка под тях.
+// 21.12: 11 -> 13 (Follow my hands е 12-ият ред в Wheel; дотогава подсказката в Wheel и не се побираше).
+constexpr int kOverlayMaxRows = 13;
+
 // Панелът на overlay-а: закачен към главата, на разстояние (двете очи го виждат различно: стерео). x, y: центърът в
 // тангенти от погледа напред (+ = надясно/нагоре); size: половин ширина в тангенти; opacity 0..1.
 struct PanelPlace {
@@ -102,6 +106,11 @@ struct OverlayTarget {
   float min_finger_m = -0.02f, max_finger_m = 0.01f;
   PanelPlace* panel = nullptr;
   bool has_saved = false;  // има записана поза (Save): Load я връща
+  // 21.12: воланът се връща на ръцете (grip_align.h): включено ли е, докъде е ученето (0 изкл., 1 чака нагласяне,
+  // 2 учи, 3 научено) и колко е научено (0..1)
+  bool* grip_enabled = nullptr;
+  int grip_state = 0;
+  float grip_progress = 0;
   // 17.12: таб View. fov_edit = прегледът (мени се тук), fov_running = с което играта е тръгнала, fov_file = какво
   // пише в fov.ini. Резолюцията на око (ширина, височина; 0 = още не се знае) я смята слоят.
   FovCrop* fov_edit = nullptr;
@@ -137,11 +146,12 @@ enum OverlayChange : unsigned {
   kOvLoad = 128,      // „Load last saved“: записаната поза -> текущата
   kOvFov = 256,       // прегледът на полето е сменен (още не е записан)
   kOvFovSave = 512,   // „Save“ в таб View: прегледът -> fov.ini (важи след рестарт)
+  kOvGrip = 1024,   // 21.12: „Follow my hands“ вкл./изкл.: да се запише
 };
 
 enum class OvRow {
   kTabs,
-  kShowWheel, kSide, kHeight, kDistance, kTilt, kTurn, kWheelScale, kSave, kLoad, kRecenter, kPlaceFront,
+  kShowWheel, kSide, kHeight, kDistance, kTilt, kTurn, kWheelScale, kSave, kLoad, kRecenter, kPlaceFront, kGrip,
   kShowHands, kHandLook, kHandMargin, kHandFinger,
   kPanelSide, kPanelHeight, kPanelDistance, kPanelSize, kPanelOpacity, kPanelTimeout,
   kFovOuter, kFovInner, kFovTop, kFovBottom, kFovResolution, kFovSave, kFovUndo,
@@ -184,7 +194,7 @@ class OverlayMenu {
               OvRow::kPanelSize, OvRow::kPanelOpacity, OvRow::kPanelTimeout};
     return {OvRow::kTabs,       OvRow::kShowWheel,   OvRow::kSide,     OvRow::kHeight,    OvRow::kDistance,
             OvRow::kTilt,       OvRow::kTurn,        OvRow::kWheelScale, OvRow::kSave,  OvRow::kLoad,
-            OvRow::kRecenter,   OvRow::kPlaceFront};
+            OvRow::kRecenter,   OvRow::kPlaceFront,  OvRow::kGrip};
   }
   OvRow Current() const { return Rows()[row]; }
 
@@ -200,6 +210,7 @@ class OverlayMenu {
 
   // Мигащият надпис в таб View (празно = нищо за казване)
   std::string Notice(const OverlayTarget& t) const {
+    if (tab == kTabWheel) return GripNotice(t);
     if (tab != kTabView || !t.fov_edit || !t.fov_running) return "";
     const bool now = SameCropSides(*t.fov_edit, *t.fov_running);
     const bool saved = t.fov_file && SameCropSides(*t.fov_edit, *t.fov_file);
@@ -219,7 +230,8 @@ class OverlayMenu {
     if (!dir && k.select) {  // Enter: бутоните и превключвателите (вкл./изкл., вид), не числата
       const OvRow r = Current();
       if (r == OvRow::kShowWheel || r == OvRow::kShowHands || r == OvRow::kHandLook || r == OvRow::kSave ||
-          r == OvRow::kLoad || r == OvRow::kRecenter || r == OvRow::kPlaceFront || r == OvRow::kFovSave ||
+          r == OvRow::kLoad || r == OvRow::kRecenter || r == OvRow::kPlaceFront || r == OvRow::kGrip ||
+          r == OvRow::kFovSave ||
           r == OvRow::kFovUndo)
         dir = 1;
     }
@@ -261,6 +273,10 @@ class OverlayMenu {
         return kOvRecenter;
       case OvRow::kPlaceFront:
         return kOvPlaceFront;
+      case OvRow::kGrip:
+        if (!t.grip_enabled) return kOvNone;
+        *t.grip_enabled = !*t.grip_enabled;
+        return kOvGrip;
       case OvRow::kShowHands:
         *t.hands_visible = !*t.hands_visible;
         return kOvShown;
@@ -348,6 +364,7 @@ class OverlayMenu {
           break;
         case OvRow::kRecenter: l = Line("Recenter (like the wheel button)", "Recenter"), l.button = true; break;
         case OvRow::kPlaceFront: l = Line("Start position (in front of me)", "Reset"), l.button = true; break;
+        case OvRow::kGrip: l = Line("Follow my hands", GripValue(t)); break;
         case OvRow::kShowHands: l = Line("Show the hands", *t.hands_visible ? "On" : "Off"); break;
         case OvRow::kHandLook: l = Line("Look", *t.hand_mode == 1 ? "Silhouette" : "Real (camera)"); break;
         case OvRow::kHandMargin: l = Line("Margin around the hands", Mm(*t.hand_margin_m, false)); break;
@@ -390,6 +407,25 @@ class OverlayMenu {
 
  private:
   float moved_[3] = {0, 0, 0};  // ляво/дясно, нагоре, по-далеч от отварянето насам (м), за показване
+
+  // „Follow my hands“: Off / On · after Save / On · learning 40 % / On · learned
+  static std::string GripValue(const OverlayTarget& t) {
+    if (!t.grip_enabled || !*t.grip_enabled) return "Off";
+    if (t.grip_state == 3) return "On \u00B7 learned";
+    if (t.grip_state == 2) {
+      char b[48];
+      std::snprintf(b, sizeof(b), "On \u00B7 learning %.0f %%", t.grip_progress * 100.0f);
+      return b;
+    }
+    return "On \u00B7 after Save";
+  }
+  // 21.12 (потребителят): подсказка, че воланът ще се мести сам (да не се чуди човек)
+  static std::string GripNotice(const OverlayTarget& t) {
+    if (!t.grip_enabled || !*t.grip_enabled) return "";
+    if (t.grip_state == 3) return "Wheel off later? Hold it and turn a little: it moves to your hands";
+    if (t.grip_state == 2) return "Now drive with both hands on the wheel: it learns your grip";
+    return "Save when it fits: then it learns your grip and follows your hands";
+  }
 
   static OverlayLine Line(const char* label, std::string value) {
     OverlayLine l;

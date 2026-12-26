@@ -783,6 +783,23 @@ def test_about_coffee_button_opens_kofi(window, monkeypatch):
     assert gui.KOFI in (root / "README.md").read_text(encoding="utf-8")
 
 
+def test_follow_my_hands_checkbox_and_status(window, tmp_path):
+    # 21.12: Wheel -> Position: Follow my hands. Отметката пише grip.ini и пази научената хватка; когато слоят я
+    # научи (пише grip.ini), редът под отметката се сменя при следващата проверка на файловете.
+    from pracing_mr import grip
+    assert window.grip_check.isChecked() and "Save" in window.grip_label.text()     # по подразбиране: включено
+    learned = grip.GripMemory(True, (-0.17, 0.01, 0.03), (0.17, 0.01, 0.03))
+    grip.save(learned, settings.grip_path())                                      # слоят научи хватката
+    window.slow_tick()
+    assert "learned" in window.grip_label.text()
+    window.grip_check.setChecked(False)
+    back = grip.load(settings.grip_path())
+    assert not back.enabled and back.learned                                      # изключено, хватката остава
+    assert window.grip_label.text().startswith("Off")
+    window.grip_check.setChecked(True)
+    assert grip.load(settings.grip_path()).enabled
+
+
 @pytest.mark.parametrize("version,shown", [("0.21.0-pr.21.143", True), ("0.21.0", False), ("0.21.0-beta.1", False)])
 def test_back_to_official_only_on_a_test_build(tmp_path, monkeypatch, version, shown):
     """26.12 (потребителят): от тестова версия назад с бутон на видно място; без бета програмата Test builds го няма."""
