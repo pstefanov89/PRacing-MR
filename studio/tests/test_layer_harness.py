@@ -6,6 +6,7 @@ fov +-45 градуса. Моделът е "стрелка на часовник
 """
 import math
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -1505,3 +1506,120 @@ def test_overlay_moves_the_wheel_and_is_drawn_on_top(setup):
     assert "overlay open" in log and "overlay closed" in log and "wheel placed in front of the head" in log
     assert "wheel pose saved" in log and "wheel pose loaded from the saved one" in log
     assert "size 0.990" in log and "overlay panel: (0.00, 0.08) at 1.3 m" in log and "cannot draw" not in log
+
+
+# ---------- панелът с производителността (perf.h, 24.12) ----------
+
+def _perf_ini(tmp_path, text):
+    data = tmp_path / "PRacing-MR"
+    data.mkdir(parents=True, exist_ok=True)
+    (data / "perf.ini").write_text("[perf]\n" + text, encoding="ascii")
+    return data
+
+
+def _frames(h, n, cpu_ms=2.0, period_ms=11.1111, skip=1, gpu=0) -> dict:
+    out = dict(kv.split("=", 1) for kv in h.cmd(f"frames {n} {cpu_ms} {period_ms} {skip} {gpu}").split())
+    return {k: tuple(float(x) for x in v.split(",")) if "," in v else v for k, v in out.items()}
+
+
+@pytest.mark.parametrize("d3d12", [False, True])
+def test_performance_panel_in_the_cockpit_and_on_the_head(tmp_path, d3d12):
+    # Главата на стенда е в (0, 1.2, 0), завъртяна на 30° наляво: седалката (няма записана) е тя. Панелът в кокпита
+    # на 0° и 1 м е точно пред нея, в стаята; закачен за главата е в пространството VIEW, пред погледа.
+    data = _perf_ini(tmp_path, "on = 1\ncockpit = 0 0\nhead = 0 0\ndistance = 1\nwidth = 20\nopacity = 0.5\n")
+    # с поза на волана: иначе той се слага пред главата и това място става седалката
+    placement.save(placement.WheelPlacement(0.0, 1.2, Z, 0.0, 0.0), data / "wheel_pose.ini")
+    h = Harness(tmp_path, **({"HARNESS_D3D12": "1"} if d3d12 else {}))
+    h.cmd("appviews")
+    q = _frames(h, 60)
+    s, c = math.sin(math.radians(30)), math.cos(math.radians(30))
+    assert q["quad"] == "room"
+    assert q["pos"] == pytest.approx((-s, 1.2, -c), abs=1e-3) and q["normal"] == pytest.approx((s, 0, c), abs=1e-3)
+    assert q["size"][0] == pytest.approx(2 * math.tan(math.radians(10)), abs=1e-3)
+    # фонът: 0x16191E с alpha 0.5, умножен в линейно (runtime-ът смесва така); текстът е плътен
+    r, g, b, a = (int(v) for v in h.cmd("quadpixel 4 4").split(","))
+    assert a == 128 and 11 <= r <= 18 and r < g < b < 0x1E
+    row = [tuple(int(v) for v in h.cmd(f"quadpixel {x} 40").split(",")) for x in range(16, 60)]
+    assert max(p[3] for p in row) == 255 and max(p[0] for p in row) > 200      # голямото число (fps)
+    # Studio сменя файла, докато играта върви
+    _perf_ini(tmp_path, "on = 1\nfixed_to = head\nhead = 0 0\ndistance = 1\nwidth = 20\nshow = fps\n")
+    small = _frames(h, 120)
+    assert small["quad"] == "view" and small["pos"] == pytest.approx((0, 0, -1), abs=1e-3)
+    assert small["size"][1] < q["size"][1] / 2                                  # само един ред
+    _perf_ini(tmp_path, "on = 0\n")
+    assert _frames(h, 60)["quad"] == "none"
+    assert h.quit() == 0
+    log = (data / "layer.log").read_text(encoding="utf-8")
+    assert "performance panel off" in log and "cannot" not in log and "rejected" not in log
+
+
+def test_performance_numbers_in_the_log(tmp_path):
+    # Редът „performance:“ на 900 кадъра: играта на стенда работи 6 ms на кадър при 90 Hz. На натоварена машина (CI)
+    # кадри може да се изпуснат: проверява се смисълът, не точните fps.
+    data = _perf_ini(tmp_path, "on = 1\n")
+    h = Harness(tmp_path)
+    h.cmd("appviews")
+    _frames(h, 905, cpu_ms=6, gpu=1)
+    assert h.quit() == 0
+    line = next(x for x in (data / "layer.log").read_text(encoding="utf-8").splitlines() if "performance: 0" not in x
+                and "fps, 1% low" in x)
+    v = [float(x) for x in re.search(r"performance: ([\d.]+) fps, 1% low ([\d.]+), (\d+) Hz.*CPU ([\d.]+) ms, "
+                                     r"GPU ([\d.]+) ms", line).groups()]
+    fps, low, hz, cpu, gpu = v
+    assert hz == 90 and 20 < low <= fps <= 91
+    assert 5.9 <= cpu < 11 and 0 < gpu < 50
+
+
+def test_performance_panel_key_overlay_place_and_recenter(setup):
+    # Клавишът/бутонът включва панела и го записва; „Put it where I look“ го слага по погледа (по подразбиране е
+    # встрани); нулиране на пространството от VD: остава на мястото си спрямо седалката в стаята, като волана.
+    from pracing_mr import bindings, perf
+    h, data = setup
+    bit = {n: 1 << bindings.NAMES.index(n) for n in bindings.NAMES}
+    block = h.studio
+    write_angle(block, 0.0, mask=1)
+    h.sleep(1100)
+    h.cmd("appviews")
+    assert _frames(h, 3)["quad"] == "none"
+    _press(h, block, bit["perf_toggle"])
+    assert perf.load(data / "perf.ini").on
+    q = _frames(h, 60)
+    assert q["quad"] == "room" and q["ours"] == "1"        # над волана, отделен слой
+    _press(h, block, bit["overlay"])
+    _press(h, block, bit["menu_up"])                        # табовете
+    for _ in range(4):
+        _press(h, block, bit["menu_right"])                 # Hands, View, Panel, Stats
+    for _ in range(6):
+        _press(h, block, bit["menu_down"])
+    _press(h, block, bit["menu_select"])                    # Put it where I look
+    _press(h, block, bit["overlay"])
+    q = _frames(h, 5)
+    s, c = math.sin(math.radians(30)), math.cos(math.radians(30))
+    assert q["pos"] == pytest.approx((-0.9 * s, 1.2, -0.9 * c), abs=5e-3)
+    p = perf.load(data / "perf.ini")
+    assert p.cockpit == pytest.approx((0, 0), abs=0.1) and not p.head
+    # VD мести пространството с 0.1 м и 20°: новите координати на същото място в стаята
+    assert h.cmd("recenter 0.1 0 0 20 1") == "ok"
+    h.frame([])                                             # играта чете събитията тук
+    h.frame([])
+    q2 = _frames(h, 5)
+    a = math.radians(20)
+    x, z = q["pos"][0], q["pos"][2]
+    assert q2["pos"] == pytest.approx((x * math.cos(a) + z * math.sin(a) + 0.1, 1.2, -x * math.sin(a) + z * math.cos(a)),
+                                      abs=5e-3)
+    _press(h, block, bit["perf_toggle"])
+    assert _frames(h, 3)["quad"] == "none" and not perf.load(data / "perf.ini").on
+    assert h.quit() == 0
+    assert "performance panel placed where you look" in (data / "layer.log").read_text(encoding="utf-8")
+
+
+def test_runtime_that_refuses_the_performance_panel_keeps_the_wheel(tmp_path):
+    data = _perf_ini(tmp_path, "on = 1\n")
+    wheel_mesh.write_obj(hand_mesh("right"), data / "wheel.obj")
+    placement.save(placement.WheelPlacement(0.0, 1.2, Z, 0.0, 0.0), data / "wheel_pose.ini")
+    h = Harness(tmp_path, HARNESS_NO_QUAD="1")
+    h.cmd("appviews")
+    assert _frames(h, 90) == {"quad": "none", "ours": "1"}
+    assert lit(h.frame()) == ["right"]
+    assert h.quit() == 0
+    assert "off for this session" in (data / "layer.log").read_text(encoding="utf-8")

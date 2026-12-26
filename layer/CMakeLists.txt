@@ -47,9 +47,10 @@ if(WIN32)
   set(PRACING_VERSION_COMMAS "${CMAKE_MATCH_1},${CMAKE_MATCH_2},${CMAKE_MATCH_3},0")
   configure_file(src/version.rc.in ${CMAKE_CURRENT_BINARY_DIR}/version.rc @ONLY)
   add_library(${LAYER_NAME} SHARED src/layer.cpp src/renderer_d3d11.cpp src/log.cpp src/overlay_draw.cpp
+              src/perf_draw.cpp src/perf_watch.cpp src/perf_sensors.cpp src/gpu_frame_timer.cpp
               ${CMAKE_CURRENT_BINARY_DIR}/version.rc)
   target_include_directories(${LAYER_NAME} PRIVATE ${openxr_sdk_SOURCE_DIR}/include)
-  target_link_libraries(${LAYER_NAME} PRIVATE pracing_core d3d11 d3dcompiler gdi32)
+  target_link_libraries(${LAYER_NAME} PRIVATE pracing_core d3d11 d3dcompiler gdi32 dxgi pdh)
   if(MSVC)
     # Без /WX, докато слоят е спайк: предупрежденията от Windows SDK хедърите не бива да спират билда.
     target_compile_options(${LAYER_NAME} PRIVATE /W4)

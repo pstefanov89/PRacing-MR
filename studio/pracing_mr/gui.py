@@ -32,6 +32,7 @@ from .cockpit import CockpitPage, ObjectPanel, OBJECTS, section, soon_panel
 from .engine import Engine
 from .fov_tab import FovTab
 from .mesh_view import MeshViewPanel, decimate
+from .perf_card import PerfCard
 from .settings import StudioSettings
 
 KOFI = "https://ko-fi.com/pracinglab"   # 20.12: подкрепа (About, README, .github/FUNDING.yml)
@@ -720,6 +721,9 @@ class MainWindow(QMainWindow):
         q.body.addWidget(theme.hint("Lower saves a little GPU (the cost is in layer.log: “our layer cost”). "
                                     "Applies after a game restart."))
         self.fov_tab.add_card(q)
+        self.perf_card = PerfCard()
+        self.perf_card.set_key(key_text(bindings.load(settings.bindings_path()), "perf_toggle"))
+        self.fov_tab.add_card(self.perf_card)
         return page(self.fov_tab)
 
     def _build_test_page(self) -> QWidget:
@@ -1550,6 +1554,8 @@ class MainWindow(QMainWindow):
         if hasattr(self, "overlay_hint_label"):
             self.overlay_hint_label.setText(overlay_hint(keys))
             self.recenter_hint_label.setText(recenter_hint(keys))
+        if hasattr(self, "perf_card"):
+            self.perf_card.set_key(key_text(keys, "perf_toggle"))
 
     def reload_pose(self) -> None:
         path = settings.wheel_pose_path()
@@ -1631,6 +1637,7 @@ class MainWindow(QMainWindow):
             self.fov_tab.sync_from_file()  # 17.12: полето е записано от overlay-а в играта
         if self._hands_file_mtime() != self._hands_mtime:
             self._load_hands_widgets()  # слоят е сменил ръцете (клавиши в играта)
+        self.perf_card.poll_file()      # 24.12: панелът с производителността, от клавиша или overlay-а
 
     @staticmethod
     def _layer_status() -> str:
@@ -1643,6 +1650,8 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, event):
         self.preview_timer.stop()
+        if self.perf_card.save_timer.isActive():
+            self.perf_card.save()
         self._pool.shutdown(wait=True, cancel_futures=True)
         self.save_settings()
         self.engine.stop()
