@@ -783,6 +783,48 @@ def test_about_coffee_button_opens_kofi(window, monkeypatch):
     assert gui.KOFI in (root / "README.md").read_text(encoding="utf-8")
 
 
+@pytest.mark.parametrize("version,shown", [("0.21.0-pr.21.143", True), ("0.21.0", False), ("0.21.0-beta.1", False)])
+def test_back_to_official_only_on_a_test_build(tmp_path, monkeypatch, version, shown):
+    """26.12 (потребителят): от тестова версия назад с бутон на видно място; без бета програмата Test builds го няма."""
+    import time
+    import pracing_mr.gui as gui
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    monkeypatch.setattr(gui, "__version__", version)
+    app = QApplication.instance() or QApplication([])
+    cfg = StudioSettings()
+    win = MainWindow(cfg, Engine(cfg, block=shm.SharedBlock(), api=FakeApi()), settings_path=tmp_path / "studio.json")
+    try:
+        assert win.test_build_card.isHidden() != shown
+        assert win.test_builds_button.isHidden()                     # бета програмата е изключена
+        win.on_beta_toggled(True, fetch=lambda: [])
+        assert not win.test_builds_button.isHidden()
+        win.on_beta_toggled(False, fetch=lambda: [])
+        assert win.test_builds_button.isHidden()
+        if not shown:
+            return
+        got = []
+        monkeypatch.setattr(win, "update_now", got.append)
+
+        def press(fetch):
+            win.on_back_to_official(fetch)
+            assert not win.back_button.isEnabled()                   # второ натискане не пуска второ сваляне
+            end = time.time() + 5
+            while not win.back_button.isEnabled() and time.time() < end:
+                app.processEvents()
+                time.sleep(0.01)
+            assert win.back_button.isEnabled()
+
+        def offline():
+            raise OSError("offline")
+        press(offline)
+        assert not got and "Could not reach" in win.back_note.text() and not win.back_note.isHidden()
+        press(lambda: [{"tag_name": "test-pr-9", "prerelease": True}, {"tag_name": "v0.20.0"}, {"tag_name": "v0.19.1"}])
+        assert [r.version for r in got] == ["0.20.0"] and win.back_note.isHidden()
+    finally:
+        win.close()
+        app.processEvents()
+
+
 def test_model_section_loads_the_3d_libraries_once(window, monkeypatch):
     """26.12: библиотеките за модела се зареждат отзад при отваряне на Model, не при пускане и само веднъж."""
     from pracing_mr import gui

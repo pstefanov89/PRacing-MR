@@ -33,8 +33,8 @@ Download and news: **[pracinglab.com/en/pracing-mr](https://pracinglab.com/en/pr
 - **Recenter like in the game:** sit, press Recenter, and the game's cockpit lines up with your wheel again. Put it
   on the same wheel button you use to recenter the game. When Virtual Desktop resets the view (holding the Meta
   button, or headset off and on), the wheel stays on the real one in your room.
-- **Image and performance:** crop the game's field of view to save GPU (in Studio or in the overlay's View tab); in iRacing, move the sharp zone of foveated
-  rendering a bit down, where you really look while driving (nobody looks dead ahead; the headset has no eye
+- **Image and performance:** crop the game's field of view to save GPU (in Studio or in the overlay's View tab); in games with dynamic foveated rendering, move the sharp zone
+  a bit down, where you really look while driving (nobody looks dead ahead; the headset has no eye
   tracking, so the game gets a fixed gaze, not a moving one); set antialiasing for the wheel and hands.
 - **Controls:** every action on a keyboard key or a button on your wheel or button box.
 
@@ -155,10 +155,11 @@ updates. No file: nothing is released. `VERSION`, `__version__` and [CHANGELOG.m
 not raised by hand: the build fills them in (`packaging/next_version.py`), so Studio run from source shows an older
 number.
 
-**Test builds:** every open pull request with a file in `changes/` gets a test build by itself, replaced with each new
-commit and removed when the pull request is closed. In Studio, with **Join the beta program** on, **About → Test builds**
-lists them: **Install** puts one on this PC, and the official version is one click away in the same list. Studio never
-offers a test build by itself.
+**Test builds:** every open pull request with a file in `changes/` gets a test build by itself. A new commit
+removes it at once and the new one takes its place in about 20 minutes, so the list never has an outdated build; it is
+also removed when the pull request is closed. In Studio, with **Join the beta program** on, **About → Test builds**
+lists them: **Install** puts one on this PC, and while a test build runs, **Back to official** stays in the menu on the
+left. Studio never offers a test build by itself.
 
 Reports and usage data are signed with a key that only the release build has (Actions secret `PRACING_REPORT_KEY`;
 the site checks it). Studio built or run from source cannot send them unless you set that variable yourself.
