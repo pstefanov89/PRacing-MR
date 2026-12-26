@@ -73,8 +73,8 @@ bool DrawPerfPanel(const PerfText& t, const PerfNumbers& n, float opacity, PerfI
   size_t lines = 0;
   bool times = false;
   for (const PerfUnit& u : t.units) {
-    lines = (std::max)(lines, u.details.size() + (u.left.empty() ? 0 : 1));
-    times |= !u.time.empty();
+    lines = (std::max)(lines, u.details.size());
+    times |= !u.time.empty() || !u.left.empty();
   }
   const int units_h = t.units.empty() ? 0 : (times ? kUnitH : 0) + static_cast<int>(lines + (times ? 0 : 1)) * kLineH + kGap;
   const int cells_h = t.cells.empty() ? 0 : static_cast<int>((t.cells.size() + 1) / 2) * kLineH + kGap;
@@ -113,7 +113,7 @@ bool DrawPerfPanel(const PerfText& t, const PerfNumbers& n, float opacity, PerfI
     }
     Text(dc, f_small, Wide(t.hz), {x, y + 2, w, y + 22}, kMuted, DT_LEFT);
     Text(dc, f_val, Wide(t.low), {kPad, y, w - kPad, y + kLineH}, kText, DT_RIGHT);
-    Text(dc, f_val, Wide(t.note), {kPad, y + 22, w - kPad, y + 22 + kLineH}, tone(t.note_tone), DT_RIGHT);
+    Text(dc, f_val, Wide(t.note), {kPad, y + 22, w - kPad, y + 22 + kLineH}, kText, DT_RIGHT);
     y += kHeadH;
   }
   for (size_t i = 0; i < t.units.size(); ++i) {
@@ -124,13 +124,11 @@ bool DrawPerfPanel(const PerfText& t, const PerfNumbers& n, float opacity, PerfI
     Text(dc, f_val, Wide(u.label), {x, yy + (times ? 6 : 0), right, yy + (times ? kUnitH : kLineH)}, color, DT_LEFT);
     if (times) {
       const int num = x + TextWidth(dc, f_val, Wide(u.label)) + 8;
-      Text(dc, f_num, Wide(u.time), {num, yy, right + kGap, yy + kUnitH}, tone(u.tone), DT_LEFT);
+      Text(dc, f_num, Wide(u.time), {num, yy, right + kGap, yy + kUnitH}, kText, DT_LEFT);
+      const int after = u.time.empty() ? num : num + TextWidth(dc, f_num, Wide(u.time)) + 8;
+      Text(dc, f_small, Wide(u.left), {after, yy + 8, right + kGap, yy + kUnitH}, kMuted, DT_LEFT);
     }
     yy += times ? kUnitH : kLineH;
-    if (!u.left.empty()) {
-      Text(dc, f_row, Wide(u.left), {x, yy, right + kGap, yy + kLineH}, u.tone == PerfTone::kBad ? kBad : kMuted, DT_LEFT);
-      yy += kLineH;
-    }
     for (const std::string& d : u.details) {
       Text(dc, f_row, Wide(d), {x, yy, right + kGap, yy + kLineH}, kText, DT_LEFT);
       yy += kLineH;

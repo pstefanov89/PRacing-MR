@@ -805,7 +805,10 @@ def test_performance_card_writes_and_follows_the_file(window):
     c.save()
     p = perf.load(path)
     assert p.on and p.head and p.cockpit[0] == -40 and p.head_at[0] == 20
-    assert p.show == perf.FULL - {"gpu_power"}
+    assert p.show == perf.FULL - {"gpu_power"} and p.over == "30s"
+    c.over_combo.setCurrentIndex(2)                         # 27.12
+    c.save()
+    assert perf.load(path).over == "session"
 
     p.head, p.on, p.cockpit = False, False, (15.0, 5.0)      # играта е записала
     perf.save(p, path)

@@ -29,7 +29,7 @@ ITEMS = (
     ("gpu_temp", "GPU temperature", "GPU"),
     ("gpu_power", "GPU power", "GPU"),
     ("gpu_clock", "GPU clock", "GPU"),
-    ("encoder", "Video encoder load", "GPU"),
+    ("encoder", "Video encoding load", "GPU"),
     ("vram", "Video memory", "GPU"),
     ("resolution", "Resolution per eye", "Frames"),
     ("api", "Direct3D version", "Frames"),
@@ -42,6 +42,7 @@ MEDIUM = SMALL | {"low", "headset", "cpu_time", "cpu_left", "gpu_time", "gpu_lef
 FULL = frozenset(NAMES)
 VIEWS = (("Small", SMALL), ("Medium", MEDIUM), ("Full", FULL))
 
+OVER = (("30s", "the last 30 s"), ("5min", "the last 5 min"), ("session", "the whole session"))   # 27.12
 COCKPIT_SIDE = (-90.0, 90.0)
 COCKPIT_UP = (-60.0, 45.0)
 HEAD_SIDE = (-35.0, 35.0)
@@ -60,6 +61,7 @@ class Perf:
     distance_m: float = 0.9
     width_deg: float = 16.0
     opacity: float = 0.8                                # на фона; текстът е плътен
+    over: str = "30s"                                   # 1% low и изпуснатите: за колко време
     show: frozenset = field(default=MEDIUM)
 
 
@@ -74,14 +76,15 @@ def _clamp(v: float, limits: tuple[float, float]) -> float:
 def clamp(p: Perf) -> Perf:
     return Perf(p.on, p.head, (_clamp(p.cockpit[0], COCKPIT_SIDE), _clamp(p.cockpit[1], COCKPIT_UP)),
                 (_clamp(p.head_at[0], HEAD_SIDE), _clamp(p.head_at[1], HEAD_UP)), _clamp(p.distance_m, DISTANCE),
-                _clamp(p.width_deg, WIDTH), _clamp(p.opacity, OPACITY), frozenset(p.show) & FULL)
+                _clamp(p.width_deg, WIDTH), _clamp(p.opacity, OPACITY), p.over, frozenset(p.show) & FULL)
 
 
 def format_perf(p: Perf) -> str:
     show = " ".join(n for n in NAMES if n in p.show) or "none"
     return ini_text(SECTION, f"on {int(p.on)}\nfixed_to {'head' if p.head else 'cockpit'}\n"
                              f"cockpit {p.cockpit[0]:.1f} {p.cockpit[1]:.1f}\nhead {p.head_at[0]:.1f} {p.head_at[1]:.1f}\n"
-                             f"distance {p.distance_m:.2f}\nwidth {p.width_deg:.1f}\nopacity {p.opacity:.2f}\nshow {show}\n")
+                             f"distance {p.distance_m:.2f}\nwidth {p.width_deg:.1f}\nopacity {p.opacity:.2f}\n"
+                             f"over {p.over}\nshow {show}\n")
 
 
 def parse_perf(text: str) -> Perf:
@@ -100,6 +103,10 @@ def parse_perf(text: str) -> Perf:
             if v[0] not in ("head", "cockpit"):
                 raise ValueError(f"fixed_to: {v[0]!r}")
             p.head = v[0] == "head"
+        elif key == "over":
+            if v[0] not in dict(OVER):
+                raise ValueError(f"over: {v[0]!r}")
+            p.over = v[0]
         elif key == "show":
             p.show = frozenset(v) & FULL
         elif key in ("cockpit", "head"):

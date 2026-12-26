@@ -40,6 +40,7 @@ class PerfWatch {
   bool stop_ = false, redraw_ = false, fresh_ = false;
   PerfConfig config_;
   PerfHistory history_;
+  PerfTotals totals_;
   PerfInfo info_;
   PerfImage image_;
   PerfNumbers numbers_;

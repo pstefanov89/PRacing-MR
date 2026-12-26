@@ -9,6 +9,7 @@
 //   distance = 0.90
 //   width = 16.0                    (градуси)
 //   opacity = 0.80
+//   over = 30s                      (1% low и изпуснатите: 30s, 5min или session)
 //   show = fps limit gpu_time       (или none)
 // Тук са само настройките, сметките и текстът: без OpenXR/D3D/Windows зависимост, тества се в test_layer.cpp.
 // Огледало на настройките: studio/pracing_mr/perf.py.
@@ -18,6 +19,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <deque>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -55,7 +57,7 @@ inline const PerfItemInfo* PerfItems() {
       {"gpu_temp", "GPU temperature"},
       {"gpu_power", "GPU power"},
       {"gpu_clock", "GPU clock"},
-      {"encoder", "Video encoder load"},
+      {"encoder", "Video encoding load"},
       {"vram", "Video memory"},
       {"resolution", "Resolution per eye"},
       {"api", "Direct3D version"},
@@ -73,6 +75,13 @@ constexpr uint32_t kPerfMedium = kPerfSmall | PerfBit(kPerfLow) | PerfBit(kPerfH
                                  PerfBit(kPerfGraph);
 constexpr uint32_t kPerfFull = (1u << kPerfItemCount) - 1;
 
+// 27.12 (потребителят): за колко време назад са 1% low и изпуснатите кадри; Session = откакто панелът е включен
+enum PerfOver { kPerfOver30s, kPerfOver5min, kPerfOverSession, kPerfOverCount };
+inline const char* PerfOverKey(int o) { return o == kPerfOver5min ? "5min" : o == kPerfOverSession ? "session" : "30s"; }
+inline const char* PerfOverName(int o) {
+  return o == kPerfOver5min ? "Last 5 min" : o == kPerfOverSession ? "Whole session" : "Last 30 s";
+}
+
 struct PerfConfig {
   bool on = false;
   bool head = false;                                 // false = в кокпита
@@ -81,6 +90,7 @@ struct PerfConfig {
   float distance_m = 0.9f;
   float width_deg = 16.0f;
   float opacity = 0.8f;  // на фона; текстът е винаги плътен
+  int over = kPerfOver30s;
   uint32_t show = kPerfMedium;
 
   float& Side() { return head ? head_side : cockpit_side; }
@@ -120,9 +130,9 @@ inline uint32_t NextPerfView(uint32_t show, int dir) {
 inline std::string FormatPerf(const PerfConfig& c) {
   char b[320];
   std::snprintf(b, sizeof(b),
-                "on %d\nfixed_to %s\ncockpit %.1f %.1f\nhead %.1f %.1f\ndistance %.2f\nwidth %.1f\nopacity %.2f\n",
+                "on %d\nfixed_to %s\ncockpit %.1f %.1f\nhead %.1f %.1f\ndistance %.2f\nwidth %.1f\nopacity %.2f\nover %s\n",
                 c.on ? 1 : 0, c.head ? "head" : "cockpit", c.cockpit_side, c.cockpit_up, c.head_side, c.head_up,
-                c.distance_m, c.width_deg, c.opacity);
+                c.distance_m, c.width_deg, c.opacity, PerfOverKey(c.over));
   std::string s = b, show;
   for (int i = 0; i < kPerfItemCount; ++i)
     if (c.show & PerfBit(i)) show += std::string(" ") + PerfItems()[i].name;
@@ -144,6 +154,13 @@ inline bool ParsePerf(const std::string& text, PerfConfig* out) {
       in >> where;
       if (where != "head" && where != "cockpit") return false;
       c.head = where == "head";
+    } else if (key == "over") {
+      std::string o;
+      in >> o;
+      c.over = kPerfOverCount;
+      for (int i = 0; i < kPerfOverCount; ++i)
+        if (o == PerfOverKey(i)) c.over = i;
+      if (c.over == kPerfOverCount) return false;
     } else if (key == "show") {
       c.show = 0;
       std::string name;
@@ -247,6 +264,87 @@ class PerfHistory {
   size_t head_ = 0, gpu_head_ = 0;
 };
 
+// По-дългите прозорци за 1% low и изпуснатите: последните 5 минути и всичко от включването. Дълга дупка (зареждане) не
+// ги нулира, само не се брои. Не е за няколко нишки.
+class PerfTotals {
+ public:
+  void Push(const PerfFrame& f) {
+    if (f.interval_ms <= 0) return;
+    if (f.interval_ms > kPerfPauseMs) {
+      waiting_.clear();
+      twos_ = 0;
+      return;
+    }
+    waiting_.push_back(f);
+    twos_ += f.periods == 2;
+    if (waiting_.size() <= kLook) return;
+    // Кадърът се брои секунда по-късно: по следващите се вижда дали играта е минала на половината херци
+    const PerfFrame old = waiting_.front();
+    waiting_.pop_front();
+    twos_ -= old.periods == 2;
+    Add(old.interval_ms, (std::max)(0, old.periods - (twos_ * 10 >= kLook * 9 ? 2 : 1)));
+  }
+  void Clear() { *this = PerfTotals{}; }
+
+  // 1% low (0 = още няма 100 кадъра) и изпуснатите; over: kPerfOver5min или kPerfOverSession
+  void Get(int over, float* low, int* dropped) const {
+    const Bins& b = over == kPerfOver5min ? recent_ : all_;
+    *dropped = static_cast<int>(b.dropped);
+    *low = 0;
+    if (b.frames < 100) return;
+    uint64_t left = b.frames / 100;
+    const double take = static_cast<double>(left);
+    double sum = 0;
+    for (size_t i = kBins; i-- > 0 && left > 0;) {
+      const uint64_t n = b.count[i];
+      if (!n) continue;
+      const uint64_t k = (std::min)(n, left);
+      sum += b.sum[i] / static_cast<double>(n) * static_cast<double>(k);
+      left -= k;
+    }
+    if (sum > 0) *low = static_cast<float>(1000.0 * take / sum);
+  }
+
+ private:
+  static constexpr size_t kLook = 90, kBins = 2001;  // по 0.1 ms; последното е всичко над 200 ms
+  static constexpr double kRecentMs = 300000;
+  struct Bins {
+    std::array<uint32_t, kBins> count{};
+    std::array<double, kBins> sum{};
+    uint64_t frames = 0;
+    int64_t dropped = 0;
+  };
+  struct Kept {
+    float ms;
+    int dropped;
+  };
+  static size_t Bin(float ms) { return (std::min)(static_cast<size_t>(ms * 10.0f), kBins - 1); }
+  static void Count(Bins* b, const Kept& k, int sign) {
+    const size_t i = Bin(k.ms);
+    b->count[i] += sign;
+    b->sum[i] = b->count[i] ? b->sum[i] + sign * static_cast<double>(k.ms) : 0;
+    b->frames += sign;
+    b->dropped += sign * k.dropped;
+  }
+  void Add(float ms, int dropped) {
+    const Kept k{ms, dropped};
+    Count(&all_, k, 1);
+    Count(&recent_, k, 1);
+    kept_.push_back(k);
+    kept_ms_ += ms;
+    while (kept_ms_ > kRecentMs) {
+      Count(&recent_, kept_.front(), -1);
+      kept_ms_ -= kept_.front().ms;
+      kept_.pop_front();
+    }
+  }
+  std::deque<PerfFrame> waiting_;
+  size_t twos_ = 0;
+  std::deque<Kept> kept_;
+  double kept_ms_ = 0;
+  Bins all_, recent_;
+};
+
 enum class PerfLimiter { kUnknown, kNone, kCpu, kGpu, kEncoder };
 
 struct PerfNumbers {
@@ -255,7 +353,8 @@ struct PerfNumbers {
   float budget_ms = 0;             // времето за кадър на дисплея (90 Hz: 11.1)
   float cpu_ms = 0, gpu_ms = 0, sent_ms = 0;
   PerfLimiter limiter = PerfLimiter::kUnknown;
-  int dropped = 0;                 // за последните 30 s
+  int over = kPerfOver30s;         // за колко време са low и dropped
+  int dropped = 0;
   uint32_t width = 0, height = 0;  // на око
   bool d3d12 = false;
   // датчиците (perf_sensors): < 0 = не се знае
@@ -411,17 +510,16 @@ struct PerfCell {
   PerfTone tone = PerfTone::kNormal;
 };
 struct PerfUnit {  // колоната на CPU или GPU
-  std::string label, time, left;       // „CPU“, „6.2 ms“, „headroom 44 %“
-  PerfTone tone = PerfTone::kNormal;   // червено: не се побира в кадъра
+  std::string label, time, left;       // „CPU“, „6.2 ms“, „44 % free“
   std::vector<std::string> details;    // „83 % · 64°C · 250 W“
 };
 
+// 27.12 (потребителят: „много неща ще светнат и ще разсейва“): цветен е само fps (и почти пълна видео памет)
 // 27.12 (потребителят: „една идея по-прибран“): fps с херците до него, CPU и GPU един до друг, другото по две на ред
 struct PerfText {
   std::string fps, hz, low;             // „88“, „90 Hz“, „1% low 71“
   PerfTone fps_tone = PerfTone::kNormal;
-  std::string note;                     // „GPU limit“, „Encoder limit“; нищо, ако играта държи херците или не знаем
-  PerfTone note_tone = PerfTone::kNormal;
+  std::string note;                     // „GPU limit“, „Encoding limit“; нищо, ако играта държи херците или не знаем
   std::vector<PerfUnit> units;
   std::vector<PerfCell> cells;
   bool graph = false;
@@ -470,8 +568,7 @@ inline PerfText MakePerfText(const PerfConfig& c, const PerfNumbers& n) {
     } else if (FpsTone(n.fps, n.hz, n.half_rate) != PerfTone::kGood && n.limiter > PerfLimiter::kNone) {
       t.note = n.limiter == PerfLimiter::kCpu   ? "CPU limit"
                : n.limiter == PerfLimiter::kGpu ? "GPU limit"
-                                                : "Encoder limit";
-      t.note_tone = PerfTone::kBad;
+                                                : "Encoding limit";
     }
   }
   auto unit = [&](const char* label, bool time, float ms, bool left, std::vector<std::string> details) {
@@ -480,8 +577,7 @@ inline PerfText MakePerfText(const PerfConfig& c, const PerfNumbers& n) {
     if (time) u.time = ms > 0 ? Fmt("%.1f ms", ms) : "- ms";
     const float l = PerfLeft(ms, n.budget_ms);
     const bool known = ms > 0 && n.budget_ms > 0;
-    if (left && known) u.left = l >= 0 ? Fmt("headroom %.0f %%", l) : Fmt("%.0f %% over", -l);
-    if ((time || left) && known && l < 0) u.tone = PerfTone::kBad;
+    if (left && known) u.left = l >= 0 ? Fmt("%.0f %% free", l) : Fmt("%.0f %%", (std::min)(l, -1.0f));  // над времето: с минус
     for (std::string& d : details)
       if (!d.empty()) u.details.push_back(std::move(d));
     if (time || !u.left.empty() || !u.details.empty()) t.units.push_back(std::move(u));
@@ -502,7 +598,7 @@ inline PerfText MakePerfText(const PerfConfig& c, const PerfNumbers& n) {
     t.cells.push_back({"VRAM", Fmt("%.1f / %.0f GB", n.vram_used_gb, n.vram_total_gb),
                        n.vram_used_gb > 0.95f * n.vram_total_gb ? PerfTone::kBad : PerfTone::kNormal});
   if (on(kPerfDropped))
-    t.cells.push_back({"Dropped", Fmt("%d in 30 s", n.dropped), n.dropped ? PerfTone::kBad : PerfTone::kNormal});
+    t.cells.push_back({"Dropped", Fmt("%d in %s", n.dropped, n.over == kPerfOver5min ? "5 min" : n.over == kPerfOverSession ? "session" : "30 s")});
   if (on(kPerfResolution) && n.width) t.cells.push_back({"", Fmt("%u \u00D7 %u", n.width, n.height)});
   if (on(kPerfApi)) t.cells.push_back({"", n.d3d12 ? "D3D12" : "D3D11"});
   t.graph = on(kPerfGraph);

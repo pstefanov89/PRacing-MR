@@ -51,6 +51,11 @@ class PerfCard(theme.Card):
         f.addRow("Distance", self.distance_spin)
         f.addRow("Size", self.width_spin)
         f.addRow("Background", self.opacity_spin)
+        self.over_combo = QComboBox()
+        for key, text in perf.OVER:
+            self.over_combo.addItem(text, key)
+        self.over_combo.currentIndexChanged.connect(self.changed)
+        f.addRow("1% low, dropped for", self.over_combo)
 
         rows = QWidget()
         g = QGridLayout(rows)
@@ -116,6 +121,7 @@ class PerfCard(theme.Card):
         self.distance_spin.setValue(p.distance_m)
         self.width_spin.setValue(p.width_deg)
         self.opacity_spin.setValue(round(p.opacity * 100))
+        self.over_combo.setCurrentIndex(self.over_combo.findData(p.over))
         for name, c in self.checks.items():
             c.setChecked(name in p.show)
         self._loading = False
@@ -147,6 +153,7 @@ class PerfCard(theme.Card):
         p.distance_m = self.distance_spin.value()
         p.width_deg = self.width_spin.value()
         p.opacity = self.opacity_spin.value() / 100
+        p.over = self.over_combo.currentData()
         p.show = frozenset(n for n, c in self.checks.items() if c.isChecked())
         self.view_combo.setCurrentText(perf.view_name(p.show))
         self.save_timer.start()

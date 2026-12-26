@@ -27,6 +27,7 @@ void PerfWatch::Start(LUID adapter, const PerfConfig& config) {
   redraw_ = true;
   config_ = config;
   history_.Clear();
+  totals_.Clear();
   numbers_ = PerfNumbers{};
   thread_ = std::thread([this, adapter] { Run(adapter); });
 }
@@ -53,6 +54,7 @@ void PerfWatch::SetConfig(const PerfConfig& config) {
 void PerfWatch::Frame(const PerfFrame& f, const PerfInfo& info) {
   std::lock_guard<std::mutex> lock(mutex_);
   history_.Push(f);
+  totals_.Push(f);
   info_ = info;
 }
 
@@ -65,6 +67,7 @@ void PerfWatch::Reset() {
   {
     std::lock_guard<std::mutex> lock(mutex_);
     history_.Clear();
+    totals_.Clear();
     redraw_ = true;
   }
   wake_.notify_all();
@@ -92,6 +95,8 @@ void PerfWatch::Run(LUID adapter) {
     PerfHistory h;
     PerfConfig c;
     PerfInfo info;
+    float low = 0;
+    int dropped = 0;
     {
       // цифрите се сменят четири пъти в секунда (27.12; бяха два); нова настройка - веднага
       std::unique_lock<std::mutex> lock(mutex_);
@@ -101,6 +106,7 @@ void PerfWatch::Run(LUID adapter) {
       h = history_;
       c = config_;
       info = info_;
+      if (c.over != kPerfOver30s) totals_.Get(c.over, &low, &dropped);
     }
     if (tick % 4 == 0) sensors.Read(&n);
     n.hz = info.hz;
@@ -108,6 +114,8 @@ void PerfWatch::Run(LUID adapter) {
     n.height = info.height;
     n.d3d12 = info.d3d12;
     FillPerfNumbers(h, &n);
+    n.over = c.over;
+    if (c.over != kPerfOver30s) n.low = low, n.dropped = dropped;
     PerfImage img;
     const bool ok = DrawPerfPanel(MakePerfText(c, n), n, c.opacity, &img);
     if (!ok && !failed) Log("performance: cannot draw the panel");

@@ -14,6 +14,7 @@ def test_golden_roundtrip():
     text = GOLDEN.read_bytes().decode("ascii")
     p = perf.parse_perf(text)
     assert p.on and p.head and p.cockpit == (-25.0, -10.5) and p.head_at == (8.0, -6.0)
+    assert p.over == "5min" and [k for k, _t in perf.OVER] == ["30s", "5min", "session"]
     assert p.show == {"fps", "cpu_core", "gpu_temp", "vram", "graph"} and perf.view_name(p.show) == "Custom"
     assert perf.format_perf(p) == text
 
@@ -38,7 +39,7 @@ def test_same_items_views_and_defaults_as_the_layer():
 
 
 @pytest.mark.parametrize("bad", ["", "[layer]\non = 1\n", "[perf]\nfixed_to = moon\n", "[perf]\nhead = 1\n",
-                                 "[perf]\nwidth = nan\n", "[perf]\ndistance = far\n"])
+                                 "[perf]\nwidth = nan\n", "[perf]\nover = 1h\n", "[perf]\ndistance = far\n"])
 def test_broken_file(bad, tmp_path):
     with pytest.raises(ValueError):
         perf.parse_perf(bad)

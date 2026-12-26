@@ -1090,7 +1090,7 @@ int main(int argc, char** argv) {
     m.Apply(k_down, t);  // табовете; надясно: Stats, Stats list и чак тогава обратно на Wheel (24.12: два нови таба)
     m.Apply(k_right, t);
     PerfConfig perf;
-    CHECK(m.tab == OverlayMenu::kTabStats && m.Rows().size() == 11);
+    CHECK(m.tab == OverlayMenu::kTabStats && m.Rows().size() == 12);
     m.Apply(k_down, t);
     CHECK(m.Apply(k_right, t) == kOvNone);  // слоят не е дал настройките: нищо
     t.perf = &perf;
@@ -1113,8 +1113,11 @@ int main(int argc, char** argv) {
     m.Apply(k_down, t);
     m.Apply(k_down, t);
     CHECK(m.Lines(t)[6].button && m.Apply(k_enter, t) == kOvPerfHere);
-    m.row = 10;  // 27.12: 1% low и изпуснатите отначало; при изключен панел няма какво
-    CHECK(m.Lines(t)[10].button && m.Apply(k_enter, t) == kOvPerfReset);
+    m.row = 10;  // 27.12: за колко време; после отначало (при изключен панел няма какво)
+    CHECK(m.Lines(t)[10].value == "Last 30 s" && m.Apply(k_enter, t) == kOvPerf && m.Lines(t)[10].value == "Last 5 min");
+    CHECK(m.Apply(k_right, t) == kOvPerf && perf.over == kPerfOverSession && m.Apply(k_right, t) == kOvPerf && perf.over == kPerfOver30s);
+    m.row = 11;
+    CHECK(m.Lines(t)[11].button && m.Apply(k_enter, t) == kOvPerfReset);
     perf.on = false;
     CHECK(m.Apply(k_enter, t) == kOvNone);
     perf.on = true;
@@ -1206,7 +1209,8 @@ int main(int argc, char** argv) {
     std::string p_text((std::istreambuf_iterator<char>(perf_file)), {});
     PerfConfig c;
     CHECK(ParsePerf(p_text, &c) && FormatPerf(c) == p_text);
-    CHECK(c.on && c.head && c.cockpit_side == -25.0f && c.head_up == -6.0f && c.width_deg == 22.0f);
+    CHECK(c.on && c.head && c.cockpit_side == -25.0f && c.head_up == -6.0f && c.width_deg == 22.0f && c.over == kPerfOver5min);
+    CHECK(!ParsePerf("[perf]\nover = 1h\n", &c));
     CHECK(c.show == (PerfBit(kPerfFps) | PerfBit(kPerfCpuCore) | PerfBit(kPerfGpuTemp) | PerfBit(kPerfVram) |
                      PerfBit(kPerfGraph)));
     PerfConfig d;
@@ -1330,6 +1334,40 @@ int main(int argc, char** argv) {
     NEAR(jn.gpu_ms, 10.0f, 1e-3);
     NEAR(jn.fps, 90.0f, 0.1f);
 
+    // 27.12: 5 минути и цялата сесия. 10 мин при 90 Hz; първите 2 мин по един двоен кадър на 100, после гладко
+    PerfTotals sum;
+    auto drive = [&](int n, bool rough) {
+      for (int i = 0; i < n; ++i) sum.Push(rough && i % 100 == 50 ? PerfFrame{22.222f, 4, 2} : PerfFrame{11.111f, 4, 1});
+    };
+    float low5 = 0, low_all = 0;
+    int drop5 = 0, drop_all = 0;
+    drive(90, false);
+    sum.Get(kPerfOverSession, &low_all, &drop_all);
+    CHECK(low_all == 0 && drop_all == 0);  // под 100 кадъра няма 1% low
+    drive(10800, true);
+    drive(90, false);  // кадърът се брои секунда по-късно
+    sum.Get(kPerfOver5min, &low5, &drop5);
+    CHECK(drop5 == 108);
+    NEAR(low5, 45.0f, 0.2f);
+    drive(43200, false);
+    sum.Get(kPerfOver5min, &low5, &drop5);
+    sum.Get(kPerfOverSession, &low_all, &drop_all);
+    CHECK(drop5 == 0 && drop_all == 108);
+    NEAR(low5, 90.0f, 0.1f);
+    CHECK(low_all > 72 && low_all < 80);   // 108 двойни от 540-те най-бавни кадъра
+    drive(1000, false);
+    for (int i = 0; i < 3000; ++i) sum.Push({22.222f, 4, 2});  // минава на половината херци: не са изпуснати
+    sum.Get(kPerfOverSession, &low_all, &drop_all);
+    CHECK(drop_all < 108 + 12);
+    sum.Push({5000.0f, 4, 450});           // зареждане: не се брои и не нулира
+    drive(100, false);
+    int after = 0;
+    sum.Get(kPerfOverSession, &low_all, &after);
+    CHECK(after == drop_all);
+    sum.Clear();
+    sum.Get(kPerfOverSession, &low_all, &drop_all);
+    CHECK(low_all == 0 && drop_all == 0);
+
     // 27.12: 70 fps при 4 ms CPU и 6 ms GPU: не е GPU, освен ако картата е пълна от другите програми; енкодерът
     // се познава, мрежата не
     PerfHistory vr;
@@ -1359,10 +1397,9 @@ int main(int argc, char** argv) {
     x.width = 2064, x.height = 2208, x.dropped = 3;
     PerfText t = MakePerfText(all, x);
     CHECK(t.fps == "72" && t.fps_tone == PerfTone::kBad && t.hz == "90 Hz" && t.low == "1% low 58" && t.note == "GPU limit" && t.graph);
-    CHECK(t.units.size() == 2 && t.units[0].time == "6.2 ms" && t.units[0].left == "headroom 44 %" &&
-          t.units[0].tone == PerfTone::kNormal);
+    CHECK(t.units.size() == 2 && t.units[0].time == "6.2 ms" && t.units[0].left == "44 % free");
     CHECK(t.units[0].details == (std::vector<std::string>{"all 31 % \u00B7 top core 88 %", "4.9 GHz"}));
-    CHECK(t.units[1].time == "13.9 ms" && t.units[1].left == "25 % over" && t.units[1].tone == PerfTone::kBad &&
+    CHECK(t.units[1].time == "13.9 ms" && t.units[1].left == "-25 %" &&
           t.units[1].details.empty());  // без GPU load/temp/power/clock: не се знаят
     CHECK(t.cells.size() == 4 && t.cells[0].value == "9.1 / 12 GB" && t.cells[1].value == "3 in 30 s" &&
           t.cells[2].value == "2064 \u00D7 2208" && t.cells[3].value == "D3D11");
@@ -1377,7 +1414,7 @@ int main(int argc, char** argv) {
     x.fps = 80;
     CHECK(MakePerfText(all, x).note == "CPU limit");
     x.limiter = PerfLimiter::kEncoder;
-    CHECK(MakePerfText(all, x).note == "Encoder limit");
+    CHECK(MakePerfText(all, x).note == "Encoding limit");
     x.limiter = PerfLimiter::kNone;  // под херците, но не знаем защо (напр. мрежата): нищо
     CHECK(MakePerfText(all, x).note.empty() && MakePerfText(all, x).fps_tone == PerfTone::kWarn);
     x.fps = 90;
