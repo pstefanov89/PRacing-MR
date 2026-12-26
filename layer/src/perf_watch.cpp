@@ -107,7 +107,6 @@ void PerfWatch::Run(LUID adapter) {
     n.width = info.width;
     n.height = info.height;
     n.d3d12 = info.d3d12;
-    n.vr = info.vr;
     FillPerfNumbers(h, &n);
     PerfImage img;
     const bool ok = DrawPerfPanel(MakePerfText(c, n), n, c.opacity, &img);

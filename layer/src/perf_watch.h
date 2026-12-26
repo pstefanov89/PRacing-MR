@@ -4,7 +4,6 @@
 #pragma once
 #include <condition_variable>
 #include <mutex>
-#include <string>
 #include <thread>
 
 #include "perf_draw.h"
@@ -17,7 +16,6 @@ struct PerfInfo {  // каквото слоят знае за кадъра
   float hz = 0;
   uint32_t width = 0, height = 0;
   bool d3d12 = false;
-  std::string vr = "Headset";
 };
 
 class PerfWatch {

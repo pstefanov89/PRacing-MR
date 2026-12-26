@@ -247,7 +247,7 @@ class PerfHistory {
   size_t head_ = 0, gpu_head_ = 0;
 };
 
-enum class PerfLimiter { kUnknown, kNone, kCpu, kGpu, kEncoder, kVr };
+enum class PerfLimiter { kUnknown, kNone, kCpu, kGpu, kEncoder };
 
 struct PerfNumbers {
   float fps = 0, low = 0, hz = 0;  // 0 = не се знае
@@ -258,7 +258,6 @@ struct PerfNumbers {
   int dropped = 0;                 // за последните 30 s
   uint32_t width = 0, height = 0;  // на око
   bool d3d12 = false;
-  std::string vr = "Headset";      // VrShortName
   // датчиците (perf_sensors): < 0 = не се знае
   float cpu_load = -1, cpu_core = -1, cpu_ghz = -1;
   float gpu_load = -1, gpu_temp = -1, gpu_watt = -1, gpu_mhz = -1, encoder_load = -1;
@@ -281,17 +280,11 @@ inline PerfLimiter FindLimiter(float cpu_ms, float gpu_ms, float budget_ms, floa
 }
 
 // 27.12 (потребителят): fps пада и от енкодинга или мрежата, тогава виновен не е GPU. Играта не стига херците, а и
-// двете ѝ времена се побират: чака VR програмата (Virtual Desktop, SteamVR). Пълна карта = другите програми (и самият
-// VD) не ѝ оставят време: GPU. Пълен енкодер: той. Иначе само името ѝ: какво точно бави там, OpenXR не казва.
-inline PerfLimiter FindVrLimiter(float gpu_load, float encoder_load) {
+// двете ѝ времена се побират. Пълна карта = другите програми (и самият Virtual Desktop) не ѝ оставят време: GPU. Пълен
+// енкодер: той. Иначе не знаем (мрежата не се вижда оттук) и панелът не казва нищо.
+inline PerfLimiter FindOutsideLimiter(float gpu_load, float encoder_load) {
   if (gpu_load >= 95) return PerfLimiter::kGpu;
-  return encoder_load >= 90 ? PerfLimiter::kEncoder : PerfLimiter::kVr;
-}
-
-// Как да се казва на панела („VR limit“ беше неясно): програмата, през която играта върви към очилата
-inline std::string VrShortName(const std::string& runtime) {
-  auto has = [&](const char* s) { return runtime.find(s) != std::string::npos; };
-  return has("VirtualDesktop") || has("Virtual Desktop") ? "VD" : has("SteamVR") ? "SteamVR" : has("Oculus") ? "Meta" : "Headset";
+  return encoder_load >= 90 ? PerfLimiter::kEncoder : PerfLimiter::kNone;
 }
 
 constexpr float kPerfHolds = 0.97f;  // толкова от херците = държи ги
@@ -358,7 +351,7 @@ inline void FillPerfNumbers(const PerfHistory& h, PerfNumbers* n) {
   }
   n->limiter = FindLimiter(n->cpu_ms, n->gpu_ms, n->budget_ms, n->gpu_load);
   if (n->limiter == PerfLimiter::kNone && !n->half_rate && n->fps > 0 && n->fps < kPerfHolds * n->hz)
-    n->limiter = FindVrLimiter(n->gpu_load, n->encoder_load);
+    n->limiter = FindOutsideLimiter(n->gpu_load, n->encoder_load);
 
   n->graph_cpu.clear();
   n->graph_gpu.clear();
@@ -427,7 +420,7 @@ struct PerfUnit {  // колоната на CPU или GPU
 struct PerfText {
   std::string fps, hz, low;             // „88“, „90 Hz“, „1% low 71“
   PerfTone fps_tone = PerfTone::kNormal;
-  std::string note;                     // „GPU limit“, „CPU limit“, „VD limit“; нищо, докато играта държи херците
+  std::string note;                     // „GPU limit“, „Encoder limit“; нищо, ако играта държи херците или не знаем
   PerfTone note_tone = PerfTone::kNormal;
   std::vector<PerfUnit> units;
   std::vector<PerfCell> cells;
@@ -475,10 +468,9 @@ inline PerfText MakePerfText(const PerfConfig& c, const PerfNumbers& n) {
     if (n.half_rate && spare) {
       t.note = "half rate";
     } else if (FpsTone(n.fps, n.hz, n.half_rate) != PerfTone::kGood && n.limiter > PerfLimiter::kNone) {
-      t.note = n.limiter == PerfLimiter::kCpu       ? std::string("CPU limit")
-               : n.limiter == PerfLimiter::kGpu     ? "GPU limit"
-               : n.limiter == PerfLimiter::kEncoder ? "Encoder limit"
-                                                    : n.vr + " limit";
+      t.note = n.limiter == PerfLimiter::kCpu   ? "CPU limit"
+               : n.limiter == PerfLimiter::kGpu ? "GPU limit"
+                                                : "Encoder limit";
       t.note_tone = PerfTone::kBad;
     }
   }

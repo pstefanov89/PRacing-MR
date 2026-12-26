@@ -34,8 +34,7 @@ Download and news: **[pracinglab.com/en/pracing-mr](https://pracinglab.com/en/pr
   a bit down, where you really look while driving (nobody looks dead ahead; the headset has no eye
   tracking, so the game gets a fixed gaze, not a moving one); set antialiasing for the wheel and hands.
 - **Performance panel (Ctrl+Alt+F):** a small panel in the game with fps and 1% low, CPU and GPU frame time with
-  the headroom, what limits you when fps drops (CPU, GPU, the video encoder, or "VD limit" / "SteamVR limit": the
-  game is fast enough, but Virtual Desktop or SteamVR makes it wait), a frame time graph with the limit of your headset (11.1 ms at
+  the headroom, what limits you when fps drops (CPU, GPU or the video encoder), a frame time graph with the limit of your headset (11.1 ms at
   90 Hz), dropped frames, CPU and GPU load, clocks, GPU temperature and power (NVIDIA only for now), video memory,
   resolution and Direct3D version. Every line can be turned on and off. The panel stays in the cockpit, so it is gone
   when you turn away, or turns with your head. Set it in Studio (**Performance panel**) or in the overlay's **Stats**

@@ -315,7 +315,6 @@ struct Session {
   PerfWatch perf_watch;
   GpuFrameTimer perf_gpu;
   std::vector<float> perf_gpu_ms;
-  std::string vr = "Headset";   // програмата към очилата (VrShortName)
   LUID adapter{};               // видеокартата на играта (за датчиците)
   int64_t format = 0;           // форматът на нашите swapchain-и
   Eye perf_sc;                  // правят се при първото включване
@@ -997,7 +996,6 @@ bool InitSession(Session& s, XrSystemId system, ID3D11Device* device, bool own_d
   s.format = format;
   XrInstanceProperties ip{XR_TYPE_INSTANCE_PROPERTIES};
   if (g_next.GetInstanceProperties && XR_SUCCEEDED(g_next.GetInstanceProperties(g_instance, &ip))) {
-    s.vr = VrShortName(ip.runtimeName);
     Log("runtime: %s %d.%d.%d", ip.runtimeName, XR_VERSION_MAJOR(ip.runtimeVersion), XR_VERSION_MINOR(ip.runtimeVersion),
         XR_VERSION_PATCH(ip.runtimeVersion));
   }
@@ -1726,7 +1724,6 @@ void MeasureFrame(Session& s, const XrFrameEndInfo* info, double now) {
   PerfInfo i;
   i.hz = period > 0 ? static_cast<float>(1e9 / static_cast<double>(period)) : 0;
   i.d3d12 = s.on12 != nullptr;
-  i.vr = s.vr;
   for (uint32_t k = 0; k < info->layerCount; ++k) {
     if (info->layers[k]->type != XR_TYPE_COMPOSITION_LAYER_PROJECTION) continue;
     const auto* p = reinterpret_cast<const XrCompositionLayerProjection*>(info->layers[k]);

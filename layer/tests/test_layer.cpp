@@ -1330,11 +1330,12 @@ int main(int argc, char** argv) {
     NEAR(jn.gpu_ms, 10.0f, 1e-3);
     NEAR(jn.fps, 90.0f, 0.1f);
 
-    // 27.12: 70 fps при 4 ms CPU и 6 ms GPU: бави VR програмата, не GPU; освен ако картата е пълна от другите програми
+    // 27.12: 70 fps при 4 ms CPU и 6 ms GPU: не е GPU, освен ако картата е пълна от другите програми; енкодерът
+    // се познава, мрежата не
     PerfHistory vr;
     for (int i = 0; i < 300; ++i) vr.Push({14.3f, 4.0f, 1}), vr.PushGpu(6.0f);
-    for (auto [gpu, enc, who] : {std::tuple{60.0f, 40.0f, PerfLimiter::kVr}, {60.0f, 98.0f, PerfLimiter::kEncoder},
-                                  {99.0f, 98.0f, PerfLimiter::kGpu}, {-1.0f, -1.0f, PerfLimiter::kVr}}) {
+    for (auto [gpu, enc, who] : {std::tuple{60.0f, 40.0f, PerfLimiter::kNone}, {60.0f, 98.0f, PerfLimiter::kEncoder},
+                                  {99.0f, 98.0f, PerfLimiter::kGpu}, {-1.0f, -1.0f, PerfLimiter::kNone}}) {
       PerfNumbers v;
       v.hz = 90, v.gpu_load = gpu, v.encoder_load = enc;
       FillPerfNumbers(vr, &v);
@@ -1377,12 +1378,9 @@ int main(int argc, char** argv) {
     CHECK(MakePerfText(all, x).note == "CPU limit");
     x.limiter = PerfLimiter::kEncoder;
     CHECK(MakePerfText(all, x).note == "Encoder limit");
-    x.limiter = PerfLimiter::kVr;
-    CHECK(MakePerfText(all, x).note == "Headset limit");
-    x.vr = VrShortName("VirtualDesktopXR");  // така се казва в лога на потребителя (27.12)
-    CHECK(MakePerfText(all, x).note == "VD limit");
-    CHECK(VrShortName("SteamVR/OpenXR") == "SteamVR" && VrShortName("") == "Headset");
-    x.limiter = PerfLimiter::kNone;
+    x.limiter = PerfLimiter::kNone;  // под херците, но не знаем защо (напр. мрежата): нищо
+    CHECK(MakePerfText(all, x).note.empty() && MakePerfText(all, x).fps_tone == PerfTone::kWarn);
+    x.fps = 90;
     CHECK(MakePerfText(all, x).note.empty());  // 27.12: „On target“ го няма: зеленото число го казва
     all.show = PerfBit(kPerfCpuCore);
     t = MakePerfText(all, x);
