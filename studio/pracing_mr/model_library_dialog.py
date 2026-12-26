@@ -119,7 +119,7 @@ class LibraryDialog(QDialog):
     def __init__(self, parent, library: ml.Library, current: str = "", sync: bool = True):
         super().__init__(parent)
         self.lib, self.current = library, current
-        self.setWindowTitle("Wheel models")
+        self.setWindowTitle(library.kind.title)
         self.resize(920, 640)
         self.setStyleSheet(FIELDS)
         self.jobs = Jobs(self)
@@ -340,11 +340,12 @@ class LibraryDialog(QDialog):
 class ShareDialog(QDialog):
     """Марка, модел, описание, снимка -> сайтът -> преглед -> всички го виждат."""
 
-    def __init__(self, parent, obj_path, version: str, send=ml.share):
+    def __init__(self, parent, obj_path, version: str, send=ml.share, kind: ml.Kind = ml.WHEEL):
         super().__init__(parent)
         self.obj_path, self.version, self._send = obj_path, version, send
+        self.kind = kind
         self.jpeg = b""
-        self.setWindowTitle("Share your wheel model")
+        self.setWindowTitle(f"Share your {kind.noun} model")
         self.resize(580, 770)
         self.setStyleSheet(FIELDS)
         self.jobs = Jobs(self)
@@ -354,7 +355,7 @@ class ShareDialog(QDialog):
         self.picture.setMinimumHeight(240)
         lay.addWidget(self.picture, 1)
         row = QHBoxLayout()
-        self.photo_hint = theme.hint("This is a picture of the model. A photo of the real wheel helps people more.")
+        self.photo_hint = theme.hint(f"This is a picture of the model. A photo of the real {kind.noun} helps people more.")
         self.photo_button = theme.button("Choose photo...")
         self.photo_button.setAutoDefault(False)
         self.photo_button.clicked.connect(lambda: self.on_photo())
@@ -362,11 +363,11 @@ class ShareDialog(QDialog):
         row.addWidget(self.photo_button)
         lay.addLayout(row)
         self.brand = QComboBox(editable=True)
-        self.brand.addItems(ml.BRANDS)
+        self.brand.addItems(kind.brands)
         self.brand.setCurrentIndex(-1)
         self.brand.lineEdit().setPlaceholderText("Brand (for example Simagic)")
         self.brand.lineEdit().setMaxLength(ml.LIMITS["brand"])
-        self.model = QLineEdit(placeholderText="Model (for example GT Neo)", maxLength=ml.LIMITS["model"])
+        self.model = QLineEdit(placeholderText=f"Model (for example {kind.example})", maxLength=ml.LIMITS["model"])
         self.description = QTextEdit()
         self.description.setAcceptRichText(False)
         self.description.setPlaceholderText("Description: how it was made, what it includes (paddles, quick release)")
@@ -420,7 +421,7 @@ class ShareDialog(QDialog):
 
     def on_photo(self, path: str | None = None) -> None:
         if path is None:
-            path, _ = QFileDialog.getOpenFileName(self, "Photo of the wheel", "", "Photos (*.jpg *.jpeg *.png *.webp)")
+            path, _ = QFileDialog.getOpenFileName(self, f"Photo of the {self.kind.noun}", "", "Photos (*.jpg *.jpeg *.png *.webp)")
         if not path:
             return
         if self.set_photo(photo_jpeg(load_photo(path))):
@@ -436,7 +437,7 @@ class ShareDialog(QDialog):
         try:
             body = ml.share_payload(self.obj_path, self.jpeg, self.version, self.brand.currentText(),
                                     self.model.text(), self.description.toPlainText(), self.author.text(),
-                                    self.email.text())
+                                    self.email.text(), self.kind)
         except ml.LibraryError as e:
             self.status.setText(str(e)[:1].upper() + str(e)[1:] + ".")
             return
@@ -461,6 +462,6 @@ class ShareDialog(QDialog):
             self.status.setText(f"Not sent: {error}. Please try again.")
             self.refresh()
             return
-        self.status.setText("Sent, thank you! After a check it appears in Wheel models for everyone.")
+        self.status.setText(f"Sent, thank you! After a check it appears in {self.kind.title} for everyone.")
         self.send_button.hide()
         self.cancel_button.setText("Close")

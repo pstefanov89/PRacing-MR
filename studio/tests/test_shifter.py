@@ -14,8 +14,8 @@ def test_file_is_the_same_as_the_layer_writes(tmp_path):
     # същият текст се проверява и в layer/tests/test_layer.cpp
     assert shifter.format_place(shifter.ShifterPlace()) == (
         "[shifter]\nposition = 0.36000 -0.14000 0.02000\nyaw = 0.000\npitch = 0.000\nscale = 1.0000\n"
-        "reverse = right\ntravel_mm = 21.0\n")
-    p = shifter.ShifterPlace(0.3, -0.1, 0.05, 12.5, -3.0, 1.1, "left", 18.0)
+        "reverse = right\ntravel_mm = 18.0\n")
+    p = shifter.ShifterPlace(0.3, -0.1, 0.05, 12.5, -3.0, 1.1, "left", 15.0)
     shifter.save(p, tmp_path / "shifter.ini")
     assert shifter.load(tmp_path / "shifter.ini") == p
     got = shifter.parse_place("[shifter]\nyaw = 5\nnew_key = a b\nscale = 9\n")   # непознат ключ; извън границите
@@ -38,12 +38,12 @@ def test_model_has_the_measured_size():
     s = shifter.ShifterSize(margin=0)
     body, lever = shifter.body_mesh(s), shifter.lever_mesh(s)
     size = (body.vertices.max(0) - body.vertices.min(0)) * 1000
-    assert size == pytest.approx([105, 126, 155]) and body.vertices[:, 1].max() == 0
-    assert lever.vertices[:, 1].max() * 1000 == pytest.approx(168)
-    assert np.hypot(lever.vertices[:, 0], lever.vertices[:, 2]).max() * 1000 == pytest.approx(20.5)
+    assert size == pytest.approx([89, 106, 130]) and body.vertices[:, 1].max() == 0
+    assert lever.vertices[:, 1].max() * 1000 == pytest.approx(142)
+    assert np.hypot(lever.vertices[:, 0], lever.vertices[:, 2]).max() * 1000 == pytest.approx(17.5)
     assert _closed_and_outward(body) > 0 and _closed_and_outward(lever) > 0
     fat = shifter.body_mesh(shifter.ShifterSize(margin=5))          # ореолът е от всички страни
-    assert (fat.vertices.max(0) - fat.vertices.min(0)) * 1000 == pytest.approx([115, 136, 165])
+    assert (fat.vertices.max(0) - fat.vertices.min(0)) * 1000 == pytest.approx([99, 116, 140])
     for lever_mm in (30, 60, 500):                                  # всяка позволена мярка дава цял лост, отдолу нагоре
         m = shifter.lever_mesh(shifter.ShifterSize(lever=lever_mm))
         assert _closed_and_outward(m) > 0 and np.isfinite(m.vertices).all(), lever_mm
@@ -109,7 +109,7 @@ def test_shifter_in_studio(tmp_path, monkeypatch):
         p.size_spins["width"].setValue(150)
         p.write_model()
         after = wheel_mesh.read_obj(data / "shifter.obj").vertices
-        assert np.ptp(after[:, 0]) - np.ptp(before[:, 0]) == pytest.approx(0.045, abs=1e-4)
+        assert np.ptp(after[:, 0]) - np.ptp(before[:, 0]) == pytest.approx(0.061, abs=1e-4)
         p.device_combo.setCurrentIndex(2)                        # 0 = без лост, после устройствата
         assert cfg.shifter.device_id == 3 and cfg.shifter.device_name
         api.buttons[3] = 1 << 6
@@ -123,6 +123,139 @@ def test_shifter_in_studio(tmp_path, monkeypatch):
         p.reverse_combo.setCurrentIndex(1)
         got = shifter.load(settings.shifter_path())
         assert (got.x, got.yaw_deg, got.reverse) == (0.41, 7, "left")
+    finally:
+        win.close()
+        app.processEvents()
+
+
+# --- готов 3D модел и споделяне (като при волана) ---
+
+def _export(tmp_path, scale=1.0, up="z", turn=0.0, extra=None):
+    """Моделът по размери като чужд файл: други единици, друга ос нагоре, завъртян, изместен."""
+    import trimesh
+    from pracing_mr import shifter_model as sm
+    m = shifter.both_meshes(shifter.ShifterSize(margin=0))
+    v, f = m.vertices, m.faces
+    if extra is not None:
+        v, f = np.vstack([v, extra.vertices]), np.vstack([f, np.asarray(extra.faces) + len(v)])
+    a = math.radians(turn)
+    v = v @ np.array([[math.cos(a), 0, math.sin(a)], [0, 1, 0], [-math.sin(a), 0, math.cos(a)]])   # обратното на place()
+    v = v @ sm.UP[up] * scale + [3.0, -7.0, 1.0]
+    p = tmp_path / "their.stl"
+    trimesh.Trimesh(v, f, process=False).export(str(p))
+    return p
+
+
+@pytest.mark.parametrize("scale,up,turn", [(1000, "z", 0), (1, "y", 90), (39.37, "-x", 35)])
+def test_file_in_any_units_and_axes_becomes_the_same_shifter(tmp_path, scale, up, turn):
+    pytest.importorskip("skimage")
+    from pracing_mr import shifter_model as sm
+    p = _export(tmp_path, scale, up, turn)
+    got = sm.import_file(p, sm.ImportOptions(up=up, turn_deg=turn), 0.0)
+    want = shifter.ShifterSize(margin=0)
+    b, l = got.body.vertices * 1000, got.lever.vertices * 1000
+    assert np.ptp(b, axis=0) == pytest.approx([want.width, want.height, want.base], abs=2.5)
+    assert b[:, 1].max() == pytest.approx(0, abs=1.5) and l[:, 1].max() == pytest.approx(want.lever, abs=1.5)
+    assert l[:, 1].min() == pytest.approx(-sm.ROD_MM, abs=2)                       # продължава в кутията
+    assert np.abs((l.max(0) + l.min(0))[[0, 2]] / 2).max() < 1.5                   # оста на лоста е в нулата
+    assert np.hypot(l[:, 0], l[:, 2]).max() == pytest.approx(want.knob / 2, abs=1.5)
+
+
+def test_what_is_above_the_box_but_not_the_lever_stays_with_the_box(tmp_path):
+    pytest.importorskip("skimage")
+    import trimesh
+    from pracing_mr import shifter_model as sm
+    screw = trimesh.creation.box(extents=[0.008, 0.012, 0.008], transform=trimesh.transformations.translation_matrix([0.035, 0.002, 0.035]))
+    got = sm.import_file(_export(tmp_path, 1000, extra=screw), sm.ImportOptions(), 0.0)
+    assert got.body.vertices[:, 1].max() * 1000 == pytest.approx(8, abs=1.5)
+    assert np.hypot(got.lever.vertices[:, 0], got.lever.vertices[:, 2]).max() * 1000 < 20
+
+
+def test_shared_file_gives_the_same_parts_and_my_margin_stays_here(tmp_path):
+    pytest.importorskip("skimage")
+    from pracing_mr import shifter_model as sm
+    first = sm.import_file(_export(tmp_path, 1000), sm.ImportOptions(), 6.0)
+    sm.write(first, tmp_path)
+    other = sm.from_ready(tmp_path / "shifter_model.obj", 0.0)                     # друг човек, без ореол
+    assert np.ptp(first.whole.vertices[:, 0]) * 1000 == pytest.approx(89, abs=2)
+    assert np.ptp(first.body.vertices[:, 0]) * 1000 == pytest.approx(101, abs=2.5)
+    assert np.ptp(other.body.vertices[:, 0]) * 1000 == pytest.approx(89, abs=2)
+    assert other.lever.vertices[:, 1].max() * 1000 == pytest.approx(142, abs=2)
+
+
+def test_wrong_files_say_what_is_wrong(tmp_path):
+    from pracing_mr import shifter_model as sm
+    p = _export(tmp_path, 1000)
+    with pytest.raises(ValueError, match="lower than the whole"):
+        sm.import_file(p, sm.ImportOptions(height_mm=100, box_mm=100), 0)
+    flat = tmp_path / "flat.obj"
+    flat.write_text("v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n")
+    with pytest.raises(ValueError):
+        sm.import_file(flat, sm.ImportOptions(up="z"), 0)
+
+
+def test_library_keeps_wheels_and_shifters_apart(tmp_path):
+    from pracing_mr import model_library as ml
+    row = {"id": "a-b", "brand": "B", "model": "M", "obj_sha256": "0" * 64}
+    data = {"models": [row], "shifters": [{**row, "id": "c-d"}]}
+    assert [e.id for e in ml.parse_index(data)] == ["a-b"] and [e.id for e in ml.parse_index(data, ml.SHIFTER)] == ["c-d"]
+    assert ml.parse_index({"models": [row]}, ml.SHIFTER) == []                     # списък отпреди лостовете
+    p = tmp_path / "m.obj"
+    wheel_mesh.write_obj(shifter.both_meshes(shifter.ShifterSize(margin=0)), p)
+    body = ml.share_payload(p, b"\xff\xd8\xffx", "0.21.0", "DIY", "H", kind=ml.SHIFTER)
+    assert body["kind"] == "shifter" and body["size_mm"] == pytest.approx(248, abs=0.5)
+    lib = ml.Library(tmp_path / "lib", kind=ml.SHIFTER)
+    e = lib.keep(p)
+    assert e.brand == "My shifter" and lib.find(p) == e.id
+
+
+def test_shifter_model_in_studio(tmp_path, monkeypatch):
+    pytest.importorskip("PySide6")
+    pytest.importorskip("skimage")
+    from PySide6.QtWidgets import QApplication
+    from pracing_mr import model_library as ml
+    from pracing_mr.gui import MainWindow
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    app = QApplication.instance() or QApplication([])
+    cfg = StudioSettings()
+    win = MainWindow(cfg, Engine(cfg, block=shm.SharedBlock(), api=FakeApi()), settings_path=tmp_path / "studio.json")
+    try:
+        p, data = win.shifter_panel, settings.data_dir()
+        win.cockpit.tiles["shifter"].switch.setChecked(True)
+        simple = (data / "shifter.obj").read_bytes()
+        assert p.file_card.isHidden() and not p.size_card.isHidden()
+        p.on_file(str(_export(tmp_path, 1000)))
+        p.jobs.wait()
+        mine = (data / "shifter.obj").read_bytes()
+        assert mine != simple and not p.file_card.isHidden() and p.size_card.isHidden()
+        # счупен файл: казва го, а в играта остава последният добър
+        bad = tmp_path / "bad.stl"
+        bad.write_text("nothing")
+        p.on_file(str(bad))
+        p.jobs.wait()
+        assert "cannot be loaded" in p.model_label.text() and (data / "shifter.obj").read_bytes() == mine
+        p.on_file(str(_export(tmp_path, 1000)))
+        p.jobs.wait()
+        # споделен модел: моят остава в списъка като „My shifter“ и се връща
+        lib = p.library()
+        dlg = p.on_share()
+        assert dlg.kind is ml.SHIFTER and dlg.windowTitle() == "Share your shifter model" and dlg.jpeg
+        dlg.close()
+        own = next(iter(lib.installed().values()))      # запазен сам при избора на друг файл
+        p.load_shared(lib, own.id)
+        p.jobs.wait()
+        assert cfg.shifter.ready and p.file_card.isHidden()
+        p.margin_spin.setValue(8)
+        p.write_timer.stop()
+        p.write_model()
+        p.jobs.wait()
+        wide = wheel_mesh.read_obj(data / "shifter.obj").vertices[:, 0]
+        assert np.ptp(wide) * 1000 == pytest.approx(89 + 16, abs=3)
+        p.on_simple()
+        assert not cfg.shifter.path and not p.size_card.isHidden()
+        assert [e.brand for e in lib.installed().values()] == ["My shifter"]       # не се трупа втори път
+        again = StudioSettings.from_dict(cfg.to_dict())
+        assert again.shifter == cfg.shifter
     finally:
         win.close()
         app.processEvents()

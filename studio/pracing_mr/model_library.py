@@ -54,6 +54,25 @@ class LibraryError(Exception):
     pass
 
 
+@dataclass(frozen=True)
+class Kind:
+    """26.12: същата библиотека и за други предмети. key: редът им в index.json; Studio отпреди тях чете само „models“
+    (воланите) и не ги вижда. Файлът на модела винаги се казва wheel.obj(.gz)."""
+    name: str
+    key: str
+    folder: str       # в %LOCALAPPDATA%/PRacing-MR
+    title: str
+    noun: str
+    example: str
+    mine: str
+    brands: tuple
+
+
+WHEEL = Kind("wheel", "models", "models", "Wheel models", "wheel", "GT Neo", "My wheel", BRANDS)
+SHIFTER = Kind("shifter", "shifters", "shifters", "Shifter models", "shifter", "TH8A", "My shifter",
+               ("Fanatec", "Logitech", "MOZA", "Simagic", "SIMSONN", "SHH", "Thrustmaster", "DIY"))
+
+
 @dataclass
 class Entry:
     id: str
@@ -97,8 +116,10 @@ def parse_entry(d) -> Entry | None:
     return Entry(d["id"], size_mm=size, triangles=tris, date=clean(d.get("date"), 10), **text, **sha)
 
 
-def parse_index(data) -> list[Entry]:
-    rows = data.get("models") if isinstance(data, dict) else None
+def parse_index(data, kind: Kind = WHEEL) -> list[Entry]:
+    rows = data.get(kind.key) if isinstance(data, dict) else None
+    if rows is None and kind is not WHEEL and isinstance(data, dict):
+        return []           # списък отпреди този вид предмети
     if not isinstance(rows, list):
         raise LibraryError("the model list is damaged")
     found = {e.id: e for e in map(parse_entry, rows) if e and e.obj_sha256}
@@ -125,7 +146,7 @@ def check_obj(data: bytes) -> wheel_mesh.Mesh:
         raise LibraryError("the model file is damaged")
     span = float(np.ptp(v[:, :2], axis=0).max()) * 1000
     if not SIZE_MM[0] <= span <= SIZE_MM[1] or np.abs(v).max() > 1.0:
-        raise LibraryError(f"the model is not the size of a wheel ({span:.0f} mm)")
+        raise LibraryError(f"the model is not the size of a wheel or a shifter ({span:.0f} mm)")
     return wheel_mesh.Mesh(v, f)
 
 
@@ -163,8 +184,9 @@ def _write(path: Path, data: bytes) -> None:
 
 
 class Library:
-    def __init__(self, root: Path | None = None, base: str = RAW, get=fetch):
-        self.root = Path(root) if root else settings.data_dir() / "models"
+    def __init__(self, root: Path | None = None, base: str = RAW, get=fetch, kind: Kind = WHEEL):
+        self.kind = kind
+        self.root = Path(root) if root else settings.data_dir() / kind.folder
         self.base, self.get = base, get
         self.cache = self.root / "_cache"
 
@@ -172,14 +194,14 @@ class Library:
     def cached(self) -> list[Entry]:
         """Последният списък (без мрежа); няма или повреден = празен."""
         try:
-            return parse_index(json.loads((self.cache / "index.json").read_text(encoding="utf-8")))
+            return parse_index(json.loads((self.cache / "index.json").read_text(encoding="utf-8")), self.kind)
         except (OSError, ValueError, LibraryError, RecursionError):
             return []
 
     def sync(self) -> list[Entry]:
         data = self.get(f"{self.base}/index.json", MAX_INDEX)
         try:
-            found = parse_index(json.loads(data.decode("utf-8")))
+            found = parse_index(json.loads(data.decode("utf-8")), self.kind)
         except (ValueError, RecursionError):
             raise LibraryError("the model list is damaged") from None
         _write(self.cache / "index.json", data)
@@ -260,7 +282,7 @@ class Library:
             return None
         mesh = wheel_mesh.read_obj(obj_path)
         day = dt.date.today().isoformat()
-        e = Entry(f"my-{uuid.uuid4().hex[:8]}", "My wheel", day, size_mm=front_size(mesh), triangles=len(mesh.faces),
+        e = Entry(f"my-{uuid.uuid4().hex[:8]}", self.kind.mine, day, size_mm=size_of(mesh, self.kind), triangles=len(mesh.faces),
                   date=day)
         _write(self.obj(e.id), obj_path.read_bytes())
         if photo:
@@ -274,10 +296,17 @@ def front_size(mesh: wheel_mesh.Mesh) -> float:
     return settings_for_existing(mesh.vertices)["size_mm"]
 
 
+def size_of(mesh: wheel_mesh.Mesh, kind: Kind) -> float:
+    """Диаметърът на волана; височината на лоста."""
+    if kind is WHEEL:
+        return front_size(mesh)
+    return round(float(np.ptp(mesh.vertices[:, 1])) * 1000, 1)
+
+
 # --- споделяне ---
 
 def share_payload(obj_path: Path, photo: bytes, version: str, brand: str, model: str, description: str = "",
-                  author: str = "", email: str = "") -> dict:
+                  author: str = "", email: str = "", kind: Kind = WHEEL) -> dict:
     """Точно това, което се праща. Без номера на инсталацията: репото е публично. Мейлът (по желание) остава в
     частното репо: в model.json, списъка и PR-а го няма."""
     brand, model = clean(brand, LIMITS["brand"]), clean(model, LIMITS["model"])
@@ -299,7 +328,8 @@ def share_payload(obj_path: Path, photo: bytes, version: str, brand: str, model:
         raise LibraryError("the model is too detailed to share")
     return {"version": version, "brand": brand, "model": model,
             "description": clean(description, LIMITS["description"], True), "author": clean(author, LIMITS["author"]),
-            "email": email, "license": LICENSE, "size_mm": front_size(mesh), "triangles": len(mesh.faces),
+            "email": email, "license": LICENSE, "size_mm": size_of(mesh, kind),
+            **({} if kind is WHEEL else {"kind": kind.name}), "triangles": len(mesh.faces),
             "obj_gz": base64.b64encode(gz).decode("ascii"), "photo_jpg": base64.b64encode(photo).decode("ascii")}
 
 

@@ -33,8 +33,9 @@ Download and news: **[pracinglab.com/en/pracing-mr](https://pracinglab.com/en/pr
 - **Recenter like in the game:** sit, press Recenter, and the game's cockpit lines up with your wheel again. Put it
   on the same wheel button you use to recenter the game. When Virtual Desktop resets the view (holding the Meta
   button, or headset off and on), the wheel stays on the real one in your room.
-- **Shifter:** your H-pattern shifter stays in view next to the wheel. Turn it on in **Cockpit view → Shifter**, set its size
-  there and its place in the overlay. It is linked to the wheel, and its lever leans with your gear.
+- **Shifter:** your H-pattern shifter stays in view next to the wheel. Turn it on in **Cockpit view → Shifter** and set
+  its size there, or load a 3D model: your own or a shared one. Its place is set in the overlay. It is linked to the
+  wheel, and its lever leans with your gear. In the overlay you choose if moving the wheel moves the whole cockpit.
 - **Image and performance:** crop the game's field of view to save GPU (in Studio or in the overlay's View tab); in games with dynamic foveated rendering, move the sharp zone
   a bit down, where you really look while driving (nobody looks dead ahead; the headset has no eye
   tracking, so the game gets a fixed gaze, not a moving one); set antialiasing for the wheel and hands.

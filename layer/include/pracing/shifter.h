@@ -11,7 +11,7 @@
 //   pitch = 0                    (+ = горният край към пилота)
 //   scale = 1
 //   reverse = right              (къде е задната: left = горе вляво, right = долу вдясно)
-//   travel_mm = 21               (колко се мести лостът напред/назад при плочата)
+//   travel_mm = 18               (колко се мести лостът напред/назад при плочата)
 // Без OpenXR/D3D зависимост: тества се в test_layer.cpp. Огледало: studio/pracing_mr/shifter.py.
 #pragma once
 #include <algorithm>
@@ -26,8 +26,8 @@
 namespace pracing {
 
 constexpr int kGearNeutral = 0, kGearReverse = 7;  // 1..6 = предавките
-constexpr float kShifterPivotM = 0.09f;            // оста на лоста е толкова под горната плоча
-constexpr float kShifterGateM = 0.0193f;           // между два канала на кулисата
+constexpr float kShifterPivotM = 0.076f;           // оста на лоста е толкова под горната плоча
+constexpr float kShifterGateM = 0.0163f;           // между два канала на кулисата
 constexpr float kMinShifterTravelM = 0.0f, kMaxShifterTravelM = 0.05f;
 constexpr float kMinShifterScale = 0.5f, kMaxShifterScale = 2.0f;
 
@@ -36,7 +36,7 @@ struct ShifterSettings {
   float yaw_deg = 0, pitch_deg = 0;
   float scale = 1.0f;
   bool reverse_right = true;
-  float travel_m = 0.021f;
+  float travel_m = 0.018f;
 };
 
 inline ShifterSettings ClampShifter(ShifterSettings s) {
@@ -52,6 +52,13 @@ inline ShifterSettings ClampShifter(ShifterSettings s) {
 inline Pose ShifterPose(const WheelPlacement& wheel, const ShifterSettings& s) {
   const Quat q = QuatMul(QuatAxisAngle({0, 1, 0}, s.yaw_deg * kDegToRad), QuatAxisAngle({1, 0, 0}, s.pitch_deg * kDegToRad));
   return ComposePose({YawQuat(wheel), wheel.p}, {q, s.p});
+}
+
+// 26.12 (потребителят): мести се само воланът: другото остава, където е в стаята (мястото му спрямо волана се мени).
+inline void KeepInRoom(const WheelPlacement& before, const WheelPlacement& after, ShifterSettings* s) {
+  const Vec3 room = ShifterPose(before, *s).p;
+  s->p = Rotate(QuatConj(YawQuat(after)), Sub(room, after.p));
+  s->yaw_deg = std::remainder(s->yaw_deg + before.yaw_deg - after.yaw_deg, 360.0f);
 }
 
 // Каналът (ляво/дясно) и посоката (напред = -z) на предавката. Четири канала: задната е в крайния ляв или десен.

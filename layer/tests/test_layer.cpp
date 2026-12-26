@@ -1206,8 +1206,8 @@ int main(int argc, char** argv) {
     // файлът: същите байтове като Python (studio/tests/test_shifter.py)
     ShifterSettings from;
     CHECK(FormatShifter(from) == "[shifter]\nposition = 0.36000 -0.14000 0.02000\nyaw = 0.000\npitch = 0.000\nscale = 1.0000\n"
-                              "reverse = right\ntravel_mm = 21.0\n");
-    s.yaw_deg = 12.5f, s.pitch_deg = -3, s.scale = 1.1f, s.travel_m = 0.018f;
+                              "reverse = right\ntravel_mm = 18.0\n");
+    s.yaw_deg = 12.5f, s.pitch_deg = -3, s.scale = 1.1f, s.travel_m = 0.015f;
     CHECK(ParseShifter(FormatShifter(s), &from) && FormatShifter(from) == FormatShifter(s) && !from.reverse_right);
     CHECK(ParseShifter("[shifter]\nyaw = 5\nnew_key = a b\nscale = 9\n", &from) && from.yaw_deg == 5 && from.scale == kMaxShifterScale);
     const std::string kept = FormatShifter(from);
@@ -1242,8 +1242,35 @@ int main(int argc, char** argv) {
     NEAR(s.p.x, x + 0.005f, 1e-6);
     m.row = 9;
     CHECK(m.Apply(go_enter, t) == kOvShifter && s.p.x == ShifterSettings{}.p.x && s.scale == 1.1f && !s.reverse_right);
+    // 26.12: „само воланът“: лостът остава на мястото си в стаята; „целият кокпит“: спрямо волана
+    m.tab = OverlayMenu::kTabWheel;
+    CHECK(m.Rows()[2] == OvRow::kMoveAll && m.Lines(t)[2].value == "The whole cockpit");
+    s.yaw_deg = 10;
+    t.placed = true;
+    for (bool all : {true, false}) {
+      if (panel.move_all != all) {
+        m.row = 2;
+        CHECK(m.Apply(go_enter, t) == kOvPanel && panel.move_all == all);
+      }
+      for (OvRow row : {OvRow::kSide, OvRow::kHeight, OvRow::kDistance, OvRow::kTurn, OvRow::kTilt}) {
+        const Pose was = ShifterPose(w, s);
+        const ShifterSettings rel = s;
+        const std::vector<OvRow> rows = m.Rows();
+        m.row = static_cast<int>(std::find(rows.begin(), rows.end(), row) - rows.begin());
+        CHECK(m.Apply(go_right, t) == (all ? kOvPose : kOvPose | kOvShifter));
+        const Pose now = ShifterPose(w, s);
+        const Vec3 d = Sub(now.p, was.p), f0 = Rotate(was.q, {0, 0, 1}), f1 = Rotate(now.q, {0, 0, 1});
+        const float moved_mm = std::sqrt(d.x * d.x + d.y * d.y + d.z * d.z) * 1000;
+        if (all) CHECK(s.p.x == rel.p.x && s.yaw_deg == rel.yaw_deg && (row == OvRow::kTilt || moved_mm > 1));
+        else CHECK(moved_mm < 0.01f && std::fabs(f0.x - f1.x) < 1e-4f);
+      }
+    }
+    PanelPlace again;
+    CHECK(ParsePanelPlace(FormatPanelPlace(panel), &again) && !again.move_all);
+    CHECK(ParsePanelPlace("[overlay]\nx = 0\n", &again) && again.move_all);  // стар файл
+    m.tab = OverlayMenu::kTabShifter;
     m.SetShifter(false);
-    CHECK(m.tab == OverlayMenu::kTabWheel);
+    CHECK(m.tab == OverlayMenu::kTabWheel && m.Rows()[2] == OvRow::kSide);
   }
 
   if (failures == 0) std::puts("layer tests passed");

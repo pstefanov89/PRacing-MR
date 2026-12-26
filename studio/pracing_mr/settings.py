@@ -152,6 +152,10 @@ class ShifterSettings:
     first_button: int = 1       # 1-ва; 2..6 са следващите бутони
     reverse_button: int = 7
     size: dict = field(default_factory=dict)
+    # готов 3D модел вместо кутията по размери: path ("" = без), ready = наш файл (от библиотеката), иначе import_opts
+    path: str = ""
+    ready: bool = False
+    import_opts: dict = field(default_factory=dict)
 
 
 @dataclass

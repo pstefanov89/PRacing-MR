@@ -37,6 +37,7 @@ struct PanelPlace {
   float distance_m = 1.2f;
   float size = 0.30f;
   float opacity = 0.85f;
+  bool move_all = true;     // 26.12: местенето на волана носи целия кокпит (лоста и следващите предмети)
   float timeout_s = 15.0f;  // 15.12: затваря се сам след толкова секунди без клавиш; 0 = никога
 };
 constexpr float kMinPanelXY = -0.6f, kMaxPanelXY = 0.6f;
@@ -57,9 +58,9 @@ inline PanelPlace ClampPanel(PanelPlace p) {
 
 // overlay.ini ([overlay], %LOCALAPPDATA%\PRacing-MR): пише се от overlay-а; липсващ ред = по подразбиране
 inline std::string FormatPanelPlace(const PanelPlace& p) {
-  char b[240];
-  std::snprintf(b, sizeof(b), "x %.3f\ny %.3f\ndistance %.2f\nsize %.3f\nopacity %.2f\ntimeout %.0f\n",
-                p.x, p.y, p.distance_m, p.size, p.opacity, p.timeout_s);
+  char b[260];
+  std::snprintf(b, sizeof(b), "x %.3f\ny %.3f\ndistance %.2f\nsize %.3f\nopacity %.2f\ntimeout %.0f\nmove_all %d\n",
+                p.x, p.y, p.distance_m, p.size, p.opacity, p.timeout_s, p.move_all ? 1 : 0);
   return IniText("overlay", b);
 }
 inline bool ParsePanelPlace(const std::string& text, PanelPlace* out) {
@@ -75,6 +76,7 @@ inline bool ParsePanelPlace(const std::string& text, PanelPlace* out) {
     else if (key == "distance") p.distance_m = v;
     else if (key == "size") p.size = v;
     else if (key == "timeout") p.timeout_s = v;
+    else if (key == "move_all") p.move_all = v != 0;
     else if (key == "opacity") p.opacity = v;  // непознат ключ: пропуска се (по-нова версия)
   }
   if (!in.eof()) return false;
@@ -150,7 +152,7 @@ enum class OvRow {
   kShowHands, kHandLook, kHandMargin, kHandFinger,
   kPanelSide, kPanelHeight, kPanelDistance, kPanelSize, kPanelOpacity, kPanelTimeout,
   kFovOuter, kFovInner, kFovTop, kFovBottom, kFovResolution, kFovSave, kFovUndo,
-  kShowShifter, kShifterSide, kShifterHeight, kShifterDistance, kShifterTilt, kShifterTurn, kShifterScale,
+  kMoveAll, kShowShifter, kShifterSide, kShifterHeight, kShifterDistance, kShifterTilt, kShifterTurn, kShifterScale,
   kShifterTravel, kShifterReset,
 };
 
@@ -198,9 +200,12 @@ class OverlayMenu {
     if (tab == kTabPanel)
       return {OvRow::kTabs,      OvRow::kPanelSide, OvRow::kPanelHeight, OvRow::kPanelDistance,
               OvRow::kPanelSize, OvRow::kPanelOpacity, OvRow::kPanelTimeout};
-    return {OvRow::kTabs,       OvRow::kShowWheel,   OvRow::kSide,     OvRow::kHeight,    OvRow::kDistance,
+    std::vector<OvRow> wheel = {OvRow::kTabs, OvRow::kShowWheel, OvRow::kSide,     OvRow::kHeight,    OvRow::kDistance,
             OvRow::kTilt,       OvRow::kTurn,        OvRow::kWheelScale, OvRow::kSave,  OvRow::kLoad,
             OvRow::kRecenter,   OvRow::kPlaceFront};
+    // само ако има какво да се мести с волана
+    if (has_shifter) wheel.insert(wheel.begin() + 2, OvRow::kMoveAll);
+    return wheel;
   }
   OvRow Current() const { return Rows()[row]; }
 
@@ -227,6 +232,16 @@ class OverlayMenu {
   }
 
   unsigned Apply(const OverlayKeys& k, OverlayTarget& t) {
+    const WheelPlacement before = *t.wheel;
+    unsigned ch = ApplyRow(k, t);
+    if ((ch & kOvPose) && t.shifter && !t.panel->move_all) {
+      KeepInRoom(before, *t.wheel, t.shifter);
+      ch |= kOvShifter;
+    }
+    return ch;
+  }
+
+  unsigned ApplyRow(const OverlayKeys& k, OverlayTarget& t) {
     if (!open) return kOvNone;
     const int n = static_cast<int>(Rows().size());
     if (k.up) row = (row + n - 1) % n;
@@ -236,7 +251,8 @@ class OverlayMenu {
       const OvRow r = Current();
       if (r == OvRow::kShowWheel || r == OvRow::kShowHands || r == OvRow::kHandLook || r == OvRow::kSave ||
           r == OvRow::kLoad || r == OvRow::kRecenter || r == OvRow::kPlaceFront || r == OvRow::kFovSave ||
-          r == OvRow::kFovUndo || r == OvRow::kShowShifter || r == OvRow::kShifterReset)
+          r == OvRow::kFovUndo || r == OvRow::kShowShifter || r == OvRow::kShifterReset ||
+          r == OvRow::kMoveAll)
         dir = 1;
     }
     if (!dir) return kOvNone;
@@ -316,6 +332,9 @@ class OverlayMenu {
         c.up = t.fov_running->up, c.down = t.fov_running->down;
         return kOvFov;
       }
+      case OvRow::kMoveAll:
+        t.panel->move_all = !t.panel->move_all;
+        return kOvPanel;
       case OvRow::kShowShifter:
         if (!t.shifter_visible) return kOvNone;
         *t.shifter_visible = !*t.shifter_visible;
@@ -398,6 +417,7 @@ class OverlayMenu {
         case OvRow::kHandLook: l = Line("Look", *t.hand_mode == 1 ? "Silhouette" : "Real (camera)"); break;
         case OvRow::kHandMargin: l = Line("Margin around the hands", Mm(*t.hand_margin_m, false)); break;
         case OvRow::kHandFinger: l = Line("Finger length", Mm(*t.hand_finger_m, false)); break;
+        case OvRow::kMoveAll: l = Line("Moving it moves", t.panel->move_all ? "The whole cockpit" : "Only the wheel"); break;
         case OvRow::kShowShifter: l = Line("Show the shifter", t.shifter_visible && *t.shifter_visible ? "On" : "Off"); break;
         case OvRow::kShifterSide: l = Line("Left / right of the wheel", Mm(ShifterOf(t).p.x)); break;
         case OvRow::kShifterHeight: l = Line("Below / above the wheel", Mm(ShifterOf(t).p.y)); break;

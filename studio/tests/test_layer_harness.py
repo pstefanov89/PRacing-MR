@@ -1516,7 +1516,7 @@ def test_shifter_linked_to_the_wheel_leans_with_the_gear(setup):
     # началото (средата на плочата) е 0.15 надясно и 0.10 под волана: (0.15, 1.10, Z)
     shifter.save(shifter.ShifterPlace(0.15, -0.10, 0.0, reverse="left", travel_mm=5.0), data / "shifter.ini")
     box, knob = (0.15, 1.07, Z), (0.15, 1.19, Z)
-    leaned = (0.15 + 0.0579, 1.19, Z)      # канал 5-6: 29 мм при плочата; топката е двойно по-далеч от оста
+    leaned = (0.15 + 0.0534, 1.19, Z)      # канал 5-6: 24 мм при плочата; топката е двойно по-далеч от оста
     block = h.studio
     try:
         write_angle(block, 0.0, mask=only)
