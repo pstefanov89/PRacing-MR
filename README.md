@@ -153,8 +153,8 @@ number.
 **Test builds:** every open pull request with a file in `changes/` gets a test build by itself. A new commit
 removes it at once and the new one takes its place in about 20 minutes, so the list never has an outdated build; it is
 also removed when the pull request is closed. In Studio, with **Join the beta program** on, **About → Test builds**
-lists them: **Install** puts one on this PC, and the official version is one click away in the same list. Studio never
-offers a test build by itself.
+lists them: **Install** puts one on this PC, and while a test build runs, **Back to official** stays in the menu on the
+left. Studio never offers a test build by itself.
 
 Reports and usage data are signed with a key that only the release build has (Actions secret `PRACING_REPORT_KEY`;
 the site checks it). Studio built or run from source cannot send them unless you set that variable yourself.
