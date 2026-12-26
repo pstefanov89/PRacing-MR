@@ -781,3 +781,18 @@ def test_about_coffee_button_opens_kofi(window, monkeypatch):
     root = Path(__file__).resolve().parents[2]
     assert "ko_fi: pracinglab" in (root / ".github" / "FUNDING.yml").read_text(encoding="utf-8")
     assert gui.KOFI in (root / "README.md").read_text(encoding="utf-8")
+
+
+def test_model_section_loads_the_3d_libraries_once(window, monkeypatch):
+    """26.12: библиотеките за модела се зареждат отзад при отваряне на Model, не при пускане и само веднъж."""
+    from pracing_mr import gui
+    calls = []
+    monkeypatch.setattr(gui.model_import, "preload_libs", lambda: calls.append(1) or object())
+    window.show_page("controls")
+    window.show_page("cockpit")
+    window.cockpit.open("wheel", "Position")
+    assert calls == []
+    window.cockpit.open("wheel", "Model")
+    window.cockpit.open("wheel", "Input")
+    window.cockpit.open("wheel", "Model")
+    assert calls == [1]

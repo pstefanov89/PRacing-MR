@@ -15,6 +15,7 @@
 from __future__ import annotations
 
 import math
+import threading
 from dataclasses import dataclass, replace
 from pathlib import Path
 
@@ -29,6 +30,33 @@ GAME_CELL_MM = 3.0      # опростяването; 10.12, скан на во�
 MAX_DEPTH_MM = 300.0    # по-дълбокото не е волан (база, стойка)
 MAX_SAMPLES = 4_000_000
 WHEEL_MM = (200.0, 420.0)  # 23.12: толкова е истински волан; така се познава в какви единици е файлът
+
+_libs_lock = threading.Lock()
+
+
+def load_libs() -> None:
+    """26.12: trimesh, scipy и skimage. Първият път след пускане четенето им от диска е по-дълго от самия модел
+    (измерено: 8.8 s студено, 1.4 s топло; моделът 3.5 s). Ключалката: две нишки не ги зареждат едновременно
+    (кръговите import-и вътре дават наполовина заредени модули), втората изчаква."""
+    with _libs_lock:
+        import scipy.ndimage  # noqa: F401
+        import scipy.spatial  # noqa: F401
+        import skimage.measure  # noqa: F401
+        import trimesh  # noqa: F401
+
+
+def preload_libs() -> threading.Thread:
+    """Отзад, докато човекът още избира файла. daemon: затварянето на Studio не я чака."""
+    t = threading.Thread(target=_preload, name="model-libs", daemon=True)
+    t.start()
+    return t
+
+
+def _preload() -> None:
+    try:
+        load_libs()
+    except Exception:  # noqa: BLE001 - грешката се показва при самото зареждане на модел
+        pass
 
 
 @dataclass
@@ -62,6 +90,7 @@ class ImportResult:
 
 def load(path: str | Path) -> tuple[np.ndarray, np.ndarray]:
     """Върховете и триъгълниците (всички части на сцената заедно)."""
+    load_libs()
     import trimesh
     if Path(path).suffix.lower() not in EXTENSIONS:
         raise ValueError(f"unknown format (use: {', '.join(EXTENSIONS)})")
@@ -101,7 +130,8 @@ def convex_hull(pts: np.ndarray) -> np.ndarray:
     """Върховете на изпъкналата обвивка (2D): scipy (бързо); монотонна верига, ако scipy не може (на една права)."""
     pts = np.asarray(pts, float)
     try:
-        from scipy.spatial import ConvexHull
+        with _libs_lock:              # само scipy.spatial: това върви и при пускане на Studio
+            from scipy.spatial import ConvexHull
         return pts[ConvexHull(pts).vertices]
     except Exception:  # noqa: BLE001 - QhullError (плоско, малко точки): по бавния път
         pass
@@ -187,19 +217,31 @@ def guess_size(V: np.ndarray, F: np.ndarray, opt: ImportOptions) -> float | None
     return round(fits[0], 1) if fits else None
 
 
+def surface_points(P: np.ndarray, F: np.ndarray, per_mm2: float) -> np.ndarray:
+    """Точки по повърхността, равномерно: всеки триъгълник получава своя дял по площ (trimesh тегли триъгълник за
+    всяка точка поотделно: 0.85 s за 2.2 млн. точки). 26.12"""
+    t = P[F].astype(np.float32)
+    a, e1, e2 = t[:, 0], t[:, 1] - t[:, 0], t[:, 2] - t[:, 0]
+    area = np.linalg.norm(np.cross(e1, e2).astype(np.float64), axis=1) / 2
+    total = float(area.sum())
+    count = int(min(MAX_SAMPLES, max(20000, per_mm2 * total)))
+    ends = np.floor(np.cumsum(area) * (count / total)).astype(np.int64)
+    k = np.repeat(np.arange(len(F)), np.diff(ends, prepend=0))
+    u, w = np.random.default_rng(1).random((2, len(k)), dtype=np.float32)
+    out = u + w > 1                              # другата половина на успоредника: обратно в триъгълника
+    u[out], w[out] = 1 - u[out], 1 - w[out]
+    return a[k] + u[:, None] * e1[k] + w[:, None] * e2[k]
+
+
 def solid(P: np.ndarray, F: np.ndarray, depth_mm: float) -> tuple[np.ndarray, np.ndarray]:
     """Повърхността -> плътни кубчета VOX мм (кухият скан става плътен). Връща ги и мм на кубче [0, 0, 0]."""
-    import trimesh
     from scipy import ndimage
     full = min(float(-P[:, 2].min()), MAX_DEPTH_MM)
     lo = np.array([P[:, 0].min(), P[:, 1].min(), -full]) - 2 * VOX
     hi = np.array([P[:, 0].max(), P[:, 1].max(), 0.0]) + 2 * VOX
     n = np.ceil((hi - lo) / VOX).astype(int) + 1
-    m = trimesh.Trimesh(P, F, process=False)
     # точки по повърхността (~4 на кубче по ръба); trimesh.voxelized дели дългите триъгълници до милиони
-    count = int(min(MAX_SAMPLES, max(20000, 4 * m.area / (VOX / 2) ** 2)))
-    pts, _ = trimesh.sample.sample_surface(m, count, seed=1)
-    pts = np.vstack([pts, P])
+    pts = np.vstack([surface_points(P, F, 4 / (VOX / 2) ** 2), P])
     idx = np.round((pts - lo) / VOX).astype(int)
     ok = np.all((idx >= 0) & (idx < n), axis=1)
     occ = np.zeros(n, bool)
