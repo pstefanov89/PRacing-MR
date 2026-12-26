@@ -20,6 +20,7 @@ MAX_OBJ = 12_000_000
 MAX_TRIANGLES = 150_000
 TEXT = {"brand": 40, "model": 60, "description": 600, "author": 40}
 LICENSE = "CC0-1.0"
+KINDS = {"wheel": "models", "shifter": "shifters"}   # its list in index.json; a Studio without shifters reads only "models"
 
 
 def need(ok, why):
@@ -46,7 +47,7 @@ def check_obj(gz: bytes) -> int:
     need(all(math.isfinite(x) and abs(x) <= 1 for p in v for x in p), "a vertex is too far")
     need(all(1 <= i <= len(v) for f in faces for i in f), "a triangle without a vertex")
     span = 1000 * max(max(p[k] for p in v) - min(p[k] for p in v) for k in (0, 1))
-    need(100 <= span <= 600, f"{span:.0f} mm is not a steering wheel")
+    need(100 <= span <= 600, f"{span:.0f} mm is not a steering wheel or a shifter")
     return len(faces)
 
 
@@ -65,6 +66,7 @@ def entry(folder: Path) -> dict:
     need(info.get("license") == LICENSE, f"the license is not {LICENSE}")
     for k, limit in TEXT.items():
         need(isinstance(info.get(k), str) and len(info[k]) <= limit, f"{k}: text up to {limit} characters")
+    need(info.get("kind", "wheel") in KINDS, "unknown kind")
     need(info["brand"].strip() and info["model"].strip(), "brand and model are needed")
     need(isinstance(info.get("size_mm"), (int, float)) and 100 <= info["size_mm"] <= 900, "bad size_mm")
     need(isinstance(info.get("date"), str) and re.fullmatch(r"\d{4}-\d\d-\d\d", info["date"]), "bad date")
@@ -75,16 +77,18 @@ def entry(folder: Path) -> dict:
 
 
 def main(check: bool) -> int:
-    models, bad = [], 0
+    lists, bad = {key: [] for key in KINDS.values()}, 0
     for folder in sorted(p for p in (ROOT / "models").glob("*") if p.is_dir()):
         try:
-            models.append(entry(folder))
+            found = entry(folder)
+            kind = json.loads((folder / "model.json").read_text(encoding="utf-8")).get("kind", "wheel")
+            lists[KINDS[kind]].append(found)
         except (ValueError, OSError, EOFError, KeyError, TypeError, AttributeError) as e:
             bad += 1
             print(f"BAD {folder.name}: {e}")
-    print(f"{len(models)} good, {bad} bad")
+    print(f"{sum(map(len, lists.values()))} good, {bad} bad")
     if not check:       # a bad one is left out, the others stay available
-        text = json.dumps({"format": 1, "models": models}, indent=1, ensure_ascii=False) + "\n"
+        text = json.dumps({"format": 1, **lists}, indent=1, ensure_ascii=False) + "\n"
         (ROOT / "index.json").write_text(text, encoding="utf-8", newline="\n")
     return 1 if bad else 0
 

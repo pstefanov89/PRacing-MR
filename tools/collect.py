@@ -24,7 +24,7 @@ def text(info: dict, repo: str) -> str:
     """A stranger's text goes in a code block: no mentions, links or pictures of theirs."""
     mid = info["id"]
     shown = json.dumps(info, indent=2, ensure_ascii=False).replace("`", "'")
-    return (f"@{OWNER}, a new wheel model to check.\n\n![photo](https://raw.githubusercontent.com/{repo}/share/{mid}/models/{mid}/photo.jpg)\n\n"
+    return (f"@{OWNER}, a new model to check.\n\n![photo](https://raw.githubusercontent.com/{repo}/share/{mid}/models/{mid}/photo.jpg)\n\n"
             f"```json\n{shown}\n```\n\nMerge = everyone sees it in Studio. Close = refused.\n\n"
             f"E-mail of the sender, if given (private): https://github.com/{INBOX_REPO}/blob/main/model-contacts/{mid}.txt\n")
 
@@ -42,6 +42,7 @@ def main(inbox: Path) -> int:
             continue
         try:
             info = entry(src)
+            kind = json.loads((src / "model.json").read_text(encoding="utf-8")).get("kind", "wheel").capitalize()
         except (ValueError, OSError, EOFError, KeyError, TypeError, AttributeError) as e:
             print(f"skipped {src.name!r}: {e}".replace("::", ": :"))
             continue
@@ -55,7 +56,7 @@ def main(inbox: Path) -> int:
         run("git", *BOT, "commit", "-q", "-m", f"Add {src.name}")
         run("git", "push", "-q", "--force", "origin", branch)
         title = " ".join("".join(c if c not in "@#`<>" else " " for c in f"{info['brand']} {info['model']}").split())
-        run("gh", "pr", "create", "--base", BASE, "--head", branch, "--title", f"Wheel model: {title}",
+        run("gh", "pr", "create", "--base", BASE, "--head", branch, "--title", f"{kind} model: {title}",
             "--body", text(info, repo))
         run("git", "checkout", "-q", "-B", BASE, f"origin/{BASE}")
         print(f"offered {src.name}")
