@@ -55,6 +55,23 @@ def test_layer_logs_give_games_headset_cost(data):
     assert info["layer_gpu_ms"] == pytest.approx(0.4)
 
 
+def test_vram_from_layer_logs_goes_to_the_summary(tmp_path):
+    # 21.12: редът „vram:“ на слоя (vram.h FormatVram); от няколко сесии -> тази с най-много за играта
+    a, b = tmp_path / "a.log", tmp_path / "b.log"
+    a.write_text("x\nvram: gpu 12084 MB; peak in the car: all programs 11000 MB, game 9500 MB, PRacing 245 MB"
+                 " (12 samples)\n", encoding="utf-8")
+    b.write_text("vram: gpu 12084 MB; peak in the car: game 7000 MB, PRacing 60 MB (3 samples)\n", encoding="utf-8")
+    info = sysinfo.from_layer_logs([a, b])
+    assert (info["vram_gpu_mb"], info["vram_all_mb"], info["vram_game_mb"], info["vram_pracing_mb"]) == \
+        (12084, 11000, 9500, 245)
+    # без броячите на Windows: няма „всички програми“, нищо не се измисля
+    assert sysinfo.parse_vram(b.read_text(encoding="utf-8")) == \
+        {"vram_gpu_mb": 12084, "vram_game_mb": 7000, "vram_pracing_mb": 60}
+    assert sysinfo.parse_vram("vram: the graphics card gives no memory data") == {}
+    s = sysinfo.summary("0.21.0", [a])
+    assert s["vram_all_mb"] == 11000 and s["vram_pracing_mb"] == 245
+
+
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows registry")
 def test_this_pc_is_described():
     # този компютър: истински регистър (не се знае какво има, само че е попълнено разумно)
@@ -186,6 +203,54 @@ def test_consent_is_saved(tmp_path):
     back = StudioSettings.load(tmp_path / "s.json")
     assert (back.telemetry, back.install_id, back.telemetry_sent) == (True, "abc", "2026-12-19")
     assert StudioSettings.from_dict({"telemetry": "yes"}).telemetry is None    # само истинско да/не
+
+
+# --- 24.12: базата и новото питане ---
+
+def _with_vram(data):
+    log = data / "layer.log"
+    log.write_text(log.read_text(encoding="utf-8")
+                   + "vram: gpu 12288 MB; peak in the car: all programs 9000 MB, game 6000 MB, PRacing 90 MB\n",
+                   encoding="utf-8")
+
+
+def test_new_data_only_after_yes_for_it(data):
+    from pracing_mr import joystick
+    from test_joystick import FakeApi
+    _with_vram(data)
+    devices = joystick.list_devices(FakeApi())
+    cfg = StudioSettings.from_dict({"telemetry": True, "install_id": "a" * 36,        # съгласен със стария списък
+                                    "steering": {"device_name": devices[0].name, "device_id": 0}})
+    old = telemetry.payload(cfg, "0.21.0", data, devices)["system"]
+    assert not [k for k in old if k.startswith(("vram_", "wheel_"))] and "headset" in old
+    cfg.telemetry_level = telemetry.CONSENT
+    new = telemetry.payload(cfg, "0.21.0", data, devices)
+    assert new["system"]["wheel_base"] == devices[0].name and new["system"]["wheel_base_id"] == "3670:0905"
+    assert new["system"]["vram_game_mb"] == 6000
+    assert "lock" not in json.dumps(new)                      # потребителят: само базата, без lock-to-lock
+    # изключена база: името от настройките, без номер на друго устройство; без избрана база - нищо
+    cfg.steering.device_name = "Moza R9"
+    assert telemetry.wheel_base(cfg.steering, devices) == {"wheel_base": "Moza R9"}
+    cfg.steering.device_name = ""
+    assert telemetry.wheel_base(cfg.steering, devices) == {}
+
+
+@pytest.mark.parametrize("answer", ["yes", "no", "close"])
+def test_who_already_shares_is_asked_for_the_new_data(tmp_path, monkeypatch, answer):
+    cfg = StudioSettings.from_dict({"telemetry": True, "install_id": "a" * 36})
+    app, win = _window(tmp_path, monkeypatch, cfg)
+    dlg = win.ask_consent()
+    assert dlg is not None and "wheel base" in dlg.findChildren(type(dlg.title))[1].text()
+    assert "wheel_base" in win.telemetry_preview_body()["system"]           # прегледът показва и новото
+    {"yes": dlg.yes_button.click, "no": dlg.no_button.click, "close": dlg.reject}[answer]()
+    assert win.cfg.telemetry is True                                        # „не“ е само за новото
+    assert ("wheel_base" in telemetry.payload(win.cfg, "1", tmp_path, win.devices)["system"]) == (answer == "yes")
+    assert (win.ask_consent() is not None) == (answer == "close")           # без отговор: пита пак
+    if answer != "close":
+        back = StudioSettings.load(tmp_path / "s.json")
+        assert back.telemetry_asked == telemetry.CONSENT and not telemetry.ask_again(back)
+    win.close()
+    app.processEvents()
 
 
 # --- Studio ---

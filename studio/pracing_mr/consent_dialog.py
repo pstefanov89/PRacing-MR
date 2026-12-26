@@ -11,8 +11,13 @@ from PySide6.QtWidgets import QDialog, QHBoxLayout, QLabel, QVBoxLayout
 from . import theme
 
 TITLE = "Help make PRacing MR better?"
-TEXT = ("Share anonymous data about your PC, your games and your Studio settings, once a day. "
+TEXT = ("Share anonymous data about your PC, your wheel base, your games and your Studio settings, once a day. "
         "It shows which hardware and games to test first.")
+# 24.12: който вече споделя, се пита веднъж за новите данни; „не“ оставя старите, както са били
+NEW_TITLE = "Share two more things?"
+NEW_TEXT = ("You already share anonymous data, thank you! Two things are new: the name of your wheel base, and how much "
+            "video memory is used in the car. They show which bases to test and what fits on which card.")
+NEW_NO = "No, as before"
 NOT_SENT = "No name, no e-mail, no files. You can change this any time in About."
 
 
@@ -20,17 +25,17 @@ class ConsentDialog(QDialog):
     answered = Signal(bool)
     preview_requested = Signal()
 
-    def __init__(self, parent):
+    def __init__(self, parent, more: bool = False):
         super().__init__(parent)
         self.setWindowTitle("PRacing MR Studio")
         self.setMinimumWidth(480)
         lay = QVBoxLayout(self)
         lay.setSpacing(10)
         lay.setContentsMargins(24, 20, 24, 20)
-        self.title = QLabel(TITLE)
+        self.title = QLabel(NEW_TITLE if more else TITLE)
         self.title.setStyleSheet("font-size: 20px; font-weight: 700;")
         lay.addWidget(self.title)
-        text = QLabel(TEXT)
+        text = QLabel(NEW_TEXT if more else TEXT)
         text.setWordWrap(True)
         lay.addWidget(text)
         lay.addWidget(theme.hint(NOT_SENT))
@@ -40,7 +45,7 @@ class ConsentDialog(QDialog):
         lay.addSpacing(6)
         row = QHBoxLayout()
         row.addStretch(1)
-        self.no_button = theme.button("No", "ghost")
+        self.no_button = theme.button(NEW_NO if more else "No", "ghost")
         self.yes_button = theme.button("Yes", "accent")
         for b, on in ((self.no_button, False), (self.yes_button, True)):
             b.setAutoDefault(False)          # без избран отговор: Enter не казва „да“

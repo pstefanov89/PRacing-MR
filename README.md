@@ -188,10 +188,13 @@ page, with a box for each choice; both can be changed any time in Studio, **Abou
 
 - **Report a problem** sends what the form shows, only when you click Send, to `pracinglab.com` (stored privately),
   with a random installation number (the same as for usage data), so reports from the same PC can be told apart.
-- **Anonymous usage data**, only if you say yes (in the installer, or Studio asks in a small window until you answer; About turns it off at any
-  time): once a day, a random installation number, the Studio version, your PC (Windows, CPU, GPU, RAM, OpenXR
-  runtime, headset), the games the layer ran in and the main PRacing MR settings. No name, no paths, no contact; your
-  IP address is not stored. **What is sent** in Studio shows the exact data.
+- **Anonymous usage data**, only if you say yes (in the installer, or Studio asks in a small window until you answer;
+  About turns it off at any time): once a day, a random installation number, the Studio version, your PC (Windows,
+  CPU, GPU, RAM, OpenXR runtime, headset), the name and model number of your wheel base, the games the layer ran in,
+  how much video memory (VRAM) was used in the car (all programs, the game, PRacing MR) and the main PRacing MR
+  settings. No name, no paths, no contact; your IP address is not stored. **What is sent** in Studio shows the exact
+  data. When something new is added to this list, Studio asks first; until you say yes, only what you agreed to is
+  sent.
 - **Update check** (on unless you turn it off: installer or About, "Check for updates when Studio starts"): at start,
   Studio asks GitHub for the latest releases and what is new in them (a plain request to `api.github.com`, nothing about you or your PC
   is sent). **Check for updates** in About works either way.

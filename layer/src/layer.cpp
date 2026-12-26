@@ -53,6 +53,7 @@
 #include "pracing/overlay_menu.h"
 #include "pracing/shm_layout.h"
 #include "pracing/seat.h"
+#include "vram_watch.h"
 #include "pracing/space_watch.h"
 #include "pracing/wheel_angle.h"
 #include "pracing/wheel_pose.h"
@@ -232,6 +233,9 @@ struct Session {
   SeatFrame seat;                 // 10.12: главата при последното рецентриране (seat.h)
   bool seat_valid = false;
   bool recenter_requested = false;
+  // 21.12: видео паметта (vram_watch.h): всички програми, играта, нашият слой; ред в лога на 5 min и в края
+  VramWatch vram;
+  double vram_layer_at = 0, vram_log_at = 0;
   bool out_of_car = false;  // Studio: позната игра, играчът не е в колата
   bool visible = true;
   bool failed = false;
@@ -733,6 +737,8 @@ bool FindGameImage(const XrCompositionLayerProjectionView& v, D3D11Renderer::Gam
 
 void DestroyResources(Session& s) {
   LogLayerCost(s, "end of session");
+  s.vram.Stop();
+  if (s.vram.Stats().samples > 0) Log("%s", FormatVram(s.vram.Stats()).c_str());
   for (XrHandTrackerEXT& t : s.hand_trackers) {
     if (t != XR_NULL_HANDLE) g_next.DestroyHandTrackerEXT(t);
     t = XR_NULL_HANDLE;
@@ -900,6 +906,7 @@ bool InitSession(Session& s, XrSystemId system, ID3D11Device* device, bool own_d
     return false;
   }
   if (!s.renderer.Init(device, own_device) || !LoadGeometry(s)) return false;
+  s.vram.Start(device);
   LoadLayerQuality(s);
   s.renderer.SetKeyColor(s.quality.key[0], s.quality.key[1], s.quality.key[2]);
   s.renderer.SelfTest(static_cast<DXGI_FORMAT>(format));
@@ -1278,6 +1285,21 @@ bool RenderLayer(Session& s, XrTime time, bool wheel_on, bool hands_on, const Xr
     if (LocateHead(s, time, &now_head)) {   // без валидна глава: опит в следващия кадър
       Recenter(s, now_head, "action");
       s.recenter_requested = false;
+    }
+  }
+  // 21.12: видео паметта (мери се в нишката на VramWatch; тук само в колата ли е и колко държим ние)
+  {
+    const double t = NowSeconds();
+    s.vram.SetInCar(!s.out_of_car);
+    if (t - s.vram_layer_at >= 5.0) {
+      s.vram_layer_at = t;
+      s.vram.SetLayerBytes(s.renderer.GpuBytes());
+    }
+    if (s.vram_log_at == 0) s.vram_log_at = t;
+    if (t - s.vram_log_at >= 300.0) {
+      s.vram_log_at = t;
+      const VramStats v = s.vram.Stats();
+      if (v.samples > 0) Log("%s", FormatVram(v).c_str());
     }
   }
   wheel_on = wheel_on && s.placed;
