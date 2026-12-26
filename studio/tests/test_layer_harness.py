@@ -1547,6 +1547,7 @@ def test_performance_panel_in_the_cockpit_and_on_the_head(tmp_path, d3d12):
     small = _frames(h, 120)
     assert small["quad"] == "view" and small["pos"] == pytest.approx((0, 0, -1), abs=1e-3)
     assert small["size"][1] < q["size"][1] / 2                                  # само един ред
+    assert small["size"][0] < q["size"][0] / 2                                  # 27.12: и по-тесен
     _perf_ini(tmp_path, "on = 0\n")
     assert _frames(h, 60)["quad"] == "none"
     assert h.quit() == 0
@@ -1562,6 +1563,7 @@ def test_performance_numbers_in_the_log(tmp_path):
     h.cmd("appviews")
     _frames(h, 905, cpu_ms=6, gpu=1)
     assert h.quit() == 0
+    assert re.search(r"encoder -?\d+ %", (data / "layer.log").read_text(encoding="utf-8"))
     line = next(x for x in (data / "layer.log").read_text(encoding="utf-8").splitlines() if "performance: 0" not in x
                 and "fps, 1% low" in x)
     v = [float(x) for x in re.search(r"performance: ([\d.]+) fps, 1% low ([\d.]+), (\d+) Hz.*CPU ([\d.]+) ms \(([\d.]+) until the frame is sent\), "

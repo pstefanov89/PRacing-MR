@@ -5,6 +5,7 @@
 #include <fstream>
 #include <iterator>
 #include <string>
+#include <tuple>
 #include <vector>
 
 #include "pracing/actions.h"
@@ -1329,6 +1330,20 @@ int main(int argc, char** argv) {
     NEAR(jn.gpu_ms, 10.0f, 1e-3);
     NEAR(jn.fps, 90.0f, 0.1f);
 
+    // 27.12: 70 fps при 4 ms CPU и 6 ms GPU: бави VR програмата, не GPU; освен ако картата е пълна от другите програми
+    PerfHistory vr;
+    for (int i = 0; i < 300; ++i) vr.Push({14.3f, 4.0f, 1}), vr.PushGpu(6.0f);
+    for (auto [gpu, enc, who] : {std::tuple{60.0f, 40.0f, PerfLimiter::kVr}, {60.0f, 98.0f, PerfLimiter::kEncoder},
+                                  {99.0f, 98.0f, PerfLimiter::kGpu}, {-1.0f, -1.0f, PerfLimiter::kVr}}) {
+      PerfNumbers v;
+      v.hz = 90, v.gpu_load = gpu, v.encoder_load = enc;
+      FillPerfNumbers(vr, &v);
+      CHECK(v.limiter == who);
+      v.hz = 72;  // същите кадри, но очилата са на 72 Hz: никой не бави
+      FillPerfNumbers(vr, &v);
+      CHECK(v.limiter == PerfLimiter::kNone);
+    }
+
     CHECK(FpsTone(89.5f, 90, false) == PerfTone::kGood && FpsTone(80, 90, false) == PerfTone::kWarn &&
           FpsTone(60, 90, false) == PerfTone::kBad && FpsTone(45, 90, true) == PerfTone::kWarn &&
           FpsTone(0, 90, false) == PerfTone::kNormal && FpsTone(60, 0, false) == PerfTone::kNormal);
@@ -1345,7 +1360,7 @@ int main(int argc, char** argv) {
     CHECK(t.fps == "72" && t.fps_tone == PerfTone::kBad && t.hz == "90 Hz" && t.low == "1% low 58" && t.note == "GPU limit" && t.graph);
     CHECK(t.units.size() == 2 && t.units[0].time == "6.2 ms" && t.units[0].left == "headroom 44 %" &&
           t.units[0].tone == PerfTone::kNormal);
-    CHECK(t.units[0].details == (std::vector<std::string>{"31 % \u00B7 core 88 %", "4.9 GHz"}));
+    CHECK(t.units[0].details == (std::vector<std::string>{"all 31 % \u00B7 top core 88 %", "4.9 GHz"}));
     CHECK(t.units[1].time == "13.9 ms" && t.units[1].left == "25 % over" && t.units[1].tone == PerfTone::kBad &&
           t.units[1].details.empty());  // без GPU load/temp/power/clock: не се знаят
     CHECK(t.cells.size() == 4 && t.cells[0].value == "9.1 / 12 GB" && t.cells[1].value == "3 in 30 s" &&
@@ -1353,12 +1368,25 @@ int main(int argc, char** argv) {
     x.half_rate = true;  // 45 fps: GPU не смогва -> не твърдим, че се генерират кадри; със запас: вероятно да
     CHECK(MakePerfText(all, x).note == "GPU limit");
     x.gpu_ms = 9, x.limiter = PerfLimiter::kNone;
-    CHECK(MakePerfText(all, x).note == "half, probably generated");
+    CHECK(MakePerfText(all, x).note == "half rate");
     x.half_rate = false;
+    // 27.12: пише се само под херците: и CPU над кадъра не пречи, ако играта ги държи (две нишки)
+    x.fps = 90, x.limiter = PerfLimiter::kCpu;
+    CHECK(MakePerfText(all, x).note.empty());
+    x.fps = 80;
+    CHECK(MakePerfText(all, x).note == "CPU limit");
+    x.limiter = PerfLimiter::kEncoder;
+    CHECK(MakePerfText(all, x).note == "Encoder limit");
+    x.limiter = PerfLimiter::kVr;
+    CHECK(MakePerfText(all, x).note == "Headset limit");
+    x.vr = VrShortName("VirtualDesktopXR");  // така се казва в лога на потребителя (27.12)
+    CHECK(MakePerfText(all, x).note == "VD limit");
+    CHECK(VrShortName("SteamVR/OpenXR") == "SteamVR" && VrShortName("") == "Headset");
+    x.limiter = PerfLimiter::kNone;
     CHECK(MakePerfText(all, x).note.empty());  // 27.12: „On target“ го няма: зеленото число го казва
     all.show = PerfBit(kPerfCpuCore);
     t = MakePerfText(all, x);
-    CHECK(!t.Header() && t.units.size() == 1 && t.units[0].time.empty() && t.units[0].details[0] == "core 88 %");
+    CHECK(!t.Header() && t.units.size() == 1 && t.units[0].time.empty() && t.units[0].details[0] == "top core 88 %");
     all.show = 0;
     t = MakePerfText(all, x);
     CHECK(!t.Header() && t.units.empty() && t.cells.empty() && !t.graph);

@@ -39,6 +39,7 @@ struct Nvml {
   int (*Power)(NvDevice, unsigned*) = nullptr;
   int (*Clock)(NvDevice, int, unsigned*) = nullptr;
   int (*Memory)(NvDevice, NvMemory*) = nullptr;
+  int (*Encoder)(NvDevice, unsigned*, unsigned*) = nullptr;
 
   template <class T>
   bool Get(const char* name, T* fn) {
@@ -63,6 +64,7 @@ struct Nvml {
     Get("nvmlDeviceGetPowerUsage", &Power);
     Get("nvmlDeviceGetClockInfo", &Clock);
     Get("nvmlDeviceGetMemoryInfo", &Memory);
+    Get("nvmlDeviceGetEncoderUtilization", &Encoder);
     unsigned n = 0;
     count(&n);
     for (unsigned i = 0; i < n; ++i) {
@@ -170,14 +172,17 @@ void PerfSensors::Read(PerfNumbers* n) {
     });
     if (used >= 0) n->vram_used_gb = static_cast<float>(used / kGb);
     if (s.engines) {  // 3D частта на тази карта: всички програми и само играта
-      double load = -1, game = -1;
+      double load = -1, game = -1, encoder = -1;
       Impl::Each(s.engines, [&](const wchar_t* name, double v) {
-        if (!std::wcsstr(name, s.luid.c_str()) || !std::wcsstr(name, L"engtype_3D")) return;
+        if (!std::wcsstr(name, s.luid.c_str())) return;
+        if (std::wcsstr(name, L"ncode")) encoder = (std::max)(encoder, v);  // „VideoEncode“, при AMD „Video Encode“
+        if (!std::wcsstr(name, L"engtype_3D")) return;
         load = (std::max)(load, 0.0) + v;
         if (std::wcsncmp(name, s.pid.c_str(), s.pid.size()) == 0) game = (std::max)(game, 0.0) + v;
       });
       n->game_gpu_share = static_cast<float>((std::min)(game, 100.0));
       n->gpu_load = static_cast<float>((std::min)(load, 100.0));
+      n->encoder_load = static_cast<float>((std::min)(encoder, 100.0));
     }
   }
   if (s.desc.DedicatedVideoMemory) n->vram_total_gb = static_cast<float>(s.desc.DedicatedVideoMemory) / kGb;
@@ -189,6 +194,8 @@ void PerfSensors::Read(PerfNumbers* n) {
   n->gpu_temp = s.nv.Temperature && s.nv.Temperature(s.nv.device, 0, &v) == 0 ? static_cast<float>(v) : -1;
   n->gpu_watt = s.nv.Power && s.nv.Power(s.nv.device, &v) == 0 ? static_cast<float>(v) / 1000.0f : -1;
   n->gpu_mhz = s.nv.Clock && s.nv.Clock(s.nv.device, 0, &v) == 0 ? static_cast<float>(v) : -1;
+  unsigned period = 0;
+  if (s.nv.Encoder && s.nv.Encoder(s.nv.device, &v, &period) == 0) n->encoder_load = static_cast<float>(v);
   if (s.nv.Memory && s.nv.Memory(s.nv.device, &m) == 0 && m.total) {
     n->vram_used_gb = static_cast<float>(static_cast<double>(m.used) / kGb);
     n->vram_total_gb = static_cast<float>(static_cast<double>(m.total) / kGb);

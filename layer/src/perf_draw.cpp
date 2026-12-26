@@ -69,7 +69,7 @@ struct Premultiply {
 }  // namespace
 
 bool DrawPerfPanel(const PerfText& t, const PerfNumbers& n, float opacity, PerfImage* out) {
-  const int w = kPerfImageWidth, half = (w - 2 * kPad) / 2;
+  const int half = (kPerfImageWidth - 2 * kPad) / 2;
   size_t lines = 0;
   bool times = false;
   for (const PerfUnit& u : t.units) {
@@ -80,11 +80,22 @@ bool DrawPerfPanel(const PerfText& t, const PerfNumbers& n, float opacity, PerfI
   const int cells_h = t.cells.empty() ? 0 : static_cast<int>((t.cells.size() + 1) / 2) * kLineH + kGap;
   int h = 2 * kPad - kGap + (t.Header() ? kHeadH : 0) + units_h + cells_h + (t.graph ? kGraphH + kGap : 0);
   h = std::clamp(h, kLineH + kPad, kPerfImageMaxHeight);
+  HFONT f_big = Font(54, FW_BOLD), f_num = Font(29, FW_BOLD), f_row = Font(20, FW_NORMAL), f_val = Font(20, FW_SEMIBOLD),
+        f_small = Font(16, FW_SEMIBOLD);
+  // 27.12 (потребителят: „да не е толкова дълъг“): само заглавието = толкова широко, колкото е текстът му
+  int w = kPerfImageWidth;
+  if (t.units.empty() && t.cells.empty() && !t.graph) {
+    GdiCanvas measure(8, 8);
+    if (!measure) return false;
+    auto width = [&](HFONT f, const std::string& s) { return s.empty() ? 0 : TextWidth(measure.dc(), f, Wide(s)); };
+    const int left = t.fps.empty() ? width(f_small, t.hz)
+                                   : width(f_big, t.fps) + 8 + (std::max)(width(f_row, "fps"), width(f_small, t.hz));
+    const int right = (std::max)(width(f_val, t.low), width(f_val, t.note));
+    w = std::clamp(2 * kPad + left + (right ? 22 + right : 0), 96, kPerfImageWidth);
+  }
   GdiCanvas canvas(w, h);
   if (!canvas) return false;
   HDC dc = canvas.dc();
-  HFONT f_big = Font(54, FW_BOLD), f_num = Font(29, FW_BOLD), f_row = Font(20, FW_NORMAL), f_val = Font(20, FW_SEMIBOLD),
-        f_small = Font(16, FW_SEMIBOLD);
   HGDIOBJ old_font = SelectObject(dc, f_row);
   auto tone = [](PerfTone x) {
     return x == PerfTone::kBad ? kBad : x == PerfTone::kGood ? kGood : x == PerfTone::kWarn ? kAccent : kText;
@@ -131,7 +142,7 @@ bool DrawPerfPanel(const PerfText& t, const PerfNumbers& n, float opacity, PerfI
     const int x = kPad + static_cast<int>(i % 2) * half, yy = y + static_cast<int>(i / 2) * kLineH;
     const std::wstring label = Wide(c.label);
     Text(dc, f_row, label, {x, yy, x + half, yy + kLineH}, kMuted, DT_LEFT);
-    Text(dc, f_val, Wide(c.value), {x + TextWidth(dc, f_row, label) + 8, yy, x + half, yy + kLineH}, tone(c.tone), DT_LEFT);
+    Text(dc, f_val, Wide(c.value), {label.empty() ? x : x + TextWidth(dc, f_row, label) + 8, yy, x + half, yy + kLineH}, tone(c.tone), DT_LEFT);
   }
   y += cells_h;
   if (t.graph && y + kGraphH <= h) Graph(dc, f_small, n, {kPad, y, w - kPad, y + kGraphH}, t.units.empty());

@@ -29,7 +29,7 @@ namespace pracing {
 
 enum PerfItem {
   kPerfFps, kPerfLow, kPerfHeadset, kPerfLimit, kPerfCpuTime, kPerfCpuLeft, kPerfCpuLoad, kPerfCpuCore, kPerfCpuClock,
-  kPerfGpuTime, kPerfGpuLeft, kPerfGpuLoad, kPerfGpuTemp, kPerfGpuPower, kPerfGpuClock, kPerfVram, kPerfResolution,
+  kPerfGpuTime, kPerfGpuLeft, kPerfGpuLoad, kPerfGpuTemp, kPerfGpuPower, kPerfGpuClock, kPerfEncoder, kPerfVram, kPerfResolution,
   kPerfApi, kPerfDropped, kPerfGraph,
   kPerfItemCount
 };
@@ -43,7 +43,7 @@ inline const PerfItemInfo* PerfItems() {
       {"fps", "Frames per second"},
       {"low", "1% low"},
       {"headset", "Headset refresh rate"},
-      {"limit", "CPU or GPU limit"},
+      {"limit", "What limits you"},
       {"cpu_time", "CPU frame time"},
       {"cpu_left", "CPU headroom"},
       {"cpu_load", "CPU load"},
@@ -55,6 +55,7 @@ inline const PerfItemInfo* PerfItems() {
       {"gpu_temp", "GPU temperature"},
       {"gpu_power", "GPU power"},
       {"gpu_clock", "GPU clock"},
+      {"encoder", "Video encoder load"},
       {"vram", "Video memory"},
       {"resolution", "Resolution per eye"},
       {"api", "Direct3D version"},
@@ -246,7 +247,7 @@ class PerfHistory {
   size_t head_ = 0, gpu_head_ = 0;
 };
 
-enum class PerfLimiter { kUnknown, kNone, kCpu, kGpu };
+enum class PerfLimiter { kUnknown, kNone, kCpu, kGpu, kEncoder, kVr };
 
 struct PerfNumbers {
   float fps = 0, low = 0, hz = 0;  // 0 = не се знае
@@ -257,9 +258,10 @@ struct PerfNumbers {
   int dropped = 0;                 // за последните 30 s
   uint32_t width = 0, height = 0;  // на око
   bool d3d12 = false;
+  std::string vr = "Headset";      // VrShortName
   // датчиците (perf_sensors): < 0 = не се знае
   float cpu_load = -1, cpu_core = -1, cpu_ghz = -1;
-  float gpu_load = -1, gpu_temp = -1, gpu_watt = -1, gpu_mhz = -1;
+  float gpu_load = -1, gpu_temp = -1, gpu_watt = -1, gpu_mhz = -1, encoder_load = -1;
   float vram_used_gb = -1, vram_total_gb = -1;
   float game_gpu_share = -1;  // % от времето, в което картата работи за процеса на играта
   // графиката: най-старото е първо
@@ -277,6 +279,22 @@ inline PerfLimiter FindLimiter(float cpu_ms, float gpu_ms, float budget_ms, floa
   if (gpu_load >= 90) return PerfLimiter::kGpu;
   return gpu_ms > cpu_ms * 1.1f ? PerfLimiter::kGpu : PerfLimiter::kCpu;
 }
+
+// 27.12 (потребителят): fps пада и от енкодинга или мрежата, тогава виновен не е GPU. Играта не стига херците, а и
+// двете ѝ времена се побират: чака VR програмата (Virtual Desktop, SteamVR). Пълна карта = другите програми (и самият
+// VD) не ѝ оставят време: GPU. Пълен енкодер: той. Иначе само името ѝ: какво точно бави там, OpenXR не казва.
+inline PerfLimiter FindVrLimiter(float gpu_load, float encoder_load) {
+  if (gpu_load >= 95) return PerfLimiter::kGpu;
+  return encoder_load >= 90 ? PerfLimiter::kEncoder : PerfLimiter::kVr;
+}
+
+// Как да се казва на панела („VR limit“ беше неясно): програмата, през която играта върви към очилата
+inline std::string VrShortName(const std::string& runtime) {
+  auto has = [&](const char* s) { return runtime.find(s) != std::string::npos; };
+  return has("VirtualDesktop") || has("Virtual Desktop") ? "VD" : has("SteamVR") ? "SteamVR" : has("Oculus") ? "Meta" : "Headset";
+}
+
+constexpr float kPerfHolds = 0.97f;  // толкова от херците = държи ги
 
 // Колко % от времето за кадър остават; отрицателно = не стига
 inline float PerfLeft(float ms, float budget_ms) { return budget_ms > 0 ? 100.0f * (1.0f - ms / budget_ms) : 0; }
@@ -339,6 +357,8 @@ inline void FillPerfNumbers(const PerfHistory& h, PerfNumbers* n) {
     }
   }
   n->limiter = FindLimiter(n->cpu_ms, n->gpu_ms, n->budget_ms, n->gpu_load);
+  if (n->limiter == PerfLimiter::kNone && !n->half_rate && n->fps > 0 && n->fps < kPerfHolds * n->hz)
+    n->limiter = FindVrLimiter(n->gpu_load, n->encoder_load);
 
   n->graph_cpu.clear();
   n->graph_gpu.clear();
@@ -407,7 +427,7 @@ struct PerfUnit {  // колоната на CPU или GPU
 struct PerfText {
   std::string fps, hz, low;             // „88“, „90 Hz“, „1% low 71“
   PerfTone fps_tone = PerfTone::kNormal;
-  std::string note;                     // „GPU limit“, „CPU limit“; нищо, когато и двата се побират
+  std::string note;                     // „GPU limit“, „CPU limit“, „VD limit“; нищо, докато играта държи херците
   PerfTone note_tone = PerfTone::kNormal;
   std::vector<PerfUnit> units;
   std::vector<PerfCell> cells;
@@ -419,7 +439,7 @@ struct PerfText {
 inline PerfTone FpsTone(float fps, float hz, bool half_rate) {
   if (fps <= 0 || hz <= 0) return PerfTone::kNormal;
   if (half_rate) return PerfTone::kWarn;
-  return fps >= 0.97f * hz ? PerfTone::kGood : fps >= 0.85f * hz ? PerfTone::kWarn : PerfTone::kBad;
+  return fps >= kPerfHolds * hz ? PerfTone::kGood : fps >= 0.85f * hz ? PerfTone::kWarn : PerfTone::kBad;
 }
 
 namespace perf_detail {
@@ -449,13 +469,16 @@ inline PerfText MakePerfText(const PerfConfig& c, const PerfNumbers& n) {
   if (on(kPerfHeadset) && n.hz > 0) t.hz = Fmt("%.0f Hz", n.hz);
   if (on(kPerfLow)) t.low = n.low > 0 ? Fmt("1%% low %.0f", n.low) : "1% low -";
   if (on(kPerfLimit)) {
-    // Половината херци при свободно време: другите кадри идват от Virtual Desktop/SteamVR (те не го казват, затова
-    // „probably“). Без свободно време играта може и просто да не смогва.
+    // Половината херци при свободно време: другите кадри най-вероятно идват от Virtual Desktop/SteamVR (те не го
+    // казват). Без свободно време играта може и просто да не смогва.
     const bool spare = n.cpu_ms > 0 && n.cpu_ms < n.budget_ms && n.gpu_ms < n.budget_ms;
     if (n.half_rate && spare) {
-      t.note = "half, probably generated";
-    } else if (n.limiter == PerfLimiter::kCpu || n.limiter == PerfLimiter::kGpu) {
-      t.note = n.limiter == PerfLimiter::kCpu ? "CPU limit" : "GPU limit";
+      t.note = "half rate";
+    } else if (FpsTone(n.fps, n.hz, n.half_rate) != PerfTone::kGood && n.limiter > PerfLimiter::kNone) {
+      t.note = n.limiter == PerfLimiter::kCpu       ? std::string("CPU limit")
+               : n.limiter == PerfLimiter::kGpu     ? "GPU limit"
+               : n.limiter == PerfLimiter::kEncoder ? "Encoder limit"
+                                                    : n.vr + " limit";
       t.note_tone = PerfTone::kBad;
     }
   }
@@ -472,8 +495,8 @@ inline PerfText MakePerfText(const PerfConfig& c, const PerfNumbers& n) {
     if (time || !u.left.empty() || !u.details.empty()) t.units.push_back(std::move(u));
   };
   std::string load, more;
-  if (on(kPerfCpuLoad) && n.cpu_load >= 0) load = Fmt("%.0f %%", n.cpu_load);
-  if (on(kPerfCpuCore) && n.cpu_core >= 0) Join(&load, Fmt("core %.0f %%", n.cpu_core));
+  if (on(kPerfCpuLoad) && n.cpu_load >= 0) load = Fmt("all %.0f %%", n.cpu_load);
+  if (on(kPerfCpuCore) && n.cpu_core >= 0) Join(&load, Fmt("top core %.0f %%", n.cpu_core));
   if (on(kPerfCpuClock) && n.cpu_ghz > 0) more = Fmt("%.1f GHz", n.cpu_ghz);
   unit("CPU", on(kPerfCpuTime), n.cpu_ms, on(kPerfCpuLeft), {load, more});
   load.clear(), more.clear();
@@ -481,14 +504,15 @@ inline PerfText MakePerfText(const PerfConfig& c, const PerfNumbers& n) {
   if (on(kPerfGpuTemp) && n.gpu_temp >= 0) Join(&load, Fmt("%.0f\u00B0C", n.gpu_temp));
   if (on(kPerfGpuPower) && n.gpu_watt >= 0) Join(&load, Fmt("%.0f W", n.gpu_watt));
   if (on(kPerfGpuClock) && n.gpu_mhz >= 0) more = Fmt("%.0f MHz", n.gpu_mhz);
+  if (on(kPerfEncoder) && n.encoder_load >= 0) Join(&more, Fmt("enc %.0f %%", n.encoder_load));
   unit("GPU", on(kPerfGpuTime), n.gpu_ms, on(kPerfGpuLeft), {load, more});
   if (on(kPerfVram) && n.vram_used_gb >= 0 && n.vram_total_gb > 0)
     t.cells.push_back({"VRAM", Fmt("%.1f / %.0f GB", n.vram_used_gb, n.vram_total_gb),
                        n.vram_used_gb > 0.95f * n.vram_total_gb ? PerfTone::kBad : PerfTone::kNormal});
   if (on(kPerfDropped))
     t.cells.push_back({"Dropped", Fmt("%d in 30 s", n.dropped), n.dropped ? PerfTone::kBad : PerfTone::kNormal});
-  if (on(kPerfResolution) && n.width) t.cells.push_back({"Eye", Fmt("%u \u00D7 %u", n.width, n.height)});
-  if (on(kPerfApi)) t.cells.push_back({"API", n.d3d12 ? "D3D12" : "D3D11"});
+  if (on(kPerfResolution) && n.width) t.cells.push_back({"", Fmt("%u \u00D7 %u", n.width, n.height)});
+  if (on(kPerfApi)) t.cells.push_back({"", n.d3d12 ? "D3D12" : "D3D11"});
   t.graph = on(kPerfGraph);
   return t;
 }

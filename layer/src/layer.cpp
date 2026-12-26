@@ -111,6 +111,7 @@ struct NextFns {
   PFN_xrDestroyHandTrackerEXT DestroyHandTrackerEXT;
   PFN_xrLocateHandJointsEXT LocateHandJointsEXT;
   // Производителност (perf.h); по желание
+  PFN_xrGetInstanceProperties GetInstanceProperties;
   PFN_xrWaitFrame WaitFrame;
   PFN_xrBeginFrame BeginFrame;
   // Емулиран поглед (gaze.h); по желание
@@ -166,6 +167,7 @@ bool LoadAllNext() {
   auto opt = [](const char* name, auto* fn) {
     if (XR_FAILED(g_next_gipa(g_instance, name, reinterpret_cast<PFN_xrVoidFunction*>(fn)))) *fn = nullptr;
   };
+  opt("xrGetInstanceProperties", &g_next.GetInstanceProperties);
   opt("xrWaitFrame", &g_next.WaitFrame);
   opt("xrBeginFrame", &g_next.BeginFrame);
   opt("xrSuggestInteractionProfileBindings", &g_next.SuggestInteractionProfileBindings);
@@ -313,6 +315,7 @@ struct Session {
   PerfWatch perf_watch;
   GpuFrameTimer perf_gpu;
   std::vector<float> perf_gpu_ms;
+  std::string vr = "Headset";   // програмата към очилата (VrShortName)
   LUID adapter{};               // видеокартата на играта (за датчиците)
   int64_t format = 0;           // форматът на нашите swapchain-и
   Eye perf_sc;                  // правят се при първото включване
@@ -992,6 +995,12 @@ bool InitSession(Session& s, XrSystemId system, ID3D11Device* device, bool own_d
       return false;
   }
   s.format = format;
+  XrInstanceProperties ip{XR_TYPE_INSTANCE_PROPERTIES};
+  if (g_next.GetInstanceProperties && XR_SUCCEEDED(g_next.GetInstanceProperties(g_instance, &ip))) {
+    s.vr = VrShortName(ip.runtimeName);
+    Log("runtime: %s %d.%d.%d", ip.runtimeName, XR_VERSION_MAJOR(ip.runtimeVersion), XR_VERSION_MINOR(ip.runtimeVersion),
+        XR_VERSION_PATCH(ip.runtimeVersion));
+  }
   device->GetImmediateContext(&s.perf_ctx);
   LoadPerf(s);
   LoadPlacement(s);
@@ -1717,6 +1726,7 @@ void MeasureFrame(Session& s, const XrFrameEndInfo* info, double now) {
   PerfInfo i;
   i.hz = period > 0 ? static_cast<float>(1e9 / static_cast<double>(period)) : 0;
   i.d3d12 = s.on12 != nullptr;
+  i.vr = s.vr;
   for (uint32_t k = 0; k < info->layerCount; ++k) {
     if (info->layers[k]->type != XR_TYPE_COMPOSITION_LAYER_PROJECTION) continue;
     const auto* p = reinterpret_cast<const XrCompositionLayerProjection*>(info->layers[k]);
@@ -1811,7 +1821,8 @@ bool PerfQuad(Session& s, XrTime time, XrCompositionLayerQuad* q) {
   if (!head_fixed && !PerfSeat(s, time)) return false;
   Pose pose = PerfLocalPose(s.perf);
   if (!head_fixed) pose = ComposePose(SeatPose(s.perf_seat), pose);
-  const float w = PerfWidthM(s.perf);
+  // ширината е за пълния панел; късият е по-тесен, буквите остават същите
+  const float w = PerfWidthM(s.perf) * static_cast<float>(s.perf_w) / static_cast<float>(kPerfImageWidth);
   *q = {XR_TYPE_COMPOSITION_LAYER_QUAD};
   q->layerFlags = XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;
   q->space = head_fixed ? s.view_space : s.space;
@@ -1851,9 +1862,9 @@ XrResult EndFrame(XrSession session, const XrFrameEndInfo* info, double entered)
     LogLayerCost(*s, s->frames ? "last 900 frames" : nullptr);
     if (s->perf_watch.Running() && s->frames) {
       const PerfNumbers n = s->perf_watch.Numbers();
-      Log("performance: %.1f fps, 1%% low %.1f, %.0f Hz%s, CPU %.1f ms (%.1f until the frame is sent), GPU %.1f ms, dropped %d in 30 s, GPU load %.0f %%, "
+      Log("performance: %.1f fps, 1%% low %.1f, %.0f Hz%s, CPU %.1f ms (%.1f until the frame is sent), GPU %.1f ms, dropped %d in 30 s, GPU load %.0f %%, encoder %.0f %%, "
           "busiest core %.0f %%, video memory %.1f of %.1f GB", n.fps, n.low, n.hz, n.half_rate ? " (half rate)" : "",
-          n.cpu_ms, n.sent_ms, n.gpu_ms, n.dropped, n.gpu_load, n.cpu_core, n.vram_used_gb, n.vram_total_gb);
+          n.cpu_ms, n.sent_ms, n.gpu_ms, n.dropped, n.gpu_load, n.encoder_load, n.cpu_core, n.vram_used_gb, n.vram_total_gb);
     }
   }
   ++s->frames;
