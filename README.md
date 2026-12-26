@@ -150,8 +150,9 @@ updates. No file: nothing is released. `VERSION`, `__version__` and [CHANGELOG.m
 not raised by hand: the build fills them in (`packaging/next_version.py`), so Studio run from source shows an older
 number.
 
-**Test builds:** every open pull request with a file in `changes/` gets a test build by itself, replaced with each new
-commit and removed when the pull request is closed. In Studio, with **Join the beta program** on, **About → Test builds**
+**Test builds:** every open pull request with a file in `changes/` gets a test build by itself. A new commit
+removes it at once and the new one takes its place in about 20 minutes, so the list never has an outdated build; it is
+also removed when the pull request is closed. In Studio, with **Join the beta program** on, **About → Test builds**
 lists them: **Install** puts one on this PC, and the official version is one click away in the same list. Studio never
 offers a test build by itself.
 
