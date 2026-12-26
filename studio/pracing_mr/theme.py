@@ -21,7 +21,6 @@ TEXT_2 = "#C9CDD3"
 MUTED = "#9AA1AC"     # 4.5:1 on BG and PANEL
 ACCENT = "#FF7A2E"
 ACCENT_HOVER = "#FF9A5C"
-BLUE = "#1FA2F0"       # вторият цвят от логото
 ASSETS = Path(__file__).resolve().parent / "assets"   # logo.png, emblem.png, pracing.ico (packaging/make_icons.py)
 OK = "#3DDC84"
 WARN = "#F5C518"
