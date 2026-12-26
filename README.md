@@ -23,6 +23,9 @@ Download and news: **[pracinglab.com/en/pracing-mr](https://pracinglab.com/en/pr
 - **Your wheel, live:** the model follows the wheel angle from the base and turns with the real wheel.
 - **Your hands:** from the headset's hand tracking, either the real hands from the cameras or a Quest-style
   silhouette; margin and finger length can be tuned in the overlay.
+- **Gloves (experimental):** the headset often loses a hand in a glove. Turn on **Keep lost hands on the wheel** (Studio →
+  Hands, or the overlay's Hands tab): a hand that was holding the wheel stays visible there and turns with it until the
+  headset sees it again. Real hands only, and the wheel model must sit on the real wheel. Off by default.
 - **In-game overlay (Ctrl+F12):** move, tilt, turn and resize the wheel model while you sit in the car and look at
   the real wheel. Save a position and load it again later, or start over in front of you. The panel is
   semi-transparent, can be moved, and closes by itself when you stop pressing keys. Tab **View** sets the cropped
@@ -74,7 +77,7 @@ Studio must be running while you drive: it sends the wheel angle to the game.
 | Ctrl+Alt+H | Show / hide the hands |
 | Ctrl+Alt+P | Pause the whole layer (the game exactly as without PRacing MR, to compare) |
 
-The hands' look, margin and finger length are in the overlay (tab **Hands**). The keys can be changed, or put on
+The hands' look, margin, finger length and the glove option are in the overlay (tab **Hands**). The keys can be changed, or put on
 wheel buttons, in Studio under **Controls** (the overlay's arrows and Ctrl+Enter are fixed).
 
 ## Updates

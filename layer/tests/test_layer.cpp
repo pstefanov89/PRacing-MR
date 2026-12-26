@@ -12,6 +12,7 @@
 #include "pracing/fov_border.h"
 #include "pracing/fov_crop.h"
 #include "pracing/gaze.h"
+#include "pracing/glove_hold.h"
 #include "pracing/hand_mesh.h"
 #include "pracing/helmet.h"
 #include "pracing/layer_quality.h"
@@ -395,6 +396,10 @@ int main(int argc, char** argv) {
   CHECK(ParseHandStyle("[hands]\nhold_ms = 99999\n", &hold_style) && hold_style.hold_ms == kMaxHandHoldMs);
   CHECK(ParseHandStyle("[hands]\nhold_ms = -5\n", &hold_style) && hold_style.hold_ms == 0);
   CHECK(FormatHandStyle(hs) == hands_text);
+  // 24.12: + gloves (ръкавици, експериментално); golden 1, по подразбиране изключено, стар файл = изключено
+  CHECK(hs.gloves && !HandStyle{}.gloves);
+  HandStyle no_gloves;
+  CHECK(ParseHandStyle("[hands]\nmargin_mm = 5.0\n", &no_gloves) && !no_gloves.gloves);
   HandStyle legacy;  // 17.12: старото mode virtual (v0.4) вече не се чете: .ini файловете са само от v0.14
   CHECK(!ParseHandStyle("[hands]\nmode = virtual\n", &legacy));
   CHECK(ParseHandStyle("[hands]\nopacity = 1.00\n", &legacy));
@@ -925,6 +930,8 @@ int main(int argc, char** argv) {
     t.hand_mode = &mode;
     t.hand_margin_m = &margin;
     t.hand_finger_m = &finger;
+    bool gloves = false;
+    t.gloves = &gloves;
     PanelPlace panel;
     t.panel = &panel;
     OverlayMenu m;
@@ -982,8 +989,8 @@ int main(int argc, char** argv) {
     CHECK(m.Current() == OvRow::kPlaceFront);
     m.Apply(k_down, t);
     m.Apply(k_right, t);  // таб Hands
-    // 16.12: 5 реда (+ Finger length)
-    CHECK(m.tab == OverlayMenu::kTabHands && m.Rows().size() == 5 && m.Lines(t)[0].label == "Hands");
+    // 16.12: 5 реда (+ Finger length); 24.12: 6 (+ Gloves)
+    CHECK(m.tab == OverlayMenu::kTabHands && m.Rows().size() == 6 && m.Lines(t)[0].label == "Hands");
     m.Apply(k_down, t);
     m.Apply(k_down, t);  // Look
     CHECK(m.Apply(k_right, t) == kOvHands && mode == 1 && m.Lines(t)[2].value == "Silhouette");
@@ -1001,6 +1008,14 @@ int main(int argc, char** argv) {
     NEAR(finger, t.min_finger_m, 1e-6);
     for (int i = 0; i < 100; ++i) m.Apply(k_right, t);
     NEAR(finger, t.max_finger_m, 1e-6);
+    // 24.12: Gloves (experimental): вкл./изкл.; при силует казва, че не важи (Look по-горе е сменен на силует)
+    m.Apply(k_down, t);
+    CHECK(m.Lines(t)[5].label == "Gloves (experimental)" && m.Lines(t)[5].value == "Off");
+    CHECK(m.Apply(k_right, t) == kOvHands && gloves && m.Lines(t)[5].value == "On (real hands only)");
+    mode = 0;
+    CHECK(m.Lines(t)[5].value == "On");
+    mode = 1;
+    CHECK(m.Apply(k_right, t) == kOvHands && !gloves);
     m.Apply(k_down, t);  // табовете; надясно: View (17.12)
     m.Apply(k_right, t);
     {
@@ -1154,6 +1169,119 @@ int main(int argc, char** argv) {
     CHECK(!ConvertLegacy("garbage\n", &ini) && !ConvertLegacy("pracing-layer 2\nmsaa 1\n", &ini) &&
           !ConvertLegacy("", &ini) && !ConvertLegacy("pracing-seat 1\n1 2 3\n", &ini));
     CHECK(!ConvertLegacy("[layer]\nmsaa = 1\n", &ini));  // вече .ini
+  }
+
+  // Ръкавици (glove_hold.h): волан на (0, 1, -0.5), наклонен и завъртян, рим 0.15 м; 72 кадъра/с
+  {
+    WheelPlacement w;
+    w.p = {0, 1, -0.5f};
+    w.yaw_deg = 10, w.pitch_deg = -20;
+    const double dt = 1.0 / 72;
+    double now = 100;
+    GloveHold g;
+    JointSample j[kHandJoints];
+    // Ръка с длан в точката local на волана, завъртян на deg (т.е. ръката го държи)
+    auto glove_hand = [&](Vec3 local, float deg) {
+      Pose p = ToPose(w, deg);
+      MakeTestHand({0, 0, 0}, false, j);
+      for (JointSample& s : j) s.p = Add(Rotate(p.q, Add(s.p, local)), p.p);
+    };
+    auto lost = [&]() {
+      for (JointSample& s : j) s = JointSample{};
+    };
+    auto step = [&](float deg, bool fresh = true) {
+      now += dt;
+      return g.Update(now, ToPose(w, deg), deg, fresh, 0.15f, j);
+    };
+    const Vec3 grip{-0.15f, 0, 0};
+    auto drive = [&](Vec3 local, int frames, float from = 0, float to = 0) {
+      for (int i = 0; i < frames; ++i) {
+        const float deg = from + (to - from) * i / frames;
+        glove_hand(local, deg);
+        CHECK(!step(deg));  // виждана ръка никога не се заменя
+      }
+    };
+    auto palm_error = [&](Vec3 local, float deg) {
+      Pose p = ToPose(w, deg);
+      Vec3 d = Sub(j[kPalm].p, Add(Rotate(p.q, local), p.p));
+      return std::sqrt(d.x * d.x + d.y * d.y + d.z * d.z);
+    };
+
+    // Държи волана и докато завива (рамката е на въртящия се волан) -> хватка; изгубена: остава и завива с него
+    drive(grip, 40, 0, 60);
+    CHECK(g.HasGrip() && !g.Holding());
+    lost();
+    CHECK(step(60) && g.Holding() && palm_error(grip, 60) < 0.002f && j[kThumbTip].valid && j[kThumbTip].radius > 0);
+    for (int i = 0; i < 72 * 20; ++i) {  // 20 s без проследяване, воланът се върти
+      lost();
+      CHECK(step(-90.0f * i / 1440));
+    }
+    CHECK(palm_error(grip, -90.0f * 1439 / 1440) < 0.002f);
+    // Моделът е преместен (Recenter, overlay-ът): хватката отива с него
+    w.p.x += 0.1f;
+    lost();
+    CHECK(step(-90) && palm_error(grip, -90) < 0.002f);
+    w.p.x -= 0.1f;
+
+    // Голямо завъртане (изгубена при ~59°, граница +200): ръцете се прехвърлят; при връщане пак е там
+    lost();
+    CHECK(step(250));
+    lost();
+    CHECK(!step(270) && !j[kPalm].valid);
+    lost();
+    CHECK(step(100) && palm_error(grip, 100) < 0.002f);
+
+    // Къс грешен проблясък (3 кадъра другаде) не разваля хватката, но показва каквото казват очилата
+    drive({-0.5f, 0.2f, 0}, 3);
+    lost();
+    CHECK(step(0) && palm_error(grip, 0) < 0.002f);
+    // Проследена на волана, но само с един изгубен пръст: той идва от хватката
+    glove_hand(grip, 0);
+    const Vec3 tip = j[kThumbTip].p;
+    j[kThumbTip] = JointSample{};
+    CHECK(!step(0) && j[kThumbTip].valid && std::fabs(j[kThumbTip].p.x - tip.x) < 0.002f);
+
+    // Точно преди загубата очилата я пращат 6 см накриво за 5 кадъра: рисува се истинската хватка, не кривата
+    drive(grip, 40);
+    drive({-0.15f, 0.06f, 0}, 5);
+    lost();
+    CHECK(step(0) && palm_error(grip, 0) < 0.002f);
+
+    // Пусната: проследена другаде над release_s -> загубена там не се връща на волана
+    drive({-0.4f, -0.3f, 0.2f}, 20);
+    lost();
+    CHECK(!g.HasGrip() && !step(0) && !j[kPalm].valid);
+
+    // Не е хватка: извън рима (на скутa), върху главината, минаваща покрай рима, без ъгъл от Studio, без пръст
+    auto no_grip = [&](auto&& f) {
+      g.Reset();
+      f();
+      const bool learned = g.HasGrip();
+      lost();
+      return !learned && !step(0);
+    };
+    CHECK(no_grip([&] { drive({-0.3f, -0.3f, 0.2f}, 60); }));
+    CHECK(no_grip([&] { drive({0, 0.02f, 0}, 60); }));
+    CHECK(no_grip([&] { drive({-0.15f, 0, 0.2f}, 60); }));
+    CHECK(no_grip([&] {
+      for (int i = 0; i < 60; ++i) {  // обикаля рима с ~0.6 м/с, воланът стои
+        const float a = 4.0f * i / 72;
+        drive({-0.15f * std::cos(a), 0.15f * std::sin(a), 0}, 1);
+      }
+    }));
+    CHECK(no_grip([&] {
+      for (int i = 0; i < 60; ++i) glove_hand(grip, 0), step(0, false);
+    }));
+    CHECK(no_grip([&] {
+      for (int i = 0; i < 60; ++i) glove_hand(grip, 0), j[kThumbTip].valid = false, step(0);
+    }));
+    CHECK(no_grip([&] { drive(grip, 10); }));  // 0.14 s: още не се знае, че държи
+
+    // Свалени очила (2 s без кадри): старата хватка не важи
+    drive(grip, 40);
+    now += 2;
+    lost();
+    CHECK(!step(0));
   }
 
   if (failures == 0) std::puts("layer tests passed");

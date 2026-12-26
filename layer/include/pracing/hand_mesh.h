@@ -53,6 +53,9 @@ struct HandStyle {
   // 16.12: дължина на пръстите (м): върхът на всеки пръст се мести по последната кост (<0 = по-къси). Изрезката
   // стърчеше пред истинските пръсти (сферата на върха + запасът; потребителят: „прекалено дълги“).
   float finger_m = 0.0f;
+  // 24.12: ръкавици (експериментално): изгубена ръка, която държи волана, остава на него и завива с него
+  // (glove_hold.h). Само при истинските ръце.
+  bool gloves = false;
 };
 constexpr float kMinFingerM = -0.020f, kMaxFingerM = 0.010f;
 constexpr float kMinFingerBoneM = 0.002f;  // последната кост не става по-къса от това
@@ -72,12 +75,14 @@ inline const char* HandModeName(int m) { return m == kHandSilhouette ? "silhouet
 //   opacity = 0.30
 //   hold_ms = 300
 //   finger_mm = -4.0
+//   gloves = 0
 inline std::string FormatHandStyle(const HandStyle& s) {
-  char buf[220];
+  char buf[240];
   std::snprintf(buf, sizeof(buf),
-                "margin_mm %.1f\nmode %s\ncolor %d %d %d\nopacity %.2f\nhold_ms %d\nfinger_mm %.1f\n",
+                "margin_mm %.1f\nmode %s\ncolor %d %d %d\nopacity %.2f\nhold_ms %d\nfinger_mm %.1f\n"
+                "gloves %d\n",
                 s.margin_m * 1000.0f, HandModeName(s.mode), s.color[0], s.color[1], s.color[2], s.opacity,
-                s.hold_ms, s.finger_m * 1000.0f + 0.0f);
+                s.hold_ms, s.finger_m * 1000.0f + 0.0f, s.gloves ? 1 : 0);
   return IniText("hands", buf);
 }
 
@@ -107,6 +112,7 @@ inline bool ParseHandStyle(const std::string& text, HandStyle* out) {
       if (key == "margin_mm") s.margin_m = std::clamp(v / 1000.0f, kMinHandMarginM, kMaxHandMarginM);
       if (key == "opacity") s.opacity = std::clamp(v, kMinHandOpacity, kMaxHandOpacity);
       if (key == "finger_mm") s.finger_m = std::clamp(v / 1000.0f, kMinFingerM, kMaxFingerM);
+      if (key == "gloves") s.gloves = v != 0;
       if (key == "hold_ms") s.hold_ms = std::clamp(static_cast<int>(std::lround(v)), 0, kMaxHandHoldMs);
     }
   }

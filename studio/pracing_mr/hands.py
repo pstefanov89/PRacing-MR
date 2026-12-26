@@ -34,12 +34,14 @@ class HandStyle:
     opacity: float = 0.3  # във вътрешността на ръката; към силуета слоят я прави плътна
     hold_ms: int = 300    # ръката остава на мястото си толкова, след като очилата я изгубят (ръкавици: мига)
     finger_mm: float = 0.0  # 16.12: върховете на пръстите по-къси (<0) или по-дълги; изрезката стърчеше
+    gloves: bool = False  # 24.12: ръкавици, експериментално (слоят: glove_hold.h); само при истинските ръце
 
 
 def format_style(s: HandStyle) -> str:
     r, g, b = s.color
     return ini_text(SECTION, f"margin_mm {s.margin_mm:.1f}\nmode {s.mode}\ncolor {r} {g} {b}\n"
-                             f"opacity {s.opacity:.2f}\nhold_ms {s.hold_ms}\nfinger_mm {s.finger_mm + 0.0:.1f}\n")
+                             f"opacity {s.opacity:.2f}\nhold_ms {s.hold_ms}\nfinger_mm {s.finger_mm + 0.0:.1f}\n"
+                             f"gloves {int(s.gloves)}\n")
 
 
 def parse_style(text: str) -> HandStyle:
@@ -69,6 +71,8 @@ def parse_style(text: str) -> HandStyle:
                 s.opacity = min(max(v, MIN_OPACITY), MAX_OPACITY)
             elif key == "finger_mm":
                 s.finger_mm = min(max(v, MIN_FINGER_MM), MAX_FINGER_MM)
+            elif key == "gloves":
+                s.gloves = v != 0
             elif key == "hold_ms":
                 s.hold_ms = min(max(math.floor(v + 0.5), 0), MAX_HOLD_MS)
     return s

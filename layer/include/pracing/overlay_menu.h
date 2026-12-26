@@ -100,6 +100,7 @@ struct OverlayTarget {
   float min_margin_m = -0.01f, max_margin_m = 0.02f;
   float* hand_finger_m = nullptr;  // 16.12: дължина на пръстите (HandStyle::finger_m)
   float min_finger_m = -0.02f, max_finger_m = 0.01f;
+  bool* gloves = nullptr;  // 24.12: ръкавици, експериментално (HandStyle::gloves)
   PanelPlace* panel = nullptr;
   bool has_saved = false;  // има записана поза (Save): Load я връща
   // 17.12: таб View. fov_edit = прегледът (мени се тук), fov_running = с което играта е тръгнала, fov_file = какво
@@ -142,7 +143,7 @@ enum OverlayChange : unsigned {
 enum class OvRow {
   kTabs,
   kShowWheel, kSide, kHeight, kDistance, kTilt, kTurn, kWheelScale, kSave, kLoad, kRecenter, kPlaceFront,
-  kShowHands, kHandLook, kHandMargin, kHandFinger,
+  kShowHands, kHandLook, kHandMargin, kHandFinger, kGloves,
   kPanelSide, kPanelHeight, kPanelDistance, kPanelSize, kPanelOpacity, kPanelTimeout,
   kFovOuter, kFovInner, kFovTop, kFovBottom, kFovResolution, kFovSave, kFovUndo,
 };
@@ -175,7 +176,8 @@ class OverlayMenu {
 
   std::vector<OvRow> Rows() const {
     if (tab == kTabHands)
-      return {OvRow::kTabs, OvRow::kShowHands, OvRow::kHandLook, OvRow::kHandMargin, OvRow::kHandFinger};
+      return {OvRow::kTabs, OvRow::kShowHands, OvRow::kHandLook, OvRow::kHandMargin, OvRow::kHandFinger,
+              OvRow::kGloves};
     if (tab == kTabView)
       return {OvRow::kTabs,      OvRow::kFovOuter,      OvRow::kFovInner, OvRow::kFovTop,
               OvRow::kFovBottom, OvRow::kFovResolution, OvRow::kFovSave,  OvRow::kFovUndo};
@@ -220,7 +222,7 @@ class OverlayMenu {
       const OvRow r = Current();
       if (r == OvRow::kShowWheel || r == OvRow::kShowHands || r == OvRow::kHandLook || r == OvRow::kSave ||
           r == OvRow::kLoad || r == OvRow::kRecenter || r == OvRow::kPlaceFront || r == OvRow::kFovSave ||
-          r == OvRow::kFovUndo)
+          r == OvRow::kFovUndo || r == OvRow::kGloves)
         dir = 1;
     }
     if (!dir) return kOvNone;
@@ -274,6 +276,10 @@ class OverlayMenu {
       case OvRow::kHandFinger:
         *t.hand_finger_m =
             std::clamp(*t.hand_finger_m + StepMargin(k.fine) * dir, t.min_finger_m, t.max_finger_m);
+        return kOvHands;
+      case OvRow::kGloves:
+        if (!t.gloves) return kOvNone;
+        *t.gloves = !*t.gloves;
         return kOvHands;
       case OvRow::kFovOuter:
       case OvRow::kFovInner:
@@ -352,6 +358,11 @@ class OverlayMenu {
         case OvRow::kHandLook: l = Line("Look", *t.hand_mode == 1 ? "Silhouette" : "Real (camera)"); break;
         case OvRow::kHandMargin: l = Line("Margin around the hands", Mm(*t.hand_margin_m, false)); break;
         case OvRow::kHandFinger: l = Line("Finger length", Mm(*t.hand_finger_m, false)); break;
+        case OvRow::kGloves:
+          // силует: режимът не работи (призракът щеше да се вижда), затова го казва
+          l = Line("Gloves (experimental)",
+                   !t.gloves || !*t.gloves ? "Off" : *t.hand_mode == 1 ? "On (real hands only)" : "On");
+          break;
         case OvRow::kPanelSide: l = Line("Left / right", Deg(std::atan(t.panel->x) * 57.2957795f)); break;
         case OvRow::kPanelHeight: l = Line("Down / up", Deg(std::atan(t.panel->y) * 57.2957795f)); break;
         case OvRow::kPanelDistance: l = Line("Distance", M(t.panel->distance_m)); break;

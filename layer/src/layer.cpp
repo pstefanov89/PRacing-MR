@@ -45,6 +45,7 @@
 #include "pracing/fov_border.h"
 #include "pracing/fov_crop.h"
 #include "pracing/gaze.h"
+#include "pracing/glove_hold.h"
 #include "pracing/hand_mesh.h"
 #include "pracing/helmet.h"
 #include "pracing/layer_quality.h"
@@ -257,6 +258,7 @@ struct Session {
   double angle_age_sum_ms = 0, angle_age_max_ms = 0;
   int angle_age_n = 0;
   float wheel_radius = 0.2f;  // от модела (LoadGeometry)
+  float rim_radius = 0.2f;    // само в равнината на волана (без дълбочината): къде е римът
   int out_of_view_frames = 0;  // кадри без нашия слой, защото воланът не е в полезрението (за лога)
   LayerQuality quality;
   // Изтичане на камерата около/през картината на играта (вж. fov_border.h и Hook_xrEndFrame)
@@ -297,6 +299,11 @@ struct Session {
   bool hands_visible = true;
   HandStyle hand_style;
   std::vector<Vec3> hand_tris, hand_normals;
+  // Ръкавици (glove_hold.h): по една хватка на ръка; за лога: откога се рисува от нея, колко пъти и колко общо
+  GloveHold glove[2];
+  bool glove_on[2] = {false, false};
+  double glove_since[2] = {0, 0}, glove_total_s[2] = {0, 0};
+  int glove_n[2] = {0, 0};
   int gesture_changes[2] = {0, 0};  // ръцете за играта: колко пъти е сменяно (за лога)
 };
 
@@ -383,8 +390,11 @@ bool LoadGeometry(Session& s) {
   }
   if (tris.empty()) tris = TestShapes();
   // Радиус около оста на волана (локалното начало): покрива модела при всеки ъгъл на завъртане
-  s.wheel_radius = 0;
-  for (const Vec3& v : tris) s.wheel_radius = (std::max)(s.wheel_radius, std::sqrt(v.x * v.x + v.y * v.y + v.z * v.z));
+  s.wheel_radius = s.rim_radius = 0;
+  for (const Vec3& v : tris) {
+    s.wheel_radius = (std::max)(s.wheel_radius, std::sqrt(v.x * v.x + v.y * v.y + v.z * v.z));
+    s.rim_radius = (std::max)(s.rim_radius, std::sqrt(v.x * v.x + v.y * v.y));
+  }
   return s.renderer.SetGeometry(tris);
 }
 
@@ -513,8 +523,8 @@ void LoadHandStyle(Session& s) {
   std::string text, path = DataPath("hands.ini");
   s.hands_stamp = FileStamp(path);
   if (ReadFile(path, &text) && ParseHandStyle(text, &s.hand_style))
-    Log("hands: margin %.1f mm, hold %d ms, fingers %+.1f mm", s.hand_style.margin_m * 1000.0f, s.hand_style.hold_ms,
-        s.hand_style.finger_m * 1000.0f);
+    Log("hands: margin %.1f mm, hold %d ms, fingers %+.1f mm, gloves %s", s.hand_style.margin_m * 1000.0f,
+        s.hand_style.hold_ms, s.hand_style.finger_m * 1000.0f, s.hand_style.gloves ? "on" : "off");
   ApplyHandLook(s);
 }
 
@@ -652,6 +662,29 @@ void InitHands(Session& s, XrSystemId system) {
   Log("hand tracking: ready (margin %.1f mm)", s.hand_style.margin_m * 1000.0f);
 }
 
+// Ръкавици: изгубена ръка, която държи волана, се рисува от хватката (и отделните изгубени пръсти). Преди задържането
+// (hold_ms): то я оставя неподвижна, а хватката я върти с волана.
+void HoldGlove(Session& s, int h, double now, JointSample (&joints)[kHandJoints]) {
+  const char* side = h ? "right" : "left";
+  bool on = false;
+  if (s.hand_style.gloves && s.hand_style.mode == kHandPassthrough && s.placed) {
+    const float angle = s.angle.Angle(now);
+    on = s.glove[h].Update(now, ToPose(s.wheel, angle), angle, s.angle.Fresh(now), s.rim_radius * s.wheel.scale, joints);
+  } else {
+    s.glove[h].Reset();
+  }
+  if (on == s.glove_on[h]) return;
+  s.glove_on[h] = on;
+  if (on) {
+    s.glove_since[h] = now;
+    if (++s.glove_n[h] <= 20) Log("gloves: %s hand lost on the wheel, held there (angle %.0f)", side, s.angle.Angle(now));
+  } else {
+    const double t = now - s.glove_since[h];
+    s.glove_total_s[h] += t;
+    if (s.glove_n[h] <= 20) Log("gloves: %s hand let go after %.1f s", side, t);
+  }
+}
+
 // Ставите на двете ръце за времето на кадъра -> меш в s.hand_tris (в STAGE).
 void UpdateHands(Session& s, XrTime time) {
   s.hand_tris.clear();
@@ -678,8 +711,10 @@ void UpdateHands(Session& s, XrTime time) {
     }
     s.hand_result[h] = static_cast<int>(r);
     s.hand_valid[h] = valid;
+    const double now = NowSeconds();
+    HoldGlove(s, h, now, joints);
     // Задържане: изгубена ръка или отделна става остават на последното си място до hold_ms
-    const double now = NowSeconds(), hold = s.hand_style.hold_ms * 1e-3;
+    const double hold = s.hand_style.hold_ms * 1e-3;
     int shown = 0;
     for (int i = 0; i < kHandJoints; ++i) {
       if (joints[i].valid) {
@@ -733,6 +768,11 @@ bool FindGameImage(const XrCompositionLayerProjectionView& v, D3D11Renderer::Gam
 
 void DestroyResources(Session& s) {
   LogLayerCost(s, "end of session");
+  for (int h = 0; h < 2; ++h)
+    if (s.glove_on[h]) s.glove_total_s[h] += NowSeconds() - s.glove_since[h];
+  if (s.glove_n[0] || s.glove_n[1])
+    Log("gloves: held on the wheel this session: left %d times, %.0f s; right %d times, %.0f s", s.glove_n[0],
+        s.glove_total_s[0], s.glove_n[1], s.glove_total_s[1]);
   for (XrHandTrackerEXT& t : s.hand_trackers) {
     if (t != XR_NULL_HANDLE) g_next.DestroyHandTrackerEXT(t);
     t = XR_NULL_HANDLE;
@@ -947,6 +987,7 @@ OverlayTarget OverlayTargetOf(Session& s) {
   t.hand_finger_m = &s.hand_style.finger_m;
   t.min_finger_m = kMinFingerM;
   t.max_finger_m = kMaxFingerM;
+  t.gloves = &s.hand_style.gloves;
   t.panel = &s.panel;
   t.has_saved = s.has_saved_pose;
   t.fov_edit = &s.fov_edit;
@@ -1055,8 +1096,8 @@ void HandleHotkeys(Session& s, double now) {
       if (ch & kOvHands) {
         SaveHandStyle(s);
         ApplyHandLook(s);
-        Log("hands: %s, margin %.1f mm, fingers %+.1f mm", HandModeName(s.hand_style.mode),
-            s.hand_style.margin_m * 1000.0f, s.hand_style.finger_m * 1000.0f);
+        Log("hands: %s, margin %.1f mm, fingers %+.1f mm, gloves %s", HandModeName(s.hand_style.mode),
+            s.hand_style.margin_m * 1000.0f, s.hand_style.finger_m * 1000.0f, s.hand_style.gloves ? "on" : "off");
       }
       if (ch & kOvShown) {
         s.probe = true;
