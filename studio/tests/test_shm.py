@@ -12,9 +12,9 @@ def test_size():
 
 
 def test_pack_unpack_roundtrip():
-    b = shm.pack(2, 1, 99, 12.25, 30.0, 7)
+    b = shm.pack(2, 1, 99, 12.25, 30.0, 7, gear=5)   # 26.12: gear е на мястото на резерва
     d = shm.unpack(b)
-    assert d == dict(seq=2, flags=1, timestamp_us=99, angle_deg=12.25, delay_ms=30.0, visible_mask=7, actions=0)
+    assert d == dict(seq=2, flags=1, timestamp_us=99, angle_deg=12.25, delay_ms=30.0, visible_mask=7, actions=0, gear=5)
     assert shm.unpack(shm.pack(2, 1, 99, 0.0, 0.0, 7, actions=0xFFFFFFFF))["actions"] == 0xFFFFFFFF
 
 

@@ -1,0 +1,192 @@
+"""Скоростният лост (H): мястото му (shifter.ini, огледало на layer/include/pracing/shifter.h) и моделът му.
+
+Моделът се прави от размерите: кутия с основа + лост с топка. Осите са като на волана: x надясно, y нагоре, z към
+пилота, в метри; началото е средата на горната плоча. Лостът е отделен файл: слоят го накланя към включената предавка.
+Размерите по подразбиране са на лост от AliExpress (6+R, квадратна черна кутия), снети от снимка: пропорциите са
+точни, мащабът е от USB конектора до него (около 5 %), затова всичко се мери и сменя в Studio.
+"""
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass, fields
+from pathlib import Path
+
+import numpy as np
+
+from .ini import ini_lines, ini_text
+from .wheel_mesh import Mesh, write_obj
+
+SECTION = "shifter"
+REVERSE = ("right", "left")     # долу вдясно (до 6-та) / горе вляво (до 1-ва)
+GEAR_REVERSE = 7                # в ShmBlock.gear: 0 = никоя, 1..6, 7 = задна
+
+
+@dataclass
+class ShifterPlace:
+    x: float = 0.36             # метри спрямо волана: надясно, нагоре, към пилота
+    y: float = -0.14
+    z: float = 0.02
+    yaw_deg: float = 0.0
+    pitch_deg: float = 0.0
+    scale: float = 1.0
+    reverse: str = "right"
+    travel_mm: float = 21.0
+
+
+def format_place(p: ShifterPlace) -> str:
+    return ini_text(SECTION, f"position {p.x:.5f} {p.y:.5f} {p.z:.5f}\nyaw {p.yaw_deg:.3f}\npitch {p.pitch_deg:.3f}\n"
+                             f"scale {p.scale:.4f}\nreverse {p.reverse}\ntravel_mm {p.travel_mm:.1f}\n")
+
+
+def parse_place(text: str) -> ShifterPlace:
+    """Липсващите ключове остават по подразбиране; счупена стойност: ValueError (като в C++)."""
+    p = ShifterPlace()
+    for line in ini_lines(text, SECTION).splitlines():
+        key, *rest = line.split()
+        if key == "reverse":
+            if not rest or rest[0] not in REVERSE:
+                raise ValueError("reverse must be left or right")
+            p.reverse = rest[0]
+        elif key == "position":
+            if len(rest) < 3:
+                raise ValueError("position needs 3 values")
+            p.x, p.y, p.z = (min(max(_number(v), -1.5), 1.5) for v in rest[:3])
+        elif key in _LIMITS:
+            lo, hi = _LIMITS[key]
+            setattr(p, "yaw_deg" if key == "yaw" else "pitch_deg" if key == "pitch" else key,
+                    min(max(_number(rest[0]), lo), hi))
+    return p
+
+
+_LIMITS = {"yaw": (-180.0, 180.0), "pitch": (-90.0, 90.0), "scale": (0.5, 2.0), "travel_mm": (0.0, 50.0)}
+
+
+def _number(text: str) -> float:
+    v = float(text)
+    if not math.isfinite(v):
+        raise ValueError("not a number")
+    return v
+
+
+def load(path: str | Path) -> ShifterPlace | None:
+    try:
+        return parse_place(Path(path).read_text(encoding="ascii"))
+    except (OSError, ValueError):
+        return None
+
+
+def save(p: ShifterPlace, path: str | Path) -> None:
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_bytes(format_place(p).encode("ascii"))
+    tmp.replace(path)           # атомарно, както позата на волана
+
+
+@dataclass
+class ShifterSize:
+    """Мерките в мм, както се мерят с линийка (без ореола)."""
+    width: float = 105.0        # кутията отляво надясно
+    depth: float = 105.0        # отпред назад
+    height: float = 126.0       # от масата до горната плоча
+    base: float = 155.0         # основата отпред назад (0 = без основа)
+    lever: float = 168.0        # от горната плоча до върха на топката
+    knob: float = 41.0          # дебелина на топката
+    margin: float = 2.0         # ореол около всичко
+
+
+SIZE_LIMITS = {"width": (30, 400), "depth": (30, 400), "height": (0, 400), "base": (0, 500), "lever": (30, 500),
+               "knob": (10, 120), "margin": (0, 20)}
+
+
+def size_from_dict(d) -> ShifterSize:
+    """От studio.json: непознатото се пропуска, счупеното е по подразбиране, числата са в границите."""
+    s = ShifterSize()
+    for f in fields(ShifterSize):
+        v = d.get(f.name) if isinstance(d, dict) else None
+        if isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v):
+            lo, hi = SIZE_LIMITS[f.name]
+            setattr(s, f.name, float(min(max(v, lo), hi)))
+    return s
+
+
+def _box(lo, hi) -> tuple[np.ndarray, np.ndarray]:
+    v = np.array([[(lo, hi)[i >> a & 1][a] for a in range(3)] for i in range(8)], float)
+    f = np.array([[0, 2, 3], [0, 3, 1], [4, 5, 7], [4, 7, 6], [0, 1, 5], [0, 5, 4], [2, 6, 7], [2, 7, 3],
+                  [0, 4, 6], [0, 6, 2], [1, 3, 7], [1, 7, 5]])
+    return v, f
+
+
+def _lathe(profile, segments: int = 40) -> tuple[np.ndarray, np.ndarray]:
+    """Въртене на (радиус, височина) около y, затворено отгоре и отдолу."""
+    a = np.arange(segments) * 2 * math.pi / segments
+    rings = [np.column_stack([r * np.sin(a), np.full(segments, y), r * np.cos(a)]) for r, y in profile]
+    v = np.vstack([*rings, [[0, profile[0][1], 0]], [[0, profile[-1][1], 0]]])
+    n, k = segments, len(profile)
+    f = []
+    for i in range(k - 1):
+        for j in range(n):
+            p, q = i * n + j, i * n + (j + 1) % n
+            f += [[p, q, q + n], [p, q + n, p + n]]
+    for j in range(n):
+        f += [[k * n, (j + 1) % n, j], [k * n + 1, (k - 1) * n + j, (k - 1) * n + (j + 1) % n]]
+    return v, np.array(f)
+
+
+def _join(parts) -> Mesh:
+    v, f, n = [], [], 0
+    for pv, pf in parts:
+        v.append(pv)
+        f.append(pf + n)
+        n += len(pv)
+    return Mesh(np.vstack(v) / 1000.0, np.vstack(f))
+
+
+def body_mesh(s: ShifterSize) -> Mesh:
+    m, w, d = s.margin, s.width / 2 + s.margin, s.depth / 2 + s.margin
+    parts = [_box((-w, -s.height - m, -d), (w, m, d))]
+    if s.base > 0:
+        b = s.base / 2 + m
+        parts.append(_box((-w, -s.height - m, -b), (w, -s.height + 3 + m, b)))
+    return _join(parts)
+
+
+# формата на топката и шийката: (дял от радиуса на топката, мм под върха); снета от снимката
+_KNOB = ((0.46, 96), (0.46, 89), (0.58, 88), (0.80, 75), (0.97, 61), (1.0, 53), (1.0, 16), (0.94, 8), (0.74, 2),
+         (0.40, 0))
+
+
+def lever_mesh(s: ShifterSize) -> Mesh:
+    m, r = s.margin, s.knob / 2
+    k = min(1.0, (s.lever - 5) / 103)      # къс лост: по-къса топка
+    rod = 5.0 + m
+    profile = [(rod, -25.0), (rod, s.lever - 106 * k), (8.0 + m, s.lever - 105 * k)]
+    profile += [(max(rod, r * q + m), s.lever - y * k) for q, y in _KNOB]
+    profile[-1] = (r * _KNOB[-1][0], s.lever + m)
+    return _join([_lathe(profile)])
+
+
+def both_meshes(s: ShifterSize) -> Mesh:
+    """За изгледа в Studio."""
+    a, b = body_mesh(s), lever_mesh(s)
+    return Mesh(np.vstack([a.vertices, b.vertices]), np.vstack([a.faces, b.faces + len(a.vertices)]))
+
+
+def write_models(s: ShifterSize, folder: str | Path) -> None:
+    folder = Path(folder)
+    for name, mesh in (("shifter.obj", body_mesh(s)), ("shifter_lever.obj", lever_mesh(s))):
+        tmp = folder / (name + ".tmp")
+        write_obj(mesh, tmp)
+        tmp.replace(folder / name)
+
+
+def gear_of(buttons: int, first: int, reverse: int) -> int:
+    """Предавката от бутоните на лоста (dwButtons): първата е на бутон first, 2..6 са следващите."""
+    for g in range(1, 7):
+        if buttons >> (first + g - 2) & 1:
+            return g
+    return GEAR_REVERSE if buttons >> (reverse - 1) & 1 else 0
+
+
+def gear_text(gear: int) -> str:
+    return "neutral" if gear == 0 else "reverse" if gear == GEAR_REVERSE else str(gear)

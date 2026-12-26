@@ -26,6 +26,7 @@ enum Action {
   // (черната рамка е автоматична: само където играта рисува по-тясно поле)
   kActHandsToggle, kActPause,
   kActRecenter,  // 10.12: воланът при седалката (seat.h)
+  kActShifterToggle,  // 26.12: скоростният лост (shifter.h); последен: битовете на другите остават
   kActionCount
 };
 static_assert(kActionCount <= 32, "actions must fit ShmBlock::actions");
@@ -56,6 +57,7 @@ inline const ActionInfo* ActionTable() {
       {"menu_right", {true, false, vk::kRight}},     {"menu_select", {true, false, vk::kReturn}},
       {"hands_toggle", {true, true, 'H'}},          {"pause", {true, true, 'P'}},
       {"recenter", {true, true, vk::kSpace}},
+      {"shifter_toggle", {true, true, 'G'}},
   };
   return t;
 }

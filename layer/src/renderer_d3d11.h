@@ -26,6 +26,15 @@ class D3D11Renderer {
     }
   }
   bool SetGeometry(const std::vector<Vec3>& triangles);
+  // 26.12: други твърди предмети в цвета на ключа (скоростният лост: 0 кутията, 1 лостът). Празен списък = няма го.
+  static constexpr int kObjects = 2;
+  bool SetObjectGeometry(int object, const std::vector<Vec3>& triangles);
+  bool HasObject(int object) const { return object_vb_[object] != nullptr; }
+  // За следващия Render (по едно око); nullptr = без него.
+  void SetObjectMvp(int object, const Mat4* mvp) {
+    object_on_[object] = mvp != nullptr;
+    if (mvp) object_mvp_[object] = *mvp;
+  }
   // Ръцете се сменят всеки кадър (в STAGE); празен списък = без ръце. normals: по една на връх (същия размер).
   bool SetHandGeometry(const std::vector<Vec3>& triangles, const std::vector<Vec3>& normals);
   bool HasHands() const { return hand_count_ > 0; }
@@ -164,7 +173,12 @@ class D3D11Renderer {
   ComPtr<ID3D11VertexShader> vs_;
   ComPtr<ID3D11PixelShader> ps_;
   ComPtr<ID3D11InputLayout> layout_;
+  bool MakeVertexBuffer(const std::vector<Vec3>& triangles, ComPtr<ID3D11Buffer>* out);
   ComPtr<ID3D11Buffer> vb_;
+  ComPtr<ID3D11Buffer> object_vb_[kObjects];
+  UINT object_count_[kObjects] = {};
+  Mat4 object_mvp_[kObjects] = {};
+  bool object_on_[kObjects] = {};
   ComPtr<ID3D11Buffer> cb_;
   ComPtr<ID3D11RasterizerState> raster_;
   UINT vertex_count_ = 0;

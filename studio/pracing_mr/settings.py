@@ -47,6 +47,10 @@ def wheel_pose_path() -> Path:
     return data_dir() / "wheel_pose.ini"
 
 
+def shifter_path() -> Path:
+    return data_dir() / "shifter.ini"
+
+
 def hands_path() -> Path:
     return data_dir() / "hands.ini"
 
@@ -139,6 +143,18 @@ class SteeringSettings:
 
 
 @dataclass
+class ShifterSettings:
+    """26.12: скоростният лост: устройството, бутоните на предавките и размерите на модела (shifter.ShifterSize).
+    Мястото му спрямо волана е в shifter.ini (мести го overlay-ът)."""
+    visible: bool = False       # повечето нямат лост: включва се от плочката
+    device_name: str = ""
+    device_id: int = -1
+    first_button: int = 1       # 1-ва; 2..6 са следващите бутони
+    reverse_button: int = 7
+    size: dict = field(default_factory=dict)
+
+
+@dataclass
 class StudioSettings:
     steering: SteeringSettings = field(default_factory=SteeringSettings)
     model: ModelSettings = field(default_factory=ModelSettings)
@@ -147,6 +163,7 @@ class StudioSettings:
     model_prev: ModelSettings | None = None
     wheel_visible: bool = True
     hands_visible: bool = True
+    shifter: ShifterSettings = field(default_factory=ShifterSettings)
     # действие (bindings.NAMES) -> {"device": име, "device_id": номер, "button": от 1}; клавишите са в bindings.ini
     buttons: dict = field(default_factory=dict)
     # полето на играта (fov_profiles.FovSettings като речник); до 10.12 се казваше "helmet" (с каската)
@@ -195,6 +212,7 @@ class StudioSettings:
                    model_live=maybe(d.get("model_live")), model_prev=maybe(d.get("model_prev")),
                    wheel_visible=bool(d.get("wheel_visible", True)),
                    hands_visible=bool(d.get("hands_visible", True)),
+                   shifter=pick(ShifterSettings, d.get("shifter") if isinstance(d.get("shifter"), dict) else None),
                    buttons=dict(d.get("buttons") or {}) if isinstance(d.get("buttons"), dict) else {},
                    fov=dict(fov) if isinstance(fov, dict) else {},
                    beta=d.get("beta") is True,

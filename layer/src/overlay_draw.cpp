@@ -82,7 +82,7 @@ bool DrawOverlayPanel(const OverlayMenu& menu, const std::vector<OverlayLine>& l
   const bool tabs_focus = !lines.empty() && lines[0].selected;
   int x = kPad;
   const int ty = kPad;
-  for (int t = 0; t < OverlayMenu::kTabCount; ++t) {
+  for (int t = 0; t < menu.Tabs(); ++t) {
     std::wstring name = Wide(OverlayMenu::TabName(t));
     int tw = TextWidth(dc, f_tab, name) + 40;
     RECT r{x, ty, x + tw, ty + kTabH};

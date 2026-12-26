@@ -3,7 +3,8 @@
 Оформлението е огледално на layer/include/pracing/shm_layout.h.
 Little-endian, 48 байта (версия 2):
   u32 magic 'PRM1' | u32 version | u32 seq | u32 flags |
-  u64 timestamp_us | f32 angle_deg | f32 delay_ms | u64 visible_mask | u32 actions | u32 reserved
+  u64 timestamp_us | f32 angle_deg | f32 delay_ms | u64 visible_mask | u32 actions | u32 gear
+  (gear: 26.12, беше резерв = 0: предавката на скоростния лост: 0 = никоя, 1..6, 7 = задна)
   (delay_ms: от 10.12 винаги 0, слоят не го ползва; остава, за да не се сменя форматът)
 actions: битове на действията (bindings.ACTIONS), чиито бутони (волан/бутон бокс) са натиснати в момента.
 Версия 1 (40 байта, без actions) не се чете: Studio и слоят трябва да са от една версия.
@@ -28,24 +29,25 @@ SHM_NAME = "PRacingMR.Shared.v1"
 # Индекси на обекти във visible_mask. Огледало на kObj* в shm_layout.h.
 OBJ_WHEEL = 0
 OBJ_HANDS = 1
+OBJ_SHIFTER = 2  # 26.12
 
 
 def pack(seq: int, flags: int, timestamp_us: int, angle_deg: float,
-         delay_ms: float, visible_mask: int, actions: int = 0) -> bytes:
+         delay_ms: float, visible_mask: int, actions: int = 0, gear: int = 0) -> bytes:
     return struct.pack(FORMAT, MAGIC, VERSION, seq, flags,
-                       timestamp_us, angle_deg, delay_ms, visible_mask, actions, 0)
+                       timestamp_us, angle_deg, delay_ms, visible_mask, actions, gear)
 
 
 def unpack(data: bytes) -> dict:
     if len(data) < SIZE:
         raise ValueError("buffer too small")
-    magic, version, seq, flags, ts, angle, delay, mask, actions, _ = struct.unpack(FORMAT, data[:SIZE])
+    magic, version, seq, flags, ts, angle, delay, mask, actions, gear = struct.unpack(FORMAT, data[:SIZE])
     if magic != MAGIC:
         raise ValueError("bad magic")
     if version != VERSION:
         raise ValueError(f"unsupported version {version}")
     return dict(seq=seq, flags=flags, timestamp_us=ts, angle_deg=angle,
-                delay_ms=delay, visible_mask=mask, actions=actions)
+                delay_ms=delay, visible_mask=mask, actions=actions, gear=gear)
 
 
 class SharedBlock:
@@ -60,9 +62,9 @@ class SharedBlock:
         self._mm[:SIZE] = pack(0, 0, 0, 0.0, 0.0, 0)
 
     def write(self, flags: int, timestamp_us: int, angle_deg: float,
-              delay_ms: float, visible_mask: int, actions: int = 0) -> None:
+              delay_ms: float, visible_mask: int, actions: int = 0, gear: int = 0) -> None:
         self._seq += 1  # нечетно: започва запис
-        self._mm[:SIZE] = pack(self._seq, flags, timestamp_us, angle_deg, delay_ms, visible_mask, actions)
+        self._mm[:SIZE] = pack(self._seq, flags, timestamp_us, angle_deg, delay_ms, visible_mask, actions, gear)
         self._seq += 1  # четно: стабилно
         self._mm[8:12] = struct.pack("<I", self._seq)
 

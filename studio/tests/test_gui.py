@@ -297,7 +297,8 @@ def test_bindings_tab_keys_and_buttons(window):
     assert tab.key_buttons["wheel_toggle"].text() == "Ctrl+Alt+M"
     # 16.12: стрелките на overlay-а не са в списъка (клавишите им остават), махнатите действия ги няма
     assert set(tab.key_buttons) == set(bindings.NAMES) - bindings.HIDDEN
-    assert list(tab.key_buttons) == ["wheel_toggle", "overlay", "hands_toggle", "pause", "recenter"]
+    assert list(tab.key_buttons) == ["wheel_toggle", "overlay", "hands_toggle", "pause", "recenter",
+                                     "shifter_toggle"]   # 26.12: + скоростният лост
     assert not settings.bindings_path().exists()  # само отварянето не пише
     # клавиш: пише bindings.ini, който слоят чете
     tab.set_key("pause", "F9")
@@ -568,10 +569,11 @@ def test_cockpit_page_tiles_and_panels(window):
     c = window.cockpit
     assert c.selected == "wheel" and list(c.panels["wheel"].buttons) == ["Input", "Model", "Position", "Visibility"]
     assert c.tiles["wheel"].isAncestorOf(window.wheel_view)   # живият волан е в плочката
-    # плочката „Coming soon“: без превключвател, панелът е само обяснение
-    c.tiles["shifter"].clicked.emit("shifter")
-    assert c.selected == "shifter" and c.panel_stack.currentWidget() is c.panels["shifter"]
-    assert c.tiles["shifter"].switch.isHidden() and c.tiles["shifter"].property("selected")
+    # плочката „Coming soon“: без превключвател, панелът е само обяснение (26.12: беше с лоста, той вече е готов)
+    c.tiles["mouse"].clicked.emit("mouse")
+    assert c.selected == "mouse" and c.panel_stack.currentWidget() is c.panels["mouse"]
+    assert c.tiles["mouse"].switch.isHidden() and c.tiles["mouse"].property("selected")
+    assert list(c.panels["shifter"].buttons) == ["Input", "Model", "Position", "Visibility"]
     assert not c.tiles["wheel"].property("selected")
     c.open("wheel", "Position")
     assert c.panels["wheel"].current_section() == "Position"

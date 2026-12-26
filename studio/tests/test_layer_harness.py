@@ -56,7 +56,7 @@ class FakeStudio:
         FakeStudio._current = self
         self.block = shm.SharedBlock(tagname=tag)
         self.lock = threading.Lock()
-        self.state = (0, 0.0, 0.0, (1 << shm.OBJ_WHEEL) | (1 << shm.OBJ_HANDS), 0)
+        self.state = (0, 0.0, 0.0, (1 << shm.OBJ_WHEEL) | (1 << shm.OBJ_HANDS), 0, 0)
         self.last = 0.0
         self.running = True
         self._write_now()
@@ -64,14 +64,14 @@ class FakeStudio:
         self.thread.start()
 
     def _write_now(self):
-        flags, angle, delay, mask, actions = self.state
-        self.block.write(flags, int(time.perf_counter() * 1e6), angle, delay, mask, actions)
+        flags, angle, delay, mask, actions, gear = self.state
+        self.block.write(flags, int(time.perf_counter() * 1e6), angle, delay, mask, actions, gear)
         self.last = time.perf_counter()
 
-    def write(self, flags, timestamp_us, angle_deg, delay_ms, visible_mask, actions=0):
+    def write(self, flags, timestamp_us, angle_deg, delay_ms, visible_mask, actions=0, gear=0):
         with self.lock:
-            self.state = (flags, angle_deg, delay_ms, visible_mask, actions)
-            self.block.write(flags, timestamp_us, angle_deg, delay_ms, visible_mask, actions)
+            self.state = (flags, angle_deg, delay_ms, visible_mask, actions, gear)
+            self.block.write(flags, timestamp_us, angle_deg, delay_ms, visible_mask, actions, gear)
             self.last = time.perf_counter()
 
     def _keepalive(self):
@@ -170,8 +170,8 @@ def setup(tmp_path):
         h.p.kill()
 
 
-def write_angle(block, angle, mask=1, delay=0.0, actions=0):
-    block.write(0, int(time.perf_counter() * 1e6), angle, delay, mask, actions)
+def write_angle(block, angle, mask=1, delay=0.0, actions=0, gear=0):
+    block.write(0, int(time.perf_counter() * 1e6), angle, delay, mask, actions, gear)
 
 
 def test_layer_end_to_end_with_studio(setup):
@@ -1505,3 +1505,72 @@ def test_overlay_moves_the_wheel_and_is_drawn_on_top(setup):
     assert "overlay open" in log and "overlay closed" in log and "wheel placed in front of the head" in log
     assert "wheel pose saved" in log and "wheel pose loaded from the saved one" in log
     assert "size 0.990" in log and "overlay panel: (0.00, 0.08) at 1.3 m" in log and "cannot draw" not in log
+
+
+def test_shifter_linked_to_the_wheel_leans_with_the_gear(setup):
+    # 26.12: скоростният лост: кутия + лост в цвета на ключа, на място спрямо волана
+    from pracing_mr import bindings, shifter
+    h, data = setup
+    only = 1 << shm.OBJ_SHIFTER
+    size = shifter.ShifterSize(width=60, depth=60, height=60, base=0, lever=130, knob=36, margin=0)
+    # началото (средата на плочата) е 0.15 надясно и 0.10 под волана: (0.15, 1.10, Z)
+    shifter.save(shifter.ShifterPlace(0.15, -0.10, 0.0, reverse="left", travel_mm=5.0), data / "shifter.ini")
+    box, knob = (0.15, 1.07, Z), (0.15, 1.19, Z)
+    leaned = (0.15 + 0.0579, 1.19, Z)      # канал 5-6: 29 мм при плочата; топката е двойно по-далеч от оста
+    block = h.studio
+    try:
+        write_angle(block, 0.0, mask=only)
+        h.sleep(1100)
+        assert h.frame([box, knob])["colors"] == [CLEAR, CLEAR]                 # няма модел: нищо, без грешка
+        shifter.write_models(size, data)
+        h.sleep(700)
+        write_angle(block, 0.0, mask=only)
+        assert h.frame([box, knob, leaned, RIGHT])["colors"] == [KEY, KEY, CLEAR, CLEAR]   # и без волана
+        write_angle(block, 0.0, mask=only, gear=5)
+        assert h.frame([box, knob, leaned])["colors"] == [KEY, CLEAR, KEY]
+        write_angle(block, 0.0, mask=only, gear=0)                              # от предавка: остава в канала ѝ
+        assert h.frame([knob, leaned])["colors"] == [CLEAR, KEY]
+        # завъртането на волана не го върти
+        write_angle(block, 90.0, mask=only | 1)
+        assert h.frame([box, leaned])["colors"] == [KEY, KEY]
+        # воланът е преместен 0.1 наляво (рецентриране, наместване): лостът идва с него
+        placement.save(placement.WheelPlacement(-0.1, 1.2, Z, 0.0, 0.0), data / "wheel_pose.ini")
+        h.sleep(700)
+        write_angle(block, 0.0, mask=only)
+        assert h.frame([(0.05, 1.07, Z), box])["colors"] == [KEY, CLEAR]
+        # клавишът/бутонът го скрива; втори път го връща. Без бит от Studio го няма
+        toggle = 1 << bindings.NAMES.index("shifter_toggle")
+        for want in (CLEAR, KEY):
+            write_angle(block, 0.0, mask=only, actions=toggle)
+            h.frame([])
+            write_angle(block, 0.0, mask=only)
+            assert h.frame([(0.05, 1.07, Z)])["colors"] == [want]
+        write_angle(block, 0.0, mask=1)
+        assert h.frame([(0.05, 1.07, Z)])["colors"] == [CLEAR]
+    finally:
+        pass
+    assert h.quit() == 0
+
+
+def test_shifter_is_moved_in_the_overlay(setup):
+    # 26.12: таб Shifter (последният) само когато лостът е включен; записва shifter.ini, воланът не мърда
+    from pracing_mr import bindings, shifter
+    h, data = setup
+    bit = {n: 1 << bindings.NAMES.index(n) for n in ("overlay", "menu_up", "menu_down", "menu_left", "menu_right")}
+    both = 1 | 1 << shm.OBJ_SHIFTER
+    shifter.write_models(shifter.ShifterSize(), data)
+    block = h.studio
+
+    def press(name):
+        for actions in (bit[name], 0):
+            write_angle(block, 0.0, mask=both, actions=actions)
+            h.frame([])
+    write_angle(block, 0.0, mask=both)
+    h.sleep(1100)
+    h.frame([])
+    for name in ("overlay", "menu_up", "menu_left", "menu_down", "menu_down", "menu_right", "menu_right"):
+        press(name)
+    p = shifter.load(data / "shifter.ini")
+    assert p is not None and p.x == pytest.approx(0.36 + 0.010, abs=1e-5) and p.y == pytest.approx(-0.14)
+    assert placement.load(data / "wheel_pose.ini").x == pytest.approx(0.0)
+    assert h.quit() == 0

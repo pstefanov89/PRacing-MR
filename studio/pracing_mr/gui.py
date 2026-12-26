@@ -33,6 +33,7 @@ from .engine import Engine
 from .fov_tab import FovTab
 from .mesh_view import MeshViewPanel, decimate
 from .settings import StudioSettings
+from .shifter_panel import ShifterPanel
 
 KOFI = "https://ko-fi.com/pracinglab"   # 20.12: подкрепа (About, README, .github/FUNDING.yml)
 
@@ -666,15 +667,18 @@ class MainWindow(QMainWindow):
                       ("Input", self._build_wheel_input()), ("Model", self._build_model_tab()),
                       ("Position", self._build_pose_tab()), ("Visibility", self._build_wheel_visibility())]),
                   "hands": ObjectPanel(OBJECTS[1], self._build_hands_tab())}
+        self.shifter_panel = ShifterPanel(self, field)
         for obj in OBJECTS[2:]:
-            panels[obj.key] = soon_panel(obj)
+            panels[obj.key] = ObjectPanel(obj, self.shifter_panel.sections) if obj.key == "shifter" else soon_panel(obj)
         # 26.12: първият модел след пускане чакаше библиотеките ~9 s. Чак при „Model“: заемат ~110 MB
         self._model_libs = None
         panels["wheel"].stack.currentChanged.connect(self._preload_model_libs)
         self.cockpit = CockpitPage(panels, {"wheel": self.wheel_view})
         tiles = self.cockpit.tiles
         # превключвателят на плочката = „Show ... in the game“ (двупосочно; toggled идва само при промяна)
-        for check, tile in ((self.visible_check, tiles["wheel"]), (self.hands_check, tiles["hands"])):
+        for check, tile in ((self.visible_check, tiles["wheel"]), (self.hands_check, tiles["hands"]),
+                            (self.shifter_panel.visible_check, tiles["shifter"])):
+            tile.switch.setChecked(check.isChecked())
             tile.switch.toggled.connect(check.setChecked)
             check.toggled.connect(tile.switch.setChecked)
         return self.cockpit
@@ -701,6 +705,8 @@ class MainWindow(QMainWindow):
         else:
             t["hands"].set_status("Shown · " + ("real" if self.hands_mode_combo.currentData() == "passthrough"
                                                  else "silhouette"))
+
+        t["shifter"].set_status(self.shifter_panel.status())
 
     def _build_wheel_visibility(self) -> QWidget:
         game = theme.Card("In the game")
@@ -1042,6 +1048,7 @@ class MainWindow(QMainWindow):
             idx = 0
         self.source_combo.setCurrentIndex(idx)
         self._loading = False
+        self.shifter_panel.fill_devices(self.devices)
         self.engine.reconfigure()
 
     def on_source_changed(self, _i) -> None:
@@ -1550,6 +1557,8 @@ class MainWindow(QMainWindow):
         if hasattr(self, "overlay_hint_label"):
             self.overlay_hint_label.setText(overlay_hint(keys))
             self.recenter_hint_label.setText(recenter_hint(keys))
+        if hasattr(self, "shifter_panel"):
+            self.shifter_panel.refresh_keys()
 
     def reload_pose(self) -> None:
         path = settings.wheel_pose_path()
@@ -1594,6 +1603,7 @@ class MainWindow(QMainWindow):
         conn = "connected" if s.connected else "NO DATA"
         raw = "-" if s.raw is None else f"{s.raw:.0f}"
         self.angle_label.setText(f"Source: {s.source} ({conn}), raw {raw}, angle {s.angle_deg:+.1f}°")
+        self.shifter_panel.tick()
         self.angle_pill.setText(f"{s.angle_deg:+.1f}° · {s.rate_hz:.0f} Hz")
         src = self.engine._source
         values = src.read_all() if isinstance(src, joystick.JoystickSource) else None
@@ -1629,6 +1639,7 @@ class MainWindow(QMainWindow):
             self.reload_pose()  # слоят е преместил модела (клавиши в играта)
         if self.fov_tab.file_stamp() != getattr(self.fov_tab, "_fov_stamp", None):
             self.fov_tab.sync_from_file()  # 17.12: полето е записано от overlay-а в играта
+        self.shifter_panel.slow_tick()
         if self._hands_file_mtime() != self._hands_mtime:
             self._load_hands_widgets()  # слоят е сменил ръцете (клавиши в играта)
 

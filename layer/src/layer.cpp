@@ -257,6 +257,13 @@ struct Session {
   double angle_age_sum_ms = 0, angle_age_max_ms = 0;
   int angle_age_n = 0;
   float wheel_radius = 0.2f;  // от модела (LoadGeometry)
+  // 26.12: скоростният лост (shifter.h)
+  ShifterSettings shifter;
+  bool shifter_visible = true;  // Ctrl+Alt+G / overlay; иначе решава превключвателят в Studio
+  bool shifter_on = false;      // в този кадър
+  int gear = 0, last_gear = 0;
+  float shifter_radius[D3D11Renderer::kObjects] = {};
+  uint64_t shifter_stamp = 0, shifter_obj_stamp[D3D11Renderer::kObjects] = {};
   int out_of_view_frames = 0;  // кадри без нашия слой, защото воланът не е в полезрението (за лога)
   LayerQuality quality;
   // Изтичане на камерата около/през картината на играта (вж. fov_border.h и Hook_xrEndFrame)
@@ -386,6 +393,50 @@ bool LoadGeometry(Session& s) {
   s.wheel_radius = 0;
   for (const Vec3& v : tris) s.wheel_radius = (std::max)(s.wheel_radius, std::sqrt(v.x * v.x + v.y * v.y + v.z * v.z));
   return s.renderer.SetGeometry(tris);
+}
+
+const char* const kShifterFiles[D3D11Renderer::kObjects] = {"shifter.obj", "shifter_lever.obj"};
+
+// Без файл или със счупен файл: частта я няма (без пробни форми, както при волана).
+void LoadShifterModel(Session& s, int part) {
+  const std::string path = DataPath(kShifterFiles[part]);
+  s.shifter_obj_stamp[part] = FileStamp(path);
+  std::string text, err;
+  std::vector<Vec3> tris;
+  if (ReadFile(path, &text)) {
+    tris = ParseObjTriangles(text, &err);
+    if (tris.empty()) Log("%s invalid (%s): not shown", kShifterFiles[part], err.c_str());
+    else Log("shifter: %s, %zu triangles", kShifterFiles[part], tris.size() / 3);
+  }
+  float r = 0;
+  for (const Vec3& v : tris) r = (std::max)(r, std::sqrt(v.x * v.x + v.y * v.y + v.z * v.z));
+  s.shifter_radius[part] = r;
+  s.renderer.SetObjectGeometry(part, tris);
+}
+
+void LoadShifterSettings(Session& s) {
+  const std::string path = DataPath("shifter.ini");
+  s.shifter_stamp = FileStamp(path);
+  std::string text;
+  if (!ReadFile(path, &text)) return;
+  if (ParseShifter(text, &s.shifter))
+    Log("shifter: (%.3f, %.3f, %.3f) from the wheel, turn %.1f, tilt %.1f, size %.3f, reverse %s", s.shifter.p.x,
+        s.shifter.p.y, s.shifter.p.z, s.shifter.yaw_deg, s.shifter.pitch_deg, s.shifter.scale,
+        s.shifter.reverse_right ? "right" : "left");
+  else
+    Log("shifter.ini is invalid: keeping the previous place");
+}
+
+void SaveShifter(Session& s) {
+  const std::string path = DataPath("shifter.ini"), tmp = path + ".tmp";
+  bool ok = false;
+  {
+    std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
+    f << FormatShifter(s.shifter);
+    ok = static_cast<bool>(f);
+  }
+  if (ok && MoveFileExA(tmp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING)) s.shifter_stamp = FileStamp(path);
+  else Log("shifter.ini: cannot write");
 }
 
 void SavePlacement(Session& s) {
@@ -613,6 +664,9 @@ void WatchFiles(Session& s) {
   s.watch_next = GetTickCount64() + 500;
   if (FileStamp(DataPath("wheel.obj")) != s.obj_stamp && !LoadGeometry(s)) s.failed = true;
   if (FileStamp(DataPath("wheel_pose.ini")) != s.pose_stamp) LoadPlacement(s);
+  for (int i = 0; i < D3D11Renderer::kObjects; ++i)
+    if (FileStamp(DataPath(kShifterFiles[i])) != s.shifter_obj_stamp[i]) LoadShifterModel(s, i);
+  if (FileStamp(DataPath("shifter.ini")) != s.shifter_stamp) LoadShifterSettings(s);
   if (FileStamp(DataPath("hands.ini")) != s.hands_stamp) LoadHandStyle(s);
   if (FileStamp(DataPath("bindings.ini")) != s.bindings_stamp) LoadBindings(s);
   if (FileStamp(DataPath("fov.ini")) != s.fov_stamp) LoadBorderColor(s);
@@ -915,6 +969,8 @@ bool InitSession(Session& s, XrSystemId system, ID3D11Device* device, bool own_d
       return false;
   }
   LoadPlacement(s);
+  for (int i = 0; i < D3D11Renderer::kObjects; ++i) LoadShifterModel(s, i);
+  LoadShifterSettings(s);
   LoadSeat(s);
   LoadBindings(s);
   LoadBorderColor(s);
@@ -947,6 +1003,10 @@ OverlayTarget OverlayTargetOf(Session& s) {
   t.hand_finger_m = &s.hand_style.finger_m;
   t.min_finger_m = kMinFingerM;
   t.max_finger_m = kMaxFingerM;
+  if (s.overlay.has_shifter) {
+    t.shifter = &s.shifter;
+    t.shifter_visible = &s.shifter_visible;
+  }
   t.panel = &s.panel;
   t.has_saved = s.has_saved_pose;
   t.fov_edit = &s.fov_edit;
@@ -1026,6 +1086,12 @@ void HandleHotkeys(Session& s, double now) {
     s.hands_visible = !s.hands_visible;
     Log("hands %s", s.hands_visible ? "shown" : "hidden");
   }
+  if (pressed(kActShifterToggle)) {
+    s.shifter_visible = !s.shifter_visible;
+    Log("shifter %s", s.shifter_visible ? "shown" : "hidden");
+  }
+  // табът Shifter: само когато лостът е включен в Studio и има модел
+  s.overlay.SetShifter(s.angle.ObjectVisible(now, kObjShifter) && s.renderer.HasObject(0));
   if (pressed(kActPause)) {
     s.paused = !s.paused;
     Log("layer %s", s.paused ? "PAUSED (game frame passed through untouched)" : "resumed");
@@ -1061,6 +1127,12 @@ void HandleHotkeys(Session& s, double now) {
       if (ch & kOvShown) {
         s.probe = true;
         Log("overlay: wheel %s, hands %s", s.visible ? "shown" : "hidden", s.hands_visible ? "shown" : "hidden");
+      }
+      if (ch & kOvShifter) {
+        SaveShifter(s);
+        Log("shifter: (%.3f, %.3f, %.3f) from the wheel, turn %.1f, tilt %.1f, size %.3f, travel %.1f mm", s.shifter.p.x,
+            s.shifter.p.y, s.shifter.p.z, s.shifter.yaw_deg, s.shifter.pitch_deg, s.shifter.scale,
+            s.shifter.travel_m * 1000.0f);
       }
       if (ch & kOvRecenter) s.recenter_requested = true;
       if (ch & kOvPlaceFront) s.place_requested = true;
@@ -1308,6 +1380,28 @@ bool RenderLayer(Session& s, XrTime time, bool wheel_on, bool hands_on, const Xr
       ++s.out_of_view_frames;
     }
   }
+  // 26.12: скоростният лост: мястото е спрямо волана (и когато воланът е скрит)
+  Mat4 object_model[D3D11Renderer::kObjects];
+  bool object_on[D3D11Renderer::kObjects] = {};
+  if (s.shifter_on && s.placed) {
+    const int gear = s.angle.Gear(angle_now);
+    if (gear != s.gear) {
+      s.gear = gear;
+      if (gear) s.last_gear = gear;
+    }
+    const Pose box = ShifterPose(s.wheel, s.shifter);
+    const float k = s.shifter.scale;
+    const Mat4 scale{{{k, 0, 0, 0}, {0, k, 0, 0}, {0, 0, k, 0}, {0, 0, 0, 1}}};
+    const Mat4 base = Mul(PoseToMatrix(box), scale);
+    object_model[0] = base;
+    object_model[1] = Mul(base, PoseToMatrix(LeverPose(s.gear, s.last_gear, s.shifter)));
+    for (int o = 0; o < D3D11Renderer::kObjects; ++o)
+      for (int i = 0; i < 2 && s.renderer.HasObject(o) && !object_on[o]; ++i) {
+        Fov fov{views[i].fov.angleLeft, views[i].fov.angleRight, views[i].fov.angleUp, views[i].fov.angleDown};
+        Mat4 vp = Mul(ProjectionD3D(fov, kNear, kFar), InversePoseMatrix(ToPose(views[i].pose)));
+        object_on[o] = SphereInFrustum(Mul(vp, object_model[o]), {0, 0, 0}, s.shifter_radius[o] * (std::max)(1.0f, k));
+      }
+  }
   if (hands_on) UpdateHands(s, time);
   hands_on = hands_on && s.renderer.HasHands();
 
@@ -1348,7 +1442,7 @@ bool RenderLayer(Session& s, XrTime time, bool wheel_on, bool hands_on, const Xr
       Log("black border off");
   }
   UpdateOverlayPanel(s);
-  if (!wheel_on && !hands_on && !border_on && !games && !s.renderer.HasHelmet() && !s.renderer.HasPanel())
+  if (!wheel_on && !hands_on && !object_on[0] && !object_on[1] && !border_on && !games && !s.renderer.HasHelmet() && !s.renderer.HasPanel())
     return false;
 
   struct On12Frame {  // и при провал на второто око: първото е взето и трябва да се пусне
@@ -1383,6 +1477,10 @@ bool RenderLayer(Session& s, XrTime time, bool wheel_on, bool hands_on, const Xr
       float cx = 0, cy = 0;
       PanelEyeCenter(s.panel, e_local.x, e_local.y, e_local.z, &cx, &cy);
       s.renderer.SetPanelPlace(cx, cy, s.panel.size, s.panel.opacity);
+    }
+    for (int o = 0; o < D3D11Renderer::kObjects; ++o) {
+      const Mat4 object_mvp = Mul(vp, object_model[o]);
+      s.renderer.SetObjectMvp(o, object_on[o] ? &object_mvp : nullptr);
     }
     if (!DrawTarget(s, i, e, wheel_on ? &mvp : nullptr, vp, hands_on, ToPose(views[i].pose).p, border[i],
                     games ? &games[i] : nullptr, eye_tan))
@@ -1630,6 +1728,7 @@ XrResult XRAPI_CALL Hook_xrEndFrame(XrSession session, const XrFrameEndInfo* inf
   bool wheel_on = s->visible && s->angle.Visible(now);
   bool hands_on = s->hands_visible && s->angle.ObjectVisible(now, kObjHands) &&
                   (s->hand_trackers[0] != XR_NULL_HANDLE || s->hand_trackers[1] != XR_NULL_HANDLE);
+  s->shifter_on = s->shifter_visible && s->angle.ObjectVisible(now, kObjShifter) && s->renderer.HasObject(0);
   bool border_possible = s->border_enabled && app_fov;
   // Намалено поле: картината на играта в нашия слой (вж. AppSwapchain); ако нещо липсва, играта отива сама.
   D3D11Renderer::GameImage games_buf[2];
@@ -1666,7 +1765,7 @@ XrResult XRAPI_CALL Hook_xrEndFrame(XrSession session, const XrFrameEndInfo* inf
   }
   LARGE_INTEGER t0, t1, freq;
   QueryPerformanceCounter(&t0);
-  bool ours = (wheel_on || hands_on || border_possible || games || s->renderer.HasHelmet() || s->overlay.open ||
+  bool ours = (wheel_on || hands_on || s->shifter_on || border_possible || games || s->renderer.HasHelmet() || s->overlay.open ||
                s->renderer.HasPanel()) &&
               RenderLayer(*s, info->displayTime, wheel_on, hands_on, app_fov, games, games ? game_poses : nullptr,
                           layer, views);

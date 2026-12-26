@@ -630,8 +630,10 @@ int main(int argc, char** argv) {
     // 16.12: махнатите действия (reload, border) в стар файл се пропускат като непознати
     CHECK(ParseBindings("[bindings]\nfuture_action = ctrl+Q\nreload = none\nborder = alt+B\npause = none\n", &keep_b));
     CHECK(keep_b.keys[kActPause].key == 0 && keep_b.keys[kActWheelToggle].key == 'M');  // липсващите: подразб.
-    // Recenter е последното действие, Ctrl+Alt+Space
-    CHECK(kActRecenter == kActionCount - 1 && std::string(ActionTable()[kActRecenter].name) == "recenter");
+    // Recenter: Ctrl+Alt+Space. 26.12: последното вече е shifter_toggle; новите са само накрая, за да не се
+    // разместят битовете на старите в ShmBlock::actions
+    CHECK(std::string(ActionTable()[kActRecenter].name) == "recenter");
+    CHECK(std::string(ActionTable()[kActionCount - 1].name) == "shifter_toggle" && def.keys[kActShifterToggle].key == 'G');
     CHECK(def.keys[kActRecenter].key == vk::kSpace && def.keys[kActRecenter].ctrl && def.keys[kActRecenter].alt);
   }
 
@@ -1154,6 +1156,94 @@ int main(int argc, char** argv) {
     CHECK(!ConvertLegacy("garbage\n", &ini) && !ConvertLegacy("pracing-layer 2\nmsaa 1\n", &ini) &&
           !ConvertLegacy("", &ini) && !ConvertLegacy("pracing-seat 1\n1 2 3\n", &ini));
     CHECK(!ConvertLegacy("[layer]\nmsaa = 1\n", &ini));  // вече .ini
+  }
+
+  {  // 26.12: скоростният лост (shifter.h)
+    ShifterSettings s;
+    s.p = {0.3f, -0.1f, 0.05f};
+    WheelPlacement w;
+    w.p = {1, 1.2f, -0.5f};
+    Pose p = ShifterPose(w, s);
+    NEAR(p.p.x, 1.3f, 1e-5);
+    NEAR(p.p.y, 1.1f, 1e-5);
+    NEAR(p.p.z, -0.45f, 1e-5);
+    // каквото и да мести волана (рецентриране, нулиране на стаята), лостът остава на същото място спрямо него
+    const Pose shift{QuatAxisAngle({0, 1, 0}, 0.7f), {0.4f, -0.02f, 0.9f}};
+    const Vec3 moved = ShifterPose(ShiftPlacement(shift, w), s).p, want = Add(Rotate(shift.q, p.p), shift.p);
+    NEAR(moved.x, want.x, 1e-4);
+    NEAR(moved.y, want.y, 1e-4);
+    NEAR(moved.z, want.z, 1e-4);
+    // наклонът на волана не накланя лоста
+    w.pitch_deg = 25;
+    NEAR(Rotate(ShifterPose(w, s).q, {0, 1, 0}).y, 1.0f, 1e-5);
+
+    // предавките при плочата (y = 0): 1 и 2 в един канал, една срещу друга; задната в крайния канал
+    auto at_plate = [&](int gear, int last) {
+      const Pose l = LeverPose(gear, last, s);  // точката на лоста, която пресича плочата
+      const Vec3 dir = Rotate(l.q, {0, 1, 0});
+      return Add({0, -kShifterPivotM, 0}, Scale(dir, kShifterPivotM / dir.y));
+    };
+    for (bool right : {true, false}) {
+      s.reverse_right = right;
+      for (int g = 1; g <= 7; ++g) {
+        const Vec3 a = at_plate(g, 0);
+        NEAR(a.x, SlotOf(g, s).x, 1e-5);
+        NEAR(a.z, SlotOf(g, s).z, 1e-5);
+        for (int o = 1; o < g; ++o) CHECK(std::fabs(a.x - SlotOf(o, s).x) + std::fabs(a.z - SlotOf(o, s).z) > 0.015f);
+      }
+      CHECK(SlotOf(1, s).z < 0 && SlotOf(2, s).z > 0 && SlotOf(1, s).x == SlotOf(2, s).x && SlotOf(3, s).x > SlotOf(1, s).x);
+    }
+    s.reverse_right = true;
+    CHECK(SlotOf(7, s).x > SlotOf(6, s).x && SlotOf(7, s).z > 0);
+    s.reverse_right = false;
+    CHECK(SlotOf(7, s).x < SlotOf(1, s).x && SlotOf(7, s).z < 0);
+    // без предавка: в канала на последната; без последна или с непозната: прав
+    NEAR(at_plate(0, 5).x, SlotOf(5, s).x, 1e-5);
+    NEAR(at_plate(0, 5).z, 0, 1e-5);
+    NEAR(LeverPose(0, 0, s).q.w, 1.0f, 1e-6);
+    NEAR(LeverPose(9, 0, s).q.w, 1.0f, 1e-6);
+
+    // файлът: същите байтове като Python (studio/tests/test_shifter.py)
+    ShifterSettings from;
+    CHECK(FormatShifter(from) == "[shifter]\nposition = 0.36000 -0.14000 0.02000\nyaw = 0.000\npitch = 0.000\nscale = 1.0000\n"
+                              "reverse = right\ntravel_mm = 21.0\n");
+    s.yaw_deg = 12.5f, s.pitch_deg = -3, s.scale = 1.1f, s.travel_m = 0.018f;
+    CHECK(ParseShifter(FormatShifter(s), &from) && FormatShifter(from) == FormatShifter(s) && !from.reverse_right);
+    CHECK(ParseShifter("[shifter]\nyaw = 5\nnew_key = a b\nscale = 9\n", &from) && from.yaw_deg == 5 && from.scale == kMaxShifterScale);
+    const std::string kept = FormatShifter(from);
+    for (const char* broken : {"", "[shifter]\nposition = 1 2\n", "[shifter]\nreverse = up\n", "[shifter]\nyaw = nan\n", "[wheel_pose]\nyaw = 1\n"})
+      CHECK(!ParseShifter(broken, &from) && FormatShifter(from) == kept);
+
+    // табът в overlay-а: само ако лостът е включен; изключен, докато е отворен: обратно на Wheel
+    OverlayMenu m;
+    bool wheel_vis = true, hands_vis = true, shifter_vis = true;
+    int hand_mode = 0;
+    float margin = 0, finger = 0;
+    PanelPlace panel;
+    OverlayTarget t;
+    t.wheel = &w, t.wheel_visible = &wheel_vis, t.hands_visible = &hands_vis, t.hand_mode = &hand_mode;
+    t.hand_margin_m = &margin, t.hand_finger_m = &finger, t.panel = &panel;
+    m.Open();
+    m.row = 0;
+    OverlayKeys go_left, go_right, go_down, go_enter;
+    go_left.left = go_right.right = go_down.down = go_enter.select = true;
+    m.Apply(go_left, t);
+    CHECK(m.tab == OverlayMenu::kTabPanel);
+    m.Apply(go_right, t);
+    m.SetShifter(true);
+    t.shifter = &s, t.shifter_visible = &shifter_vis;
+    m.Apply(go_left, t);
+    CHECK(m.tab == OverlayMenu::kTabShifter && m.Lines(t)[0].label == "Shifter" && m.Rows().size() == 10);
+    m.Apply(go_down, t);
+    CHECK(m.Apply(go_enter, t) == kOvShown && !shifter_vis);
+    m.Apply(go_down, t);
+    const float x = s.p.x;
+    CHECK(m.Apply(go_right, t) == kOvShifter);
+    NEAR(s.p.x, x + 0.005f, 1e-6);
+    m.row = 9;
+    CHECK(m.Apply(go_enter, t) == kOvShifter && s.p.x == ShifterSettings{}.p.x && s.scale == 1.1f && !s.reverse_right);
+    m.SetShifter(false);
+    CHECK(m.tab == OverlayMenu::kTabWheel);
   }
 
   if (failures == 0) std::puts("layer tests passed");

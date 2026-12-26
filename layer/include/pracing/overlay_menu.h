@@ -21,6 +21,7 @@
 #include <vector>
 
 #include "pracing/fov_crop.h"
+#include "pracing/shifter.h"
 #include "pracing/wheel_pose.h"
 
 namespace pracing {
@@ -102,6 +103,9 @@ struct OverlayTarget {
   float min_finger_m = -0.02f, max_finger_m = 0.01f;
   PanelPlace* panel = nullptr;
   bool has_saved = false;  // има записана поза (Save): Load я връща
+  // 26.12: таб Shifter; го има само ако лостът е включен в Studio (nullptr = без таб)
+  ShifterSettings* shifter = nullptr;
+  bool* shifter_visible = nullptr;
   // 17.12: таб View. fov_edit = прегледът (мени се тук), fov_running = с което играта е тръгнала, fov_file = какво
   // пише в fov.ini. Резолюцията на око (ширина, височина; 0 = още не се знае) я смята слоят.
   FovCrop* fov_edit = nullptr;
@@ -136,6 +140,7 @@ enum OverlayChange : unsigned {
   kOvSave = 64,       // „Save“: текущата поза -> записаната
   kOvLoad = 128,      // „Load last saved“: записаната поза -> текущата
   kOvFov = 256,       // прегледът на полето е сменен (още не е записан)
+  kOvShifter = 1024,  // мястото/размерът на скоростния лост: да се запише
   kOvFovSave = 512,   // „Save“ в таб View: прегледът -> fov.ini (важи след рестарт)
 };
 
@@ -145,6 +150,8 @@ enum class OvRow {
   kShowHands, kHandLook, kHandMargin, kHandFinger,
   kPanelSide, kPanelHeight, kPanelDistance, kPanelSize, kPanelOpacity, kPanelTimeout,
   kFovOuter, kFovInner, kFovTop, kFovBottom, kFovResolution, kFovSave, kFovUndo,
+  kShowShifter, kShifterSide, kShifterHeight, kShifterDistance, kShifterTilt, kShifterTurn, kShifterScale,
+  kShifterTravel, kShifterReset,
 };
 
 struct OverlayLine {
@@ -155,14 +162,20 @@ struct OverlayLine {
 
 class OverlayMenu {
  public:
-  enum Tab { kTabWheel, kTabHands, kTabView, kTabPanel, kTabCount };
+  enum Tab { kTabWheel, kTabHands, kTabView, kTabPanel, kTabShifter, kTabCount };
 
   bool open = false;
   int tab = kTabWheel;
+  bool has_shifter = false;  // 26.12: има ли таб Shifter (последният)
+  int Tabs() const { return has_shifter ? kTabCount : kTabShifter; }
+  void SetShifter(bool on) {
+    has_shifter = on;
+    if (!on && tab == kTabShifter) tab = kTabWheel, row = 1;
+  }
   int row = 1;  // индекс в Rows(); 0 = табовете
 
   static const char* TabName(int t) {
-    return t == kTabHands ? "Hands" : t == kTabView ? "View" : t == kTabPanel ? "Panel" : "Wheel";
+    return t == kTabHands ? "Hands" : t == kTabView ? "View" : t == kTabPanel ? "Panel" : t == kTabShifter ? "Shifter" : "Wheel";
   }
 
   void Open() {
@@ -179,6 +192,9 @@ class OverlayMenu {
     if (tab == kTabView)
       return {OvRow::kTabs,      OvRow::kFovOuter,      OvRow::kFovInner, OvRow::kFovTop,
               OvRow::kFovBottom, OvRow::kFovResolution, OvRow::kFovSave,  OvRow::kFovUndo};
+    if (tab == kTabShifter)
+      return {OvRow::kTabs,        OvRow::kShowShifter,  OvRow::kShifterSide,   OvRow::kShifterHeight, OvRow::kShifterDistance,
+              OvRow::kShifterTilt, OvRow::kShifterTurn, OvRow::kShifterScale, OvRow::kShifterTravel, OvRow::kShifterReset};
     if (tab == kTabPanel)
       return {OvRow::kTabs,      OvRow::kPanelSide, OvRow::kPanelHeight, OvRow::kPanelDistance,
               OvRow::kPanelSize, OvRow::kPanelOpacity, OvRow::kPanelTimeout};
@@ -220,7 +236,7 @@ class OverlayMenu {
       const OvRow r = Current();
       if (r == OvRow::kShowWheel || r == OvRow::kShowHands || r == OvRow::kHandLook || r == OvRow::kSave ||
           r == OvRow::kLoad || r == OvRow::kRecenter || r == OvRow::kPlaceFront || r == OvRow::kFovSave ||
-          r == OvRow::kFovUndo)
+          r == OvRow::kFovUndo || r == OvRow::kShowShifter || r == OvRow::kShifterReset)
         dir = 1;
     }
     if (!dir) return kOvNone;
@@ -228,7 +244,7 @@ class OverlayMenu {
     const float m = StepM(k.fine) * dir, deg = StepDeg(k.fine) * dir;
     switch (Current()) {
       case OvRow::kTabs:
-        tab = (tab + kTabCount + dir) % kTabCount;
+        tab = (tab + Tabs() + dir) % Tabs();
         return kOvNone;
       case OvRow::kShowWheel:
         *t.wheel_visible = !*t.wheel_visible;
@@ -300,6 +316,36 @@ class OverlayMenu {
         c.up = t.fov_running->up, c.down = t.fov_running->down;
         return kOvFov;
       }
+      case OvRow::kShowShifter:
+        if (!t.shifter_visible) return kOvNone;
+        *t.shifter_visible = !*t.shifter_visible;
+        return kOvShown;
+      case OvRow::kShifterSide:
+      case OvRow::kShifterHeight:
+      case OvRow::kShifterDistance:
+      case OvRow::kShifterTilt:
+      case OvRow::kShifterTurn:
+      case OvRow::kShifterScale:
+      case OvRow::kShifterTravel:
+      case OvRow::kShifterReset: {
+        if (!t.shifter) return kOvNone;
+        ShifterSettings& g = *t.shifter;
+        switch (Current()) {
+          case OvRow::kShifterSide: g.p.x += m; break;
+          case OvRow::kShifterHeight: g.p.y += m; break;
+          case OvRow::kShifterDistance: g.p.z -= m; break;  // надясно = по-далеч, както при волана
+          case OvRow::kShifterTilt: g.pitch_deg += deg; break;
+          case OvRow::kShifterTurn: g.yaw_deg -= deg; break;
+          case OvRow::kShifterScale: g.scale += StepScale(k.fine) * dir; break;
+          case OvRow::kShifterTravel: g.travel_m += StepMargin(k.fine) * dir; break;
+          default: {  // Reset: мястото и наклонът; каквото е от Studio (задната, ходът) и размерът остават
+            const ShifterSettings d;
+            g.p = d.p, g.yaw_deg = d.yaw_deg, g.pitch_deg = d.pitch_deg;
+          }
+        }
+        g = ClampShifter(g);
+        return kOvShifter;
+      }
       case OvRow::kPanelSide:
       case OvRow::kPanelHeight:
       case OvRow::kPanelDistance:
@@ -352,6 +398,15 @@ class OverlayMenu {
         case OvRow::kHandLook: l = Line("Look", *t.hand_mode == 1 ? "Silhouette" : "Real (camera)"); break;
         case OvRow::kHandMargin: l = Line("Margin around the hands", Mm(*t.hand_margin_m, false)); break;
         case OvRow::kHandFinger: l = Line("Finger length", Mm(*t.hand_finger_m, false)); break;
+        case OvRow::kShowShifter: l = Line("Show the shifter", t.shifter_visible && *t.shifter_visible ? "On" : "Off"); break;
+        case OvRow::kShifterSide: l = Line("Left / right of the wheel", Mm(ShifterOf(t).p.x)); break;
+        case OvRow::kShifterHeight: l = Line("Below / above the wheel", Mm(ShifterOf(t).p.y)); break;
+        case OvRow::kShifterDistance: l = Line("Closer / farther than the wheel", Mm(-ShifterOf(t).p.z)); break;
+        case OvRow::kShifterTilt: l = Line("Tilt", Deg(ShifterOf(t).pitch_deg)); break;
+        case OvRow::kShifterTurn: l = Line("Turn", Deg(-ShifterOf(t).yaw_deg)); break;
+        case OvRow::kShifterScale: l = Line("Model size", Pct(ShifterOf(t).scale)); break;
+        case OvRow::kShifterTravel: l = Line("Lever travel", Mm(ShifterOf(t).travel_m, false)); break;
+        case OvRow::kShifterReset: l = Line("Start position (right of the wheel)", "Reset"), l.button = true; break;
         case OvRow::kPanelSide: l = Line("Left / right", Deg(std::atan(t.panel->x) * 57.2957795f)); break;
         case OvRow::kPanelHeight: l = Line("Down / up", Deg(std::atan(t.panel->y) * 57.2957795f)); break;
         case OvRow::kPanelDistance: l = Line("Distance", M(t.panel->distance_m)); break;
@@ -397,6 +452,7 @@ class OverlayMenu {
     l.value = std::move(value);
     return l;
   }
+  static ShifterSettings ShifterOf(const OverlayTarget& t) { return t.shifter ? *t.shifter : ShifterSettings{}; }
   static std::string Res(const uint32_t r[2]) {
     char b[40];
     std::snprintf(b, sizeof(b), "%u \u00D7 %u", r[0], r[1]);

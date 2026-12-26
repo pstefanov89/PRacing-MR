@@ -261,8 +261,7 @@ bool D3D11Renderer::Init(ID3D11Device* device, bool own_device) {
   return true;
 }
 
-bool D3D11Renderer::SetGeometry(const std::vector<Vec3>& triangles) {
-  if (triangles.empty()) return false;
+bool D3D11Renderer::MakeVertexBuffer(const std::vector<Vec3>& triangles, ComPtr<ID3D11Buffer>* out) {
   D3D11_BUFFER_DESC vbd{};
   vbd.ByteWidth = static_cast<UINT>(triangles.size() * sizeof(Vec3));
   vbd.Usage = D3D11_USAGE_IMMUTABLE;
@@ -273,7 +272,18 @@ bool D3D11Renderer::SetGeometry(const std::vector<Vec3>& triangles) {
     Log("CreateBuffer (vertices) failed");
     return false;
   }
-  vb_ = vb;
+  *out = vb;
+  return true;
+}
+
+bool D3D11Renderer::SetObjectGeometry(int object, const std::vector<Vec3>& triangles) {
+  object_vb_[object].Reset();
+  object_count_[object] = static_cast<UINT>(triangles.size());
+  return triangles.empty() || MakeVertexBuffer(triangles, &object_vb_[object]);
+}
+
+bool D3D11Renderer::SetGeometry(const std::vector<Vec3>& triangles) {
+  if (triangles.empty() || !MakeVertexBuffer(triangles, &vb_)) return false;
   vertex_count_ = static_cast<UINT>(triangles.size());
   return true;
 }
@@ -483,11 +493,15 @@ void D3D11Renderer::Render(int target, uint32_t image, const Mat4* wheel_mvp, co
   const bool use_msaa = msaa_rtv_[target] != nullptr;
   const bool hands = hands_vp && hand_count_;
   const bool wheel = wheel_mvp && vb_;
+  std::vector<Draw> objects;
+  for (int i = 0; i < kObjects; ++i)
+    if (object_on_[i] && object_vb_[i]) objects.push_back({object_vb_[i].Get(), object_count_[i], object_mvp_[i]});
   // Черната ивица извън ключа: маска от всичко в цвета на ключа (воланът, ръцете в режим „ключ“), после цял екран
   // най-отдолу (ключът се рисува върху нея; ивицата не пише дълбочина).
   const bool key_hands = hands && hand_mode_ == 0;
-  if (key_edge_px_ > 0 && edge_ps_ && keymask_rtv_[target] && (wheel || key_hands)) {
-    std::vector<Draw> km;
+  if (key_edge_px_ > 0 && edge_ps_ && keymask_rtv_[target] && (wheel || key_hands || !objects.empty())) {
+    std::vector<Draw> km = objects;
+    for (Draw& o : km) o.kind = kMaskWhite;
     if (wheel) {
       Draw w{vb_.Get(), vertex_count_, *wheel_mvp};
       w.kind = kMaskWhite;
@@ -526,6 +540,7 @@ void D3D11Renderer::Render(int target, uint32_t image, const Mat4* wheel_mvp, co
     draws.push_back(s);
   }
   if (wheel) draws.push_back({vb_.Get(), vertex_count_, *wheel_mvp});
+  draws.insert(draws.end(), objects.begin(), objects.end());
   if (hands && !silhouette) {
     Draw h{hand_vb_.Get(), hand_count_, *hands_vp, kHandStride};
     h.kind = hand_mode_ == 0 ? kKey : kHandFlat;  // силует без маска -> плосък в цвета на ръцете
