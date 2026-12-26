@@ -324,7 +324,6 @@ struct Session {
   bool perf_seat_valid = false, perf_here = false;  // here: „сложи го, където гледам“ (чака поза на главата)
   double perf_last_end = 0;
   XrTime perf_last_display = 0;
-  double perf_layer_cpu_ms = 0;  // плаващо средно на цената на нашия слой
 };
 
 std::mutex g_mutex;
@@ -1199,6 +1198,10 @@ void HandleHotkeys(Session& s, double now) {
       }
       if (ch & kOvPerfHere) s.perf_here = true;
       if (ch & kOvPerf) SavePerf(s);
+      if (ch & kOvPerfReset) {
+        s.perf_watch.Reset();
+        Log("performance panel: 1%% low and dropped frames from the start");
+      }
       if (ch & kOvPanel) {
         SavePanelPlace(s);
         Log("overlay panel: (%.2f, %.2f) at %.1f m, half width %.2f, opacity %.2f, timeout %.0f s", s.panel.x, s.panel.y,
@@ -1658,10 +1661,6 @@ XrResult Blocking(F call) {
   return r;
 }
 
-XrResult NextEndFrame(XrSession session, const XrFrameEndInfo* info) {
-  return Blocking([&] { return g_next.EndFrame(session, info); });
-}
-
 XrResult XRAPI_CALL Hook_xrWaitFrame(XrSession session, const XrFrameWaitInfo* info, XrFrameState* state) {
   {
     std::lock_guard<std::mutex> lock(g_clock_mutex);
@@ -1691,10 +1690,11 @@ XrResult XRAPI_CALL Hook_xrWaitSwapchainImage(XrSwapchain sc, const XrSwapchainI
 
 // Всеки кадър, преди нашето рисуване: времената на играта към панела; пуска и спира нишката му.
 void MeasureFrame(Session& s, const XrFrameEndInfo* info, double now) {
-  float cpu = 0;
+  float cpu = 0, sent = 0;
   {
     std::lock_guard<std::mutex> lock(g_clock_mutex);
     cpu = g_clock.EndEnter(now);
+    sent = g_clock.SentMs();
   }
   const bool on = s.perf.on && !s.perf_failed;
   if (on != s.perf_watch.Running()) {
@@ -1717,8 +1717,6 @@ void MeasureFrame(Session& s, const XrFrameEndInfo* info, double now) {
   PerfInfo i;
   i.hz = period > 0 ? static_cast<float>(1e9 / static_cast<double>(period)) : 0;
   i.d3d12 = s.on12 != nullptr;
-  i.layer_cpu_ms = static_cast<float>(s.perf_layer_cpu_ms);
-  i.layer_gpu_ms = static_cast<float>(s.renderer.LastGpuMs());
   for (uint32_t k = 0; k < info->layerCount; ++k) {
     if (info->layers[k]->type != XR_TYPE_COMPOSITION_LAYER_PROJECTION) continue;
     const auto* p = reinterpret_cast<const XrCompositionLayerProjection*>(info->layers[k]);
@@ -1731,6 +1729,7 @@ void MeasureFrame(Session& s, const XrFrameEndInfo* info, double now) {
     PerfFrame f;
     f.interval_ms = static_cast<float>((now - s.perf_last_end) * 1000.0);
     f.cpu_ms = cpu;
+    f.sent_ms = sent;
     if (period > 0 && s.perf_last_display > 0 && info->displayTime > s.perf_last_display)
       f.periods = static_cast<int>((info->displayTime - s.perf_last_display + period / 2) / period);
     s.perf_watch.Frame(f, i);
@@ -1824,19 +1823,18 @@ bool PerfQuad(Session& s, XrTime time, XrCompositionLayerQuad* q) {
   return true;
 }
 
-XrResult XRAPI_CALL Hook_xrEndFrame(XrSession session, const XrFrameEndInfo* info) {
-  const double entered = NowSeconds();
+XrResult EndFrame(XrSession session, const XrFrameEndInfo* info, double entered) {
   std::lock_guard<std::mutex> lock(g_mutex);
   Session* s = g_session.get();
   if (!s || s->handle != session || s->failed || info->layerCount + 1 > s->max_layers)
-    return NextEndFrame(session, info);
+    return g_next.EndFrame(session, info);
 
   double now = NowSeconds();
   MeasureFrame(*s, info, entered);
   WatchSpaces(*s, info->displayTime);
   HandleHotkeys(*s, now);
   UpdateGestures(*s, info->displayTime);
-  if (s->paused) return NextEndFrame(session, info);  // пауза: кадърът на играта точно както е
+  if (s->paused) return g_next.EndFrame(session, info);  // пауза: кадърът на играта точно както е
   WatchFiles(*s);
   UpdateStudio(*s, now);
   if (s->frames % 900 == 0) {
@@ -1853,9 +1851,9 @@ XrResult XRAPI_CALL Hook_xrEndFrame(XrSession session, const XrFrameEndInfo* inf
     LogLayerCost(*s, s->frames ? "last 900 frames" : nullptr);
     if (s->perf_watch.Running() && s->frames) {
       const PerfNumbers n = s->perf_watch.Numbers();
-      Log("performance: %.1f fps, 1%% low %.1f, %.0f Hz%s, CPU %.1f ms, GPU %.1f ms, dropped %d in 30 s, GPU load %.0f %%, "
+      Log("performance: %.1f fps, 1%% low %.1f, %.0f Hz%s, CPU %.1f ms (%.1f until the frame is sent), GPU %.1f ms, dropped %d in 30 s, GPU load %.0f %%, "
           "busiest core %.0f %%, video memory %.1f of %.1f GB", n.fps, n.low, n.hz, n.half_rate ? " (half rate)" : "",
-          n.cpu_ms, n.gpu_ms, n.dropped, n.gpu_load, n.cpu_core, n.vram_used_gb, n.vram_total_gb);
+          n.cpu_ms, n.sent_ms, n.gpu_ms, n.dropped, n.gpu_load, n.cpu_core, n.vram_used_gb, n.vram_total_gb);
     }
   }
   ++s->frames;
@@ -1968,13 +1966,11 @@ XrResult XRAPI_CALL Hook_xrEndFrame(XrSession session, const XrFrameEndInfo* inf
     s->cpu_max_ms = (std::max)(s->cpu_max_ms, ms);
     ++s->cpu_frames;
   }
-  if (!ours) s->renderer.ClearLastGpuMs();
   XrCompositionLayerQuad perf_quad;
   // играта не праща нищо (зареждане): и панелът чака; +2 = нашият слой и панелът
   const bool perf = info->layerCount > 0 && info->layerCount + 2 <= s->max_layers &&
                     PerfQuad(*s, info->displayTime, &perf_quad);
-  s->perf_layer_cpu_ms += 0.05 * ((NowSeconds() - now) * 1000.0 - s->perf_layer_cpu_ms);
-  if (!ours && !app_changed && !perf) return NextEndFrame(session, info);
+  if (!ours && !app_changed && !perf) return g_next.EndFrame(session, info);
 
   if (ours && games)
     layers[app_proj_index] = reinterpret_cast<const XrCompositionLayerBaseHeader*>(&layer);  // вместо играта
@@ -1985,10 +1981,10 @@ XrResult XRAPI_CALL Hook_xrEndFrame(XrSession session, const XrFrameEndInfo* inf
   modified.layerCount = static_cast<uint32_t>(layers.size());
   modified.layers = layers.data();
 
-  XrResult r = NextEndFrame(session, &modified);
+  XrResult r = g_next.EndFrame(session, &modified);
   if (XR_FAILED(r) && perf) {  // първо без панела: воланът да остане
     --modified.layerCount;
-    const XrResult without = NextEndFrame(session, &modified);
+    const XrResult without = g_next.EndFrame(session, &modified);
     if (XR_SUCCEEDED(without)) {
       Log("xrEndFrame rejected the performance panel (%d): off for this session", static_cast<int>(r));
       s->perf_failed = true;
@@ -1997,7 +1993,7 @@ XrResult XRAPI_CALL Hook_xrEndFrame(XrSession session, const XrFrameEndInfo* inf
   }
   if (XR_FAILED(r)) {
     // Ако без нашия слой минава, виновен е нашият: изключваме го до края на сесията.
-    XrResult plain = NextEndFrame(session, info);
+    XrResult plain = g_next.EndFrame(session, info);
     if (XR_SUCCEEDED(plain)) {
       Log("xrEndFrame rejected our layer (%d); disabling", static_cast<int>(r));
       s->failed = true;
@@ -2009,6 +2005,13 @@ XrResult XRAPI_CALL Hook_xrEndFrame(XrSession session, const XrFrameEndInfo* inf
     Log("first frame with our layer (%u layers total)", modified.layerCount);
   }
   return r;
+}
+
+// 27.12: целият xrEndFrame (и нашето рисуване) е извън времето на играта: преди цената на слоя (0.3-0.5 ms) се броеше
+// към CPU времето ѝ.
+XrResult XRAPI_CALL Hook_xrEndFrame(XrSession session, const XrFrameEndInfo* info) {
+  const double entered = NowSeconds();
+  return Blocking([&] { return EndFrame(session, info, entered); });
 }
 
 XrResult XRAPI_CALL Hook_xrDestroyInstance(XrInstance instance) {

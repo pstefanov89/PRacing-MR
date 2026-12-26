@@ -1089,7 +1089,7 @@ int main(int argc, char** argv) {
     m.Apply(k_down, t);  // табовете; надясно: Stats, Stats list и чак тогава обратно на Wheel (24.12: два нови таба)
     m.Apply(k_right, t);
     PerfConfig perf;
-    CHECK(m.tab == OverlayMenu::kTabStats && m.Rows().size() == 10);
+    CHECK(m.tab == OverlayMenu::kTabStats && m.Rows().size() == 11);
     m.Apply(k_down, t);
     CHECK(m.Apply(k_right, t) == kOvNone);  // слоят не е дал настройките: нищо
     t.perf = &perf;
@@ -1112,6 +1112,12 @@ int main(int argc, char** argv) {
     m.Apply(k_down, t);
     m.Apply(k_down, t);
     CHECK(m.Lines(t)[6].button && m.Apply(k_enter, t) == kOvPerfHere);
+    m.row = 10;  // 27.12: 1% low и изпуснатите отначало; при изключен панел няма какво
+    CHECK(m.Lines(t)[10].button && m.Apply(k_enter, t) == kOvPerfReset);
+    perf.on = false;
+    CHECK(m.Apply(k_enter, t) == kOvNone);
+    perf.on = true;
+    m.row = 6;
     for (int i = 0; i < 6; ++i) m.Apply(k_up, t);  // табовете
     m.Apply(k_right, t);
     CHECK(m.tab == OverlayMenu::kTabStatsList && m.Rows().size() == kPerfItemCount + 1u);
@@ -1285,16 +1291,47 @@ int main(int argc, char** argv) {
     k.BeginExit(0.001, 7);
     k.Blocked(0.003, 7);
     NEAR(k.EndEnter(0.010), 6.0f, 1e-3);
+    NEAR(k.SentMs(), 6.0f, 1e-3);  // 27.12: само до пращането на кадъра
     k.WaitEnter(0.012);  // цялата работа на нишката: 11 - 3 = 8
     k.WaitExit(0.020, 7);
     k.BeginExit(0.020, 7);
     NEAR(k.EndEnter(0.021), 8.0f, 1e-3);
+    NEAR(k.SentMs(), 1.0f, 1e-3);
     // отделна нишка за рисуване (8): чака в runtime-а, но това не е чакане на нишка 7
     k.WaitEnter(0.022);  // 7: 2 ms
     k.WaitExit(0.030, 7);
     k.BeginExit(0.030, 8);
     k.Blocked(0.004, 8);
     NEAR(k.EndEnter(0.039), 5.0f, 1e-3);
+
+    // 27.12: нашата работа в xrEndFrame (2 ms) не е време на играта
+    CpuFrameClock own;
+    own.WaitEnter(0);
+    own.WaitExit(0.001, 7);
+    own.BeginExit(0.001, 7);
+    own.EndEnter(0.005);
+    own.Blocked(0.002, 7);
+    own.WaitEnter(0.008);
+    own.WaitExit(0.010, 7);
+    own.BeginExit(0.010, 7);
+    NEAR(own.EndEnter(0.012), 5.0f, 1e-3);
+
+    // 27.12: времената са за последната четвърт секунда: скок се вижда веднага, fps остава спокойно
+    PerfHistory jump;
+    for (int i = 0; i < 300; ++i) {
+      jump.Push({11.111f, i < 270 ? 4.0f : 9.0f, 1});
+      jump.PushGpu(i < 270 ? 6.0f : 10.0f);
+    }
+    PerfNumbers jn;
+    jn.hz = 90;
+    FillPerfNumbers(jump, &jn);
+    NEAR(jn.cpu_ms, 9.0f, 1e-3);
+    NEAR(jn.gpu_ms, 10.0f, 1e-3);
+    NEAR(jn.fps, 90.0f, 0.1f);
+
+    CHECK(FpsTone(89.5f, 90, false) == PerfTone::kGood && FpsTone(80, 90, false) == PerfTone::kWarn &&
+          FpsTone(60, 90, false) == PerfTone::kBad && FpsTone(45, 90, true) == PerfTone::kWarn &&
+          FpsTone(0, 90, false) == PerfTone::kNormal && FpsTone(60, 0, false) == PerfTone::kNormal);
 
     // текстът
     PerfConfig all;
@@ -1303,25 +1340,28 @@ int main(int argc, char** argv) {
     x.fps = 71.6f, x.low = 58, x.hz = 90, x.budget_ms = 11.111f, x.cpu_ms = 6.2f, x.gpu_ms = 13.9f;
     x.limiter = PerfLimiter::kGpu;
     x.cpu_load = 31, x.cpu_core = 88, x.cpu_ghz = 4.93f, x.vram_used_gb = 9.1f, x.vram_total_gb = 12;
-    x.width = 2064, x.height = 2208, x.layer_cpu_ms = 0.31f, x.layer_gpu_ms = 0.42f, x.dropped = 3;
+    x.width = 2064, x.height = 2208, x.dropped = 3;
     PerfText t = MakePerfText(all, x);
-    CHECK(t.big == "72" && t.big_note == "1% low 58" && t.limit == "GPU limit" && t.graph);
-    CHECK(t.rows.size() == 8);  // без GPU load/temp/power/clock: не се знаят
-    CHECK(t.rows[0].label == "Headset" && t.rows[0].value == "90 Hz");
-    CHECK(t.rows[1].value == "6.2 ms \u00B7 44 % free" && t.rows[1].tone == PerfTone::kNormal);
-    CHECK(t.rows[2].label.empty() && t.rows[2].value == "31 % \u00B7 core 88 % \u00B7 4.9 GHz");
-    CHECK(t.rows[3].value == "13.9 ms \u00B7 25 % over" && t.rows[3].tone == PerfTone::kBad);
-    CHECK(t.rows[4].value == "9.1 of 12.0 GB" && t.rows[5].value == "2064 \u00D7 2208 \u00B7 D3D11");
-    CHECK(t.rows[6].value == "3 in 30 s" && t.rows[7].value == "CPU 0.3 ms \u00B7 GPU 0.4 ms");
+    CHECK(t.fps == "72" && t.fps_tone == PerfTone::kBad && t.hz == "90 Hz" && t.low == "1% low 58" && t.note == "GPU limit" && t.graph);
+    CHECK(t.units.size() == 2 && t.units[0].time == "6.2 ms" && t.units[0].left == "headroom 44 %" &&
+          t.units[0].tone == PerfTone::kNormal);
+    CHECK(t.units[0].details == (std::vector<std::string>{"31 % \u00B7 core 88 %", "4.9 GHz"}));
+    CHECK(t.units[1].time == "13.9 ms" && t.units[1].left == "25 % over" && t.units[1].tone == PerfTone::kBad &&
+          t.units[1].details.empty());  // без GPU load/temp/power/clock: не се знаят
+    CHECK(t.cells.size() == 4 && t.cells[0].value == "9.1 / 12 GB" && t.cells[1].value == "3 in 30 s" &&
+          t.cells[2].value == "2064 \u00D7 2208" && t.cells[3].value == "D3D11");
     x.half_rate = true;  // 45 fps: GPU не смогва -> не твърдим, че се генерират кадри; със запас: вероятно да
-    CHECK(MakePerfText(all, x).rows[0].value == "90 Hz \u00B7 game at half");
-    x.gpu_ms = 9;
-    CHECK(MakePerfText(all, x).rows[0].value == "90 Hz \u00B7 probably generated");
-    all.show = PerfBit(kPerfCpuCore);  // само вторият ред: етикетът минава на него
+    CHECK(MakePerfText(all, x).note == "GPU limit");
+    x.gpu_ms = 9, x.limiter = PerfLimiter::kNone;
+    CHECK(MakePerfText(all, x).note == "half, probably generated");
+    x.half_rate = false;
+    CHECK(MakePerfText(all, x).note.empty());  // 27.12: „On target“ го няма: зеленото число го казва
+    all.show = PerfBit(kPerfCpuCore);
     t = MakePerfText(all, x);
-    CHECK(t.big.empty() && t.rows.size() == 1 && t.rows[0].label == "CPU" && t.rows[0].value == "core 88 %");
+    CHECK(!t.Header() && t.units.size() == 1 && t.units[0].time.empty() && t.units[0].details[0] == "core 88 %");
     all.show = 0;
-    CHECK(MakePerfText(all, x).rows.empty());
+    t = MakePerfText(all, x);
+    CHECK(!t.Header() && t.units.empty() && t.cells.empty() && !t.graph);
   }
 
   if (failures == 0) std::puts("layer tests passed");

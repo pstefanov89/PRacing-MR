@@ -565,7 +565,9 @@ def test_cockpit_page_tiles_and_panels(window):
     """11.12: Cockpit = карта с обектите + панелът на избрания; четири страници вместо шест таба."""
     from pracing_mr import gui
     # 11.12: и About (потребителят: проверка за обновление и за автора)
-    assert [k for k, _m, _t in gui.PAGES] == ["cockpit", "view", "controls", "test", "about"]
+    # 27.12 (потребителят): панелът с производителността е на своя страница
+    assert [k for k, _m, _t in gui.PAGES] == ["cockpit", "view", "perf", "controls", "test", "about"]
+    assert window.pages["perf"].isAncestorOf(window.perf_card)
     c = window.cockpit
     assert c.selected == "wheel" and list(c.panels["wheel"].buttons) == ["Input", "Model", "Position", "Visibility"]
     assert c.tiles["wheel"].isAncestorOf(window.wheel_view)   # живият волан е в плочката

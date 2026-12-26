@@ -17,7 +17,7 @@ ITEMS = (
     ("fps", "Frames per second", "Frames"),
     ("low", "1% low", "Frames"),
     ("headset", "Headset refresh rate", "Frames"),
-    ("limit", "What limits you (CPU or GPU)", "Frames"),
+    ("limit", "CPU or GPU limit", "Frames"),
     ("cpu_time", "CPU frame time", "CPU"),
     ("cpu_left", "CPU headroom", "CPU"),
     ("cpu_load", "CPU load", "CPU"),
@@ -33,7 +33,6 @@ ITEMS = (
     ("resolution", "Resolution per eye", "Frames"),
     ("api", "Direct3D version", "Frames"),
     ("dropped", "Dropped frames", "Frames"),
-    ("layer", "PRacing MR's own cost", "Frames"),
     ("graph", "Frame time graph", "Frames"),
 )
 NAMES = tuple(i[0] for i in ITEMS)

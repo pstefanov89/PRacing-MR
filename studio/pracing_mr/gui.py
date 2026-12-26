@@ -75,6 +75,7 @@ NO_POSE = "No position yet: start the game and the model is put in front of you;
 
 # (key, menu text, page title)
 PAGES = (("cockpit", "Cockpit view", "Cockpit view"), ("view", "Image & performance", "Image & performance"),
+         ("perf", "Performance panel", "Performance panel"),
          ("controls", "Controls", "Controls"), ("test", "Test drive", "Test drive"), ("about", "About", "About"))
 
 
@@ -252,6 +253,7 @@ class MainWindow(QMainWindow):
         self.bindings_tab = BindingsTab(self)
         self.fov_tab = FovTab(self)
         built = {"cockpit": self._build_cockpit_page(), "view": self._build_view_page(),
+                 "perf": self._build_perf_page(),
                  "controls": page(self.bindings_tab), "test": self._build_test_page(),
                  "about": self._build_about_page()}
         self.pages: dict[str, QWidget] = {}
@@ -721,10 +723,13 @@ class MainWindow(QMainWindow):
         q.body.addWidget(theme.hint("Lower saves a little GPU (the cost is in layer.log: “our layer cost”). "
                                     "Applies after a game restart."))
         self.fov_tab.add_card(q)
+        return page(self.fov_tab)
+
+    def _build_perf_page(self) -> QWidget:
+        """27.12 (потребителят): отделно от Image & performance."""
         self.perf_card = PerfCard()
         self.perf_card.set_key(key_text(bindings.load(settings.bindings_path()), "perf_toggle"))
-        self.fov_tab.add_card(self.perf_card)
-        return page(self.fov_tab)
+        return page(column(self.perf_card))
 
     def _build_test_page(self) -> QWidget:
         card = theme.Card("Not built yet")

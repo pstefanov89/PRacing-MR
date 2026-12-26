@@ -88,9 +88,6 @@ class D3D11Renderer {
   void EndGpuTimer();
   // Средно и максимум (ms) и брой измерени кадри от последното извикване; нулира.
   void TakeGpuStats(double* avg_ms, double* max_ms, int* frames);
-  // Последното измерено време (панелът с производителността); 0, докато не рисуваме
-  double LastGpuMs() const { return gpu_last_ms_; }
-  void ClearLastGpuMs() { gpu_last_ms_ = 0; }
 
  private:
   template <class T>
@@ -156,7 +153,7 @@ class D3D11Renderer {
   GpuTimer timers_[kTimers];
   int timer_next_ = 0;
   bool timing_ = false;
-  double gpu_sum_ms_ = 0, gpu_max_ms_ = 0, gpu_last_ms_ = 0;
+  double gpu_sum_ms_ = 0, gpu_max_ms_ = 0;
   int gpu_frames_ = 0;
   void PollGpuTimers();
 

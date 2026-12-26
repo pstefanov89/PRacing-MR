@@ -1540,7 +1540,8 @@ def test_performance_panel_in_the_cockpit_and_on_the_head(tmp_path, d3d12):
     r, g, b, a = (int(v) for v in h.cmd("quadpixel 4 4").split(","))
     assert a == 128 and 11 <= r <= 18 and r < g < b < 0x1E
     row = [tuple(int(v) for v in h.cmd(f"quadpixel {x} 40").split(",")) for x in range(16, 60)]
-    assert max(p[3] for p in row) == 255 and max(p[0] for p in row) > 200      # голямото число (fps)
+    # голямото число (fps); 27.12: беше бяло, вече е зелено, оранжево или червено според херците
+    assert max(p[3] for p in row) == 255 and max(max(p[:3]) for p in row) > 200
     # Studio сменя файла, докато играта върви
     _perf_ini(tmp_path, "on = 1\nfixed_to = head\nhead = 0 0\ndistance = 1\nwidth = 20\nshow = fps\n")
     small = _frames(h, 120)
@@ -1563,11 +1564,11 @@ def test_performance_numbers_in_the_log(tmp_path):
     assert h.quit() == 0
     line = next(x for x in (data / "layer.log").read_text(encoding="utf-8").splitlines() if "performance: 0" not in x
                 and "fps, 1% low" in x)
-    v = [float(x) for x in re.search(r"performance: ([\d.]+) fps, 1% low ([\d.]+), (\d+) Hz.*CPU ([\d.]+) ms, "
+    v = [float(x) for x in re.search(r"performance: ([\d.]+) fps, 1% low ([\d.]+), (\d+) Hz.*CPU ([\d.]+) ms \(([\d.]+) until the frame is sent\), "
                                      r"GPU ([\d.]+) ms", line).groups()]
-    fps, low, hz, cpu, gpu = v
+    fps, low, hz, cpu, sent, gpu = v
     assert hz == 90 and 20 < low <= fps <= 91
-    assert 5.9 <= cpu < 11 and 0 < gpu < 50
+    assert 5.9 <= cpu < 11 and 0 < sent <= cpu + 0.1 and 0 < gpu < 50
 
 
 def test_performance_panel_key_overlay_place_and_recenter(setup):

@@ -61,6 +61,15 @@ void PerfWatch::Gpu(float ms) {
   history_.PushGpu(ms);
 }
 
+void PerfWatch::Reset() {
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    history_.Clear();
+    redraw_ = true;
+  }
+  wake_.notify_all();
+}
+
 bool PerfWatch::TakeImage(PerfImage* out) {
   std::lock_guard<std::mutex> lock(mutex_);
   if (!fresh_) return false;
@@ -84,22 +93,20 @@ void PerfWatch::Run(LUID adapter) {
     PerfConfig c;
     PerfInfo info;
     {
-      // цифрите се сменят два пъти в секунда (по-често не се четат); нова настройка - веднага
+      // цифрите се сменят четири пъти в секунда (27.12; бяха два); нова настройка - веднага
       std::unique_lock<std::mutex> lock(mutex_);
-      wake_.wait_for(lock, std::chrono::milliseconds(500), [this] { return stop_ || redraw_; });
+      wake_.wait_for(lock, std::chrono::milliseconds(250), [this] { return stop_ || redraw_; });
       if (stop_) return;
       redraw_ = false;
       h = history_;
       c = config_;
       info = info_;
     }
-    if (tick % 2 == 0) sensors.Read(&n);
+    if (tick % 4 == 0) sensors.Read(&n);
     n.hz = info.hz;
     n.width = info.width;
     n.height = info.height;
     n.d3d12 = info.d3d12;
-    n.layer_cpu_ms = info.layer_cpu_ms;
-    n.layer_gpu_ms = info.layer_gpu_ms;
     FillPerfNumbers(h, &n);
     PerfImage img;
     const bool ok = DrawPerfPanel(MakePerfText(c, n), n, c.opacity, &img);

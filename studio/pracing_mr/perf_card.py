@@ -1,4 +1,4 @@
-"""Картата „Performance in the game“ в Image & performance (24.12): кои редове показва панелът и къде стои (perf.py).
+"""Страницата „Performance panel“ (24.12; 27.12 отделна, беше карта в Image & performance): кои редове показва панелът и къде стои (perf.py).
 
 Всичко важи веднага, и в пуснатата игра. Overlay-ът в играта пише същия файл: sync_from_file го взима обратно.
 """
@@ -13,7 +13,7 @@ from . import perf, settings, theme
 
 class PerfCard(theme.Card):
     def __init__(self):
-        super().__init__("Performance in the game (fps, CPU, GPU)")
+        super().__init__("Fps, CPU and GPU in the game")
         self._loading = True
         self._stamp = None
         self.p = perf.Perf()
@@ -81,7 +81,7 @@ class PerfCard(theme.Card):
 
     def set_key(self, key: str) -> None:
         self.hint.setText(f"In the game: {key} shows and hides it; the overlay's Stats tab moves it, also to where you "
-                          "look.")
+                          "look, and resets 1% low and dropped frames (off and on does it too).")
 
     # --- настройки <-> контроли ---
 

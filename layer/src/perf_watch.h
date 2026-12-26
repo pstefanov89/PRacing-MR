@@ -16,7 +16,6 @@ struct PerfInfo {  // каквото слоят знае за кадъра
   float hz = 0;
   uint32_t width = 0, height = 0;
   bool d3d12 = false;
-  float layer_cpu_ms = -1, layer_gpu_ms = -1;
 };
 
 class PerfWatch {
@@ -28,6 +27,7 @@ class PerfWatch {
   void SetConfig(const PerfConfig& config);
   void Frame(const PerfFrame& f, const PerfInfo& info);
   void Gpu(float ms);
+  void Reset();  // 1% low, изпуснатите и графиката отначало
   // Нова картина от последното викане насам
   bool TakeImage(PerfImage* out);
   PerfNumbers Numbers();  // последните сметнати (за лога)

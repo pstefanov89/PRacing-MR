@@ -141,6 +141,7 @@ enum OverlayChange : unsigned {
   kOvLoad = 128,      // „Load last saved“: записаната поза -> текущата
   kOvFov = 256,       // прегледът на полето е сменен (още не е записан)
   kOvPerf = 1024,     // настройка на панела с производителността: да се запише
+  kOvPerfReset = 4096,  // 27.12: 1% low и изпуснатите отначало
   kOvPerfHere = 2048,  // „Put it where I look“
   kOvFovSave = 512,   // „Save“ в таб View: прегледът -> fov.ini (важи след рестарт)
 };
@@ -151,7 +152,7 @@ enum class OvRow {
   kShowHands, kHandLook, kHandMargin, kHandFinger,
   kPanelSide, kPanelHeight, kPanelDistance, kPanelSize, kPanelOpacity, kPanelTimeout,
   kFovOuter, kFovInner, kFovTop, kFovBottom, kFovResolution, kFovSave, kFovUndo,
-  kPerfOn, kPerfView, kPerfFixed, kPerfSide, kPerfUp, kPerfDistance, kPerfSize, kPerfOpacity, kPerfHere,
+  kPerfOn, kPerfView, kPerfFixed, kPerfSide, kPerfUp, kPerfDistance, kPerfSize, kPerfOpacity, kPerfHere, kPerfReset,
   kPerfItem,  // последен: kPerfItem + i е ред i от PerfItems() (таб Stats list)
 };
 
@@ -197,7 +198,8 @@ class OverlayMenu {
               OvRow::kPanelSize, OvRow::kPanelOpacity, OvRow::kPanelTimeout};
     if (tab == kTabStats)
       return {OvRow::kTabs,   OvRow::kPerfOn,   OvRow::kPerfView,     OvRow::kPerfFixed, OvRow::kPerfSide,
-              OvRow::kPerfUp, OvRow::kPerfHere, OvRow::kPerfDistance, OvRow::kPerfSize,  OvRow::kPerfOpacity};
+              OvRow::kPerfUp, OvRow::kPerfHere, OvRow::kPerfDistance, OvRow::kPerfSize,  OvRow::kPerfOpacity,
+              OvRow::kPerfReset};
     if (tab == kTabStatsList) {
       std::vector<OvRow> rows{OvRow::kTabs};
       for (int i = 0; i < kPerfItemCount; ++i) rows.push_back(ItemRow(i));
@@ -245,7 +247,7 @@ class OverlayMenu {
       if (r == OvRow::kShowWheel || r == OvRow::kShowHands || r == OvRow::kHandLook || r == OvRow::kSave ||
           r == OvRow::kLoad || r == OvRow::kRecenter || r == OvRow::kPlaceFront || r == OvRow::kFovSave ||
           r == OvRow::kFovUndo || r == OvRow::kPerfOn || r == OvRow::kPerfView || r == OvRow::kPerfFixed ||
-          r == OvRow::kPerfHere || ItemOf(r) >= 0)
+          r == OvRow::kPerfHere || r == OvRow::kPerfReset || ItemOf(r) >= 0)
         dir = 1;
     }
     if (!dir) return kOvNone;
@@ -353,6 +355,8 @@ class OverlayMenu {
       }
       case OvRow::kPerfHere:  // мястото го смята слоят (трябва му главата)
         return t.perf ? kOvPerfHere : kOvNone;
+      case OvRow::kPerfReset:
+        return t.perf && t.perf->on ? kOvPerfReset : kOvNone;
       case OvRow::kPerfOn:
       case OvRow::kPerfView:
       case OvRow::kPerfFixed:
@@ -453,6 +457,7 @@ class OverlayMenu {
         case OvRow::kPerfSide: l = Line("Left / right", Deg(pc.Side())); break;
         case OvRow::kPerfUp: l = Line("Down / up", Deg(pc.Up())); break;
         case OvRow::kPerfHere: l = Line("Put it where I look (cockpit)", "Place"), l.button = true; break;
+        case OvRow::kPerfReset: l = Line("1% low and dropped frames", "Reset"), l.button = pc.on; break;
         case OvRow::kPerfDistance: l = Line("Distance", M2(pc.distance_m)); break;
         case OvRow::kPerfSize: l = Line("Size", Deg(pc.width_deg) + " wide"); break;
         case OvRow::kPerfOpacity: l = Line("Background", Pct0(pc.opacity)); break;

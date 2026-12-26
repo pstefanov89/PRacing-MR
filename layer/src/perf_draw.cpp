@@ -12,7 +12,8 @@ namespace pracing {
 namespace {
 constexpr COLORREF kCpuColor = RGB(0x1F, 0xA2, 0xF0), kGpuColor = RGB(0xFF, 0x7A, 0x2E), kGood = RGB(0x3D, 0xDC, 0x84),
                    kBad = RGB(0xFF, 0x5C, 0x5C);
-constexpr int kPad = 16, kBigH = 62, kRowH = 33, kGraphH = 130;
+// 27.12: по-събран: заглавие, CPU и GPU един до друг, другото по две на ред, по-ниска графика
+constexpr int kPad = 14, kHeadH = 52, kUnitH = 34, kLineH = 25, kGap = 8, kGraphH = 92;
 
 void Curve(HDC dc, const std::vector<float>& ms, const RECT& r, float top_ms, COLORREF color) {
   if (ms.size() < 2) return;
@@ -31,7 +32,7 @@ void Curve(HDC dc, const std::vector<float>& ms, const RECT& r, float top_ms, CO
   DeleteObject(pen);
 }
 
-void Graph(HDC dc, HFONT font, const PerfNumbers& n, RECT r) {
+void Graph(HDC dc, HFONT font, const PerfNumbers& n, RECT r, bool legend) {
   Fill(dc, r, kDark);
   const float budget = n.budget_ms > 0 ? n.budget_ms : 11.1f, top = budget * 2.0f;
   const float step = static_cast<float>(r.right - r.left) / static_cast<float>(kPerfGraphFrames - 1);
@@ -47,9 +48,11 @@ void Graph(HDC dc, HFONT font, const PerfNumbers& n, RECT r) {
   Curve(dc, n.graph_gpu, r, top, kGpuColor);
   wchar_t label[24];
   swprintf_s(label, L"%.1f ms", budget);
-  Text(dc, font, label, {r.left, y - 26, r.right - 6, y - 2}, kText, DT_RIGHT);
-  Text(dc, font, L"CPU", {r.left + 8, r.top + 2, r.right, r.top + 26}, kCpuColor, DT_LEFT);
-  Text(dc, font, L"GPU", {r.left + 58, r.top + 2, r.right, r.top + 26}, kGpuColor, DT_LEFT);
+  Text(dc, font, label, {r.left, y - 22, r.right - 6, y - 1}, kMuted, DT_RIGHT);
+  if (legend) {
+    Text(dc, font, L"CPU", {r.left + 8, r.top + 2, r.right, r.top + 22}, kCpuColor, DT_LEFT);
+    Text(dc, font, L"GPU", {r.left + 52, r.top + 2, r.right, r.top + 22}, kGpuColor, DT_LEFT);
+  }
 }
 
 // Умножен по alpha цвят в sRGB: runtime-ът чете текстурата като sRGB и смесва в линейно.
@@ -66,40 +69,72 @@ struct Premultiply {
 }  // namespace
 
 bool DrawPerfPanel(const PerfText& t, const PerfNumbers& n, float opacity, PerfImage* out) {
-  const int w = kPerfImageWidth;
-  const bool head = !t.big.empty() || !t.big_note.empty() || !t.limit.empty();
-  int h = kPad * 2 - 6 + (head ? kBigH : 0) + static_cast<int>(t.rows.size()) * kRowH + (t.graph ? kGraphH + 12 : 0);
-  h = std::clamp(h, kRowH + kPad, kPerfImageMaxHeight);
+  const int w = kPerfImageWidth, half = (w - 2 * kPad) / 2;
+  size_t lines = 0;
+  bool times = false;
+  for (const PerfUnit& u : t.units) {
+    lines = (std::max)(lines, u.details.size() + (u.left.empty() ? 0 : 1));
+    times |= !u.time.empty();
+  }
+  const int units_h = t.units.empty() ? 0 : (times ? kUnitH : 0) + static_cast<int>(lines + (times ? 0 : 1)) * kLineH + kGap;
+  const int cells_h = t.cells.empty() ? 0 : static_cast<int>((t.cells.size() + 1) / 2) * kLineH + kGap;
+  int h = 2 * kPad - kGap + (t.Header() ? kHeadH : 0) + units_h + cells_h + (t.graph ? kGraphH + kGap : 0);
+  h = std::clamp(h, kLineH + kPad, kPerfImageMaxHeight);
   GdiCanvas canvas(w, h);
   if (!canvas) return false;
   HDC dc = canvas.dc();
-  HFONT f_big = Font(56, FW_BOLD), f_row = Font(24, FW_NORMAL), f_val = Font(24, FW_SEMIBOLD),
-        f_small = Font(18, FW_SEMIBOLD);
+  HFONT f_big = Font(54, FW_BOLD), f_num = Font(29, FW_BOLD), f_row = Font(20, FW_NORMAL), f_val = Font(20, FW_SEMIBOLD),
+        f_small = Font(16, FW_SEMIBOLD);
   HGDIOBJ old_font = SelectObject(dc, f_row);
-  auto tone = [](PerfTone x) { return x == PerfTone::kBad ? kBad : x == PerfTone::kGood ? kGood : kText; };
+  auto tone = [](PerfTone x) {
+    return x == PerfTone::kBad ? kBad : x == PerfTone::kGood ? kGood : x == PerfTone::kWarn ? kAccent : kText;
+  };
 
   Fill(dc, {0, 0, w, h}, kPanel);
-  int y = kPad - 6;
-  if (head) {
+  int y = kPad - 4;
+  if (t.Header()) {  // „88“ с „90 Hz“ горе и „fps“ долу до него; вдясно 1% low и кой бави
     int x = kPad;
-    if (!t.big.empty()) {
-      const std::wstring big = Wide(t.big);
-      Text(dc, f_big, big, {x, y, w, y + kBigH - 4}, kText, DT_LEFT);
+    if (!t.fps.empty()) {
+      const std::wstring big = Wide(t.fps);
+      Text(dc, f_big, big, {x, y - 6, w, y + kHeadH - 6}, tone(t.fps_tone), DT_LEFT);
       x += TextWidth(dc, f_big, big) + 8;
-      Text(dc, f_row, Wide(t.big_unit), {x, y + 16, w, y + kBigH - 4}, kMuted, DT_LEFT);
-      x += TextWidth(dc, f_row, Wide(t.big_unit)) + 22;
+      Text(dc, f_row, L"fps", {x, y + 22, w, y + 22 + kLineH}, kMuted, DT_LEFT);
     }
-    Text(dc, f_val, Wide(t.big_note), {x, y + 16, w, y + kBigH - 4}, kText, DT_LEFT);
-    Text(dc, f_val, Wide(t.limit), {kPad, y + 16, w - kPad, y + kBigH - 4}, tone(t.limit_tone), DT_RIGHT);
-    y += kBigH;
+    Text(dc, f_small, Wide(t.hz), {x, y + 2, w, y + 22}, kMuted, DT_LEFT);
+    Text(dc, f_val, Wide(t.low), {kPad, y, w - kPad, y + kLineH}, kText, DT_RIGHT);
+    Text(dc, f_val, Wide(t.note), {kPad, y + 22, w - kPad, y + 22 + kLineH}, tone(t.note_tone), DT_RIGHT);
+    y += kHeadH;
   }
-  for (const PerfRow& r : t.rows) {
-    if (y + kRowH > h) break;
-    Text(dc, f_row, Wide(r.label), {kPad, y, w, y + kRowH}, kMuted, DT_LEFT);
-    Text(dc, f_val, Wide(r.value), {kPad, y, w - kPad, y + kRowH}, tone(r.tone), DT_RIGHT);
-    y += kRowH;
+  for (size_t i = 0; i < t.units.size(); ++i) {
+    const PerfUnit& u = t.units[i];
+    const int x = kPad + static_cast<int>(i) * half, right = x + half - kGap;
+    const COLORREF color = u.label == "CPU" ? kCpuColor : kGpuColor;  // като линиите на графиката
+    int yy = y;
+    Text(dc, f_val, Wide(u.label), {x, yy + (times ? 6 : 0), right, yy + (times ? kUnitH : kLineH)}, color, DT_LEFT);
+    if (times) {
+      const int num = x + TextWidth(dc, f_val, Wide(u.label)) + 8;
+      Text(dc, f_num, Wide(u.time), {num, yy, right + kGap, yy + kUnitH}, tone(u.tone), DT_LEFT);
+    }
+    yy += times ? kUnitH : kLineH;
+    if (!u.left.empty()) {
+      Text(dc, f_row, Wide(u.left), {x, yy, right + kGap, yy + kLineH}, u.tone == PerfTone::kBad ? kBad : kMuted, DT_LEFT);
+      yy += kLineH;
+    }
+    for (const std::string& d : u.details) {
+      Text(dc, f_row, Wide(d), {x, yy, right + kGap, yy + kLineH}, kText, DT_LEFT);
+      yy += kLineH;
+    }
   }
-  if (t.graph && y + 8 + kGraphH <= h) Graph(dc, f_small, n, {kPad, y + 8, w - kPad, y + 8 + kGraphH});
+  y += units_h;
+  for (size_t i = 0; i < t.cells.size(); ++i) {
+    const PerfCell& c = t.cells[i];
+    const int x = kPad + static_cast<int>(i % 2) * half, yy = y + static_cast<int>(i / 2) * kLineH;
+    const std::wstring label = Wide(c.label);
+    Text(dc, f_row, label, {x, yy, x + half, yy + kLineH}, kMuted, DT_LEFT);
+    Text(dc, f_val, Wide(c.value), {x + TextWidth(dc, f_row, label) + 8, yy, x + half, yy + kLineH}, tone(c.tone), DT_LEFT);
+  }
+  y += cells_h;
+  if (t.graph && y + kGraphH <= h) Graph(dc, f_small, n, {kPad, y, w - kPad, y + kGraphH}, t.units.empty());
 
   static const Premultiply premultiply;
   out->width = w;
@@ -117,7 +152,7 @@ bool DrawPerfPanel(const PerfText& t, const PerfNumbers& n, float opacity, PerfI
     out->rgba[4 * p + 3] = static_cast<uint8_t>(std::lround(a * 255.0f));
   }
   SelectObject(dc, old_font);
-  for (HFONT f : {f_big, f_row, f_val, f_small}) DeleteObject(f);
+  for (HFONT f : {f_big, f_num, f_row, f_val, f_small}) DeleteObject(f);
   return true;
 }
 
