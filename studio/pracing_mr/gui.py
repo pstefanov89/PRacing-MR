@@ -615,6 +615,9 @@ class MainWindow(QMainWindow):
                   "hands": ObjectPanel(OBJECTS[1], self._build_hands_tab())}
         for obj in OBJECTS[2:]:
             panels[obj.key] = soon_panel(obj)
+        # 26.12: първият модел след пускане чакаше библиотеките ~9 s. Чак при „Model“: заемат ~110 MB
+        self._model_libs = None
+        panels["wheel"].stack.currentChanged.connect(self._preload_model_libs)
         self.cockpit = CockpitPage(panels, {"wheel": self.wheel_view})
         tiles = self.cockpit.tiles
         # превключвателят на плочката = „Show ... in the game“ (двупосочно; toggled идва само при промяна)
@@ -622,6 +625,10 @@ class MainWindow(QMainWindow):
             tile.switch.toggled.connect(check.setChecked)
             check.toggled.connect(tile.switch.setChecked)
         return self.cockpit
+
+    def _preload_model_libs(self, *_args) -> None:
+        if self._model_libs is None and self.cockpit.panels["wheel"].current_section() == "Model":
+            self._model_libs = model_import.preload_libs()
 
     def refresh_tiles(self) -> None:
         """Кратко състояние под всяка плочка; оранжево, когато нещо липсва."""
@@ -1231,6 +1238,7 @@ class MainWindow(QMainWindow):
             if not path:
                 return False
         try:
+            model_import.load_libs()
             import trimesh
             mesh = wheel_mesh.read_obj(src)
             trimesh.Trimesh(mesh.vertices * 1000.0, mesh.faces, process=False).export(path)
