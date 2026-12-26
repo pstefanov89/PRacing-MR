@@ -145,6 +145,8 @@ class StudioSettings:
     # 11.12: с какви настройки е моделът в играта и предишният (Revert връща към model_live; None = незнайно)
     model_live: ModelSettings | None = None
     model_prev: ModelSettings | None = None
+    # 23.12: файл (пътят) -> {"settings": ModelSettings, "scale": мащабът от overlay-а}; само на този компютър
+    model_memory: dict = field(default_factory=dict)
     wheel_visible: bool = True
     hands_visible: bool = True
     # действие (bindings.NAMES) -> {"device": име, "device_id": номер, "button": от 1}; клавишите са в bindings.ini
@@ -178,6 +180,31 @@ class StudioSettings:
                 continue  # повреден запис: пропуска се
         return out
 
+    @staticmethod
+    def _model_key(path: str) -> str:
+        return os.path.normcase(os.path.abspath(path))
+
+    def remember_model(self, m: ModelSettings | None, scale: float | None = None) -> None:
+        """Настройките, въведени за този файл (без мащаб: старият остава). Последните 40 файла."""
+        if m is None or not m.path:
+            return
+        key = self._model_key(m.path)
+        old = self.model_memory.pop(key, None) or {}
+        self.model_memory[key] = {"settings": asdict(m), "scale": scale or old.get("scale") or 1.0}
+        for k in list(self.model_memory)[:-40]:
+            del self.model_memory[k]
+
+    def recall_model(self, path: str) -> tuple[ModelSettings, float] | None:
+        """(настройките, мащабът) за този файл; None = още не е зареждан."""
+        r = self.model_memory.get(self._model_key(path)) if path else None
+        try:
+            names = {f.name for f in fields(ModelSettings)}
+            s = {k: v for k, v in r["settings"].items() if k in names}
+            scale = float(r.get("scale") or 1.0)
+            return ModelSettings(**{**s, "path": path}), scale if 0.5 <= scale <= 2.0 else 1.0
+        except (TypeError, KeyError, ValueError, AttributeError):
+            return None
+
     def to_dict(self) -> dict:
         return asdict(self)
 
@@ -193,6 +220,7 @@ class StudioSettings:
 
         return cls(steering=pick(SteeringSettings, d.get("steering")), model=pick(ModelSettings, d.get("model")),
                    model_live=maybe(d.get("model_live")), model_prev=maybe(d.get("model_prev")),
+                   model_memory=dict(d["model_memory"]) if isinstance(d.get("model_memory"), dict) else {},
                    wheel_visible=bool(d.get("wheel_visible", True)),
                    hands_visible=bool(d.get("hands_visible", True)),
                    buttons=dict(d.get("buttons") or {}) if isinstance(d.get("buttons"), dict) else {},

@@ -21,12 +21,13 @@ from PySide6.QtWidgets import (QAbstractSpinBox, QApplication, QButtonGroup, QCh
                                QVBoxLayout, QWidget)
 
 from . import (__version__, bindings, game_state, hands, install_choices, joystick, layer_install, layer_order,
-               layer_quality, migrate, model_history, model_import, placement, settings, shm, telemetry, theme,
-               updates, wheel_mesh)
+               layer_quality, migrate, model_history, model_import, model_library, placement, settings, shm,
+               telemetry, theme, updates, wheel_mesh)
 from .report_dialog import PreviewDialog, ReportDialog
 from .test_builds_dialog import TestBuildsDialog
 from .update_dialog import UpdateDialog
 from .consent_dialog import ConsentDialog
+from .model_library_dialog import LibraryDialog, ShareDialog, render_photo
 from .bindings_tab import BindingsTab
 from .cockpit import CockpitPage, ObjectPanel, OBJECTS, section, soon_panel
 from .engine import Engine
@@ -1158,7 +1159,7 @@ class MainWindow(QMainWindow):
         form = theme.Card("Your wheel as a 3D file")
         self.model_form = form
         self.model_path_edit = QLineEdit(placeholderText="OBJ, GLB, glTF, STL, PLY, OFF")
-        self.model_path_edit.editingFinished.connect(self.on_model_option)
+        self.model_path_edit.editingFinished.connect(self.on_model_path)
         browse = theme.button("Choose file...")
         browse.clicked.connect(self.on_browse_model)
         self.browse_button = browse
@@ -1166,6 +1167,18 @@ class MainWindow(QMainWindow):
         row.addWidget(self.model_path_edit, 1)
         row.addWidget(browse)
         form.body.addWidget(field("3D file", row))
+        # 22.12 (потребителят): готови модели от другите и споделяне на моя
+        row = QHBoxLayout()
+        self.library_button = theme.button("Wheel models...")
+        self.library_button.setToolTip("Models shared by other people and the ones on this PC: choose which to load.")
+        self.library_button.clicked.connect(lambda: self.on_library())
+        self.share_button = theme.button("Share my model...")
+        self.share_button.setToolTip("Offers the model in the game to everyone, with a photo and a description.")
+        self.share_button.clicked.connect(lambda: self.on_share_model())
+        row.addWidget(self.library_button)
+        row.addWidget(self.share_button)
+        row.addStretch(1)
+        form.body.addLayout(row)
 
         def spin(lo, hi, step, suffix=" mm", dec=1):
             s = QDoubleSpinBox(minimum=lo, maximum=hi, singleStep=step, decimals=dec, suffix=suffix)
@@ -1252,6 +1265,7 @@ class MainWindow(QMainWindow):
         from concurrent.futures import ThreadPoolExecutor
         self._pool = ThreadPoolExecutor(max_workers=1)
         self._build = None              # (future, настройките)
+        self._new_file = ""             # 23.12: файл за пръв път: диаметърът се взима от него
         self._build_again = False
         self.preview_timer = QTimer(self, singleShot=True, interval=700)
         self.preview_timer.timeout.connect(self.start_preview)
@@ -1301,15 +1315,111 @@ class MainWindow(QMainWindow):
         self._model_state(f"Exported: {path}", theme.OK)
         return True
 
+    def on_library(self, library=None, sync: bool = True) -> LibraryDialog:
+        lib = library or model_library.Library()
+        dlg = LibraryDialog(self, lib, lib.find(model_history.default_files().obj), sync)
+        dlg.setAttribute(Qt.WA_DeleteOnClose)
+        dlg.load_requested.connect(lambda mid: self.load_library_model(lib, mid))
+        dlg.open()
+        return dlg
+
+    def load_library_model(self, lib, mid: str) -> bool:
+        """Моделът от библиотеката като преглед (Save го праща в играта). Готов е за слоя: без нов внос. Моделът в
+        играта, ако го няма в списъка, първо се пази там като „My wheel“: предишният е само един."""
+        self.preview_timer.stop()
+        self._build_again = False
+        if self._build is not None:
+            self.poll_preview(wait=True)
+        files = model_history.default_files()
+        kept = None
+        try:
+            src = lib.obj(mid)
+            opts = model_import.settings_for_existing(wheel_mesh.read_obj(src).vertices)
+            if files.obj.exists() and not lib.find(files.obj):
+                kept = lib.keep(files.obj, render_photo(files.obj))
+                if kept:        # 23.12: със своя Model size, когато се върне
+                    own = lib.obj(kept.id)
+                    self.cfg.remember_model(settings.ModelSettings(path=str(own), **model_import.settings_for_existing(
+                        wheel_mesh.read_obj(own).vertices)), self._live_scale())
+            files.new_obj.write_bytes(src.read_bytes())
+            files.new_pose.unlink(missing_ok=True)
+        except (OSError, ValueError, IndexError, model_library.LibraryError) as e:
+            self._model_state(f"The model cannot be loaded: {e}", theme.WARN)
+            return False
+        self.cfg.remember_model(self.cfg.model)
+        self._new_file = ""
+        self._model_into_widgets(settings.ModelSettings(path=str(src), **opts))
+        self.cfg.model = self.model_settings_from_widgets()    # закръглени като полетата: Save не го строи наново
+        known = self.cfg.recall_model(str(src))
+        self.model_view.set_ghost(None)
+        self.load_mesh_preview()
+        if known and known[0] != self.cfg.model:       # 23.12: с настройките, въведени за него
+            self._model_into_widgets(known[0])
+            self.start_preview()
+        self.save_settings()
+        if kept:
+            self._model_state("Preview: NOT in the game yet. Save to game, or Revert. Your own model is kept in Wheel "
+                              f"models as {kept.title}.", theme.WARN)
+        return True
+
+    def on_share_model(self) -> ShareDialog | None:
+        files = model_history.default_files()
+        if not files.obj.exists():
+            self._model_state("No model to share yet: save one to the game first.", theme.WARN)
+            return None
+        if files.has_new():
+            self._model_state("Save the preview to the game first: the model in the game is the one shared.",
+                              theme.WARN)
+            return None
+        dlg = ShareDialog(self, self.obj_to_share(files.obj), __version__)
+        dlg.setAttribute(Qt.WA_DeleteOnClose)
+        dlg.open()
+        return dlg
+
+    def obj_to_share(self, live_obj: Path) -> Path:
+        """23.12 (потребителят): личните настройки не се качват. Ореолът е според камерата на човека, затова споделеният
+        модел се строи без него; размерът, оста и изглаждането са от самия волан."""
+        m = self.cfg.model_live
+        if m is None or not (m.margin_mm or m.inner_mm) or not Path(m.path).is_file():
+            return live_obj
+        from dataclasses import replace
+        self._share_dir = tempfile.TemporaryDirectory(prefix="pracing-share-")     # до следващото споделяне
+        out = Path(self._share_dir.name) / "wheel.obj"
+        QApplication.setOverrideCursor(Qt.WaitCursor)
+        try:
+            self._pool.submit(self.importer.run, m.path, replace(m, margin_mm=0.0, inner_mm=0.0).options(), out).result()
+        except Exception:  # noqa: BLE001 - изходният файл е повреден/сменен: моделът от играта
+            return live_obj
+        finally:
+            QApplication.restoreOverrideCursor()
+        return out
+
     def on_browse_model(self) -> None:
         exts = " ".join("*" + e for e in model_import.EXTENSIONS)
         path, _ = QFileDialog.getOpenFileName(self, "3D model of the wheel", "", f"3D models ({exts})")
         if path:
-            self.model_path_edit.setText(path)
+            self.choose_model(path)
+
+    def on_model_path(self) -> None:
+        """Път, написан на ръка (Enter или излизане от полето)."""
+        path = self.model_path_edit.text().strip()
+        if path != self.cfg.model.path and Path(path).is_file():
+            self.choose_model(path)
+        else:
             self.on_model_option()
-            self.start_preview()        # нов файл: веднага
-            if self._build is not None:
-                self.model_view.set_busy("Loading the new model...")
+
+    def choose_model(self, path: str) -> None:
+        """23.12 (потребителят): познат файл идва с въведените за него настройки; нов - с тези по подразбиране и
+        диаметъра от файла (GT Neo беше излязъл с диаметъра на предишния волан)."""
+        self.cfg.remember_model(self.cfg.model)       # тези на досегашния
+        known = self.cfg.recall_model(path)
+        self._new_file = "" if known else path
+        self._model_into_widgets(known[0] if known else settings.ModelSettings(path=path))
+        self.cfg.model = self.model_settings_from_widgets()
+        self.changed()
+        self.start_preview()        # нов файл: веднага
+        if self._build is not None:
+            self.model_view.set_busy("Loading the new model...")
 
     def model_settings_from_widgets(self) -> settings.ModelSettings:
         return settings.ModelSettings(
@@ -1360,6 +1470,7 @@ class MainWindow(QMainWindow):
     def on_model_option(self, *_args) -> None:
         if not self._loading:
             self.cfg.model = self.model_settings_from_widgets()
+            self.cfg.remember_model(self.cfg.model)
             self.changed()
             self.preview_timer.start()
             self.refresh_model_buttons()
@@ -1379,7 +1490,8 @@ class MainWindow(QMainWindow):
         if m == self.cfg.model_live and not model_history.default_files().has_new():
             self.load_mesh_preview()        # същото като в играта: нищо за строене
             return
-        fut = self._pool.submit(self.importer.run, m.path, m.options(), model_history.default_files().new_obj)
+        run = self.importer.run_new if m.path == self._new_file else self.importer.run
+        fut = self._pool.submit(run, m.path, m.options(), model_history.default_files().new_obj)
         self._build = (fut, m)
         self._model_state("Building the preview...", theme.MUTED)
         self.refresh_model_buttons()
@@ -1402,9 +1514,12 @@ class MainWindow(QMainWindow):
             self._model_state("", theme.MUTED)
             self.refresh_model_buttons()
             return False
+        sized = self._take_size(m, res)
         self.load_mesh_preview()
         self.model_view.set_ghost(res.source)      # 11.12: файлът в сиво под модела
         self.mesh_info.setText(res.text())
+        if sized:
+            self._model_state(sized, theme.WARN)
         if self._build_again:
             self._build_again = False
             if self.model_settings_from_widgets() != m:
@@ -1412,6 +1527,27 @@ class MainWindow(QMainWindow):
         if self._build is None:
             self.model_view.set_busy("")
         return True
+
+    def _take_size(self, m: settings.ModelSettings, res) -> str:
+        """Първото зареждане на файл: диаметърът от него в полето (ако човекът не го е сменил междувременно).
+        -> какво да пише под изгледа."""
+        if m.path != self._new_file:
+            return ""
+        self._new_file = ""
+        now = self.model_settings_from_widgets()
+        if now.path != m.path or now.size_mm != m.size_mm:
+            return ""
+        if res.size_mm:
+            was, self._loading = self._loading, True
+            self.size_spin.setValue(res.size_mm)
+            self._loading = was
+            m.size_mm = self.size_spin.value()          # прегледът вече е с него: не се строи наново
+            self.cfg.model = self.model_settings_from_widgets()
+        self.cfg.remember_model(self.cfg.model)
+        self.changed()
+        if res.size_mm:
+            return f"Diameter from the file: {res.size_mm:g} mm. Check it, then Save to game."
+        return "The file does not say its size: measure your wheel and set the diameter."
 
     def on_import(self) -> bool:
         """Прегледът веднага (без нишката и паузата): за Save и тестовете."""
@@ -1469,19 +1605,25 @@ class MainWindow(QMainWindow):
         self.refresh_model_buttons()
 
     def on_save_model(self) -> bool:
-        if self._build is not None:
+        while self._build is not None:      # и вторият строеж, ако настройка е сменена, докато се строи
             self.poll_preview(wait=True)
         files = model_history.default_files()
-        if not files.has_new() or self.model_settings_from_widgets() != self.cfg.model:
+        # 23.12: таймерът чака = настройка, сменена току-що: в играта отиваше предишният преглед
+        if (not files.has_new() or self.preview_timer.isActive()
+                or self.model_settings_from_widgets() != self.cfg.model):
             if not self.on_import():
                 return False
         return self.on_apply_model()
 
     def on_apply_model(self) -> bool:
-        ok = model_history.default_files().apply()
+        files = model_history.default_files()
+        new = self.model_settings_from_widgets()
+        self._carry_model_size(files, new)
+        ok = files.apply()
         if ok:
             self.cfg.model_prev = self.cfg.model_live
-            self.cfg.model_live = self.model_settings_from_widgets()
+            self.cfg.model_live = new
+            self.cfg.remember_model(new)
             self.save_settings()
         self.load_mesh_preview()
         self.reload_pose()
@@ -1489,9 +1631,29 @@ class MainWindow(QMainWindow):
             self._model_state("Saved: the model is in the game. Previous model brings the old one back.", theme.OK)
         return ok
 
+    def _live_scale(self) -> float | None:
+        p = placement.load(settings.wheel_pose_path())
+        return p.scale if p else None
+
+    def _carry_model_size(self, files, new: settings.ModelSettings) -> None:
+        """23.12: Model size от overlay-а е на модела, не на мястото: другият волан идва със своя (нов: 100 %).
+        Мястото остава. Записва се като нова поза, за да влезе заедно с модела (и Previous model да я върне)."""
+        live, pose = self.cfg.model_live, placement.load(files.pose)
+        if not files.has_new() or live is None or pose is None or files.new_pose.exists():
+            return
+        if self.cfg._model_key(live.path) == self.cfg._model_key(new.path):
+            return
+        self.cfg.remember_model(live, pose.scale)
+        known = self.cfg.recall_model(new.path)
+        scale = known[1] if known else 1.0
+        if abs(scale - pose.scale) > 1e-6:
+            pose.scale = scale
+            placement.save(pose, files.new_pose)
+
     def on_revert_model(self) -> None:
         """Настройките на модела в играта; прегледът се маха."""
         self.preview_timer.stop()
+        self._build_again = False
         if self._build is not None:
             self.poll_preview(wait=True)
         if model_history.default_files().has_new():
@@ -1507,6 +1669,8 @@ class MainWindow(QMainWindow):
 
     def on_back_model(self) -> str:
         """Без преглед: предишният модел в играта (и неговите настройки); с преглед: махва го."""
+        self.cfg.remember_model(self.cfg.model_live, self._live_scale())
+        self._new_file = ""
         what = model_history.default_files().back()
         if what == "restored":
             self.cfg.model_live, self.cfg.model_prev = self.cfg.model_prev, self.cfg.model_live
