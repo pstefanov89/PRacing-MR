@@ -105,10 +105,11 @@ class FovTab(QWidget):
         # 09.12 (потребителят): Quest 3 няма очи -> острата зона на foveated е в средата (таванът); наклонът я
         # сваля към волана. Наклонът важи веднага, включването - след рестарт на играта.
         # 11.12 (потребителят): „Sharp zone“ не казваше какво е: това е емулация на eye tracking
-        self.gaze_box = theme.Card("Eye tracking emulation (foveated rendering in iRacing)")
+        self.gaze_box = theme.Card("Eye tracking emulation (dynamic foveated rendering)")
         self.gaze_box.body.addWidget(theme.hint(
-            "Quest 3 has no eye tracking. The game gets a fixed gaze instead: straight ahead and a bit down to the "
-            "wheel. It renders sharp there and softer at the edges, which saves GPU."))
+            "For games with dynamic foveated rendering. Quest 3 has no eye tracking, so the sharp zone would sit in the "
+            "centre of the lenses. This gives the game a fixed gaze a bit down, where your eyes rest and where you look "
+            "while driving. The zone moves with your head, not with your eyes."))
         f = QFormLayout()
         self.gaze_box.body.addLayout(f)
         self.gaze_check = QCheckBox("Emulate eye tracking (after a game restart)")
