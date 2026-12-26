@@ -16,7 +16,7 @@ from PySide6.QtOpenGL import QOpenGLBuffer, QOpenGLShader, QOpenGLShaderProgram
 from PySide6.QtOpenGLWidgets import QOpenGLWidget
 
 from . import theme, wheel_mesh
-from .mesh_view import VIEWS, rotation, vertex_normals
+from .mesh_view import VIEWS, paint_busy, rotation, vertex_normals
 
 GL_TRIANGLES, GL_FLOAT = 0x0004, 0x1406
 GL_DEPTH_TEST, GL_BLEND, GL_CULL_FACE = 0x0B71, 0x0BE2, 0x0B44
@@ -89,6 +89,7 @@ class MeshViewGL(QOpenGLWidget):
         self.pan = QPointF(0, 0)
         self.extent = 0.17
         self.info = ""
+        self.busy = ""
         self.mesh_data: np.ndarray | None = None
         self.ghost_data: np.ndarray | None = None
         self.show_ghost = False      # 11.12: само при „Compare with the original file“
@@ -223,6 +224,7 @@ class MeshViewGL(QOpenGLWidget):
         p.setPen(QColor(235, 235, 235))
         p.drawText(10, 20, "left drag: rotate   right drag: move   wheel: zoom   double-click: driver's view")
         p.drawText(10, self.height() - 10, f"zoom {self.zoom:.1f}x" + (f"   {self.info}" if self.info else ""))
+        paint_busy(p, self.rect(), self.busy)
         p.end()
 
     # --- мишка ---

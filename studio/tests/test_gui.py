@@ -358,6 +358,43 @@ def test_wheel_view_paints(window, tmp_path):
     assert key and min(key) < img.width() // 3 and max(key) > 2 * img.width() // 3
 
 
+def test_wheel_tile_draws_the_model_once(window, tmp_path):
+    """22.12: плочката рисуваше всички триъгълници на всеки tick (цяло ядро, бавен внос). Измерено с GT Neo:
+    54 ms -> 0.2 ms на кадър. Тук: въртенето ползва същата картинка, друг модел или размер прави нова."""
+    window.model_path_edit.setText(str(ring_file(tmp_path)))
+    assert window.on_import() and window.on_apply_model()
+    v = window.wheel_view
+    v.set_angle(10)
+    v.grab()
+    first = v._image
+    v.set_angle(95)
+    v.grab()
+    assert first is not None and v._image is first
+    v.setFixedSize(v.width() + 60, v.height() + 60)
+    v.grab()
+    bigger = v._image
+    assert bigger is not first
+    window.size_spin.setValue(250)
+    assert window.on_import() and window.on_apply_model()
+    v.grab()
+    assert v._image is not bigger
+
+
+def test_new_file_says_loading_until_it_is_shown(window, tmp_path, monkeypatch):
+    """22.12 (потребителят): новият модел не се виждаше веднага и изглеждаше, че трябва смяна на страницата."""
+    from pracing_mr import gui
+    view = window.model_view.view
+    good, bad = ring_file(tmp_path), tmp_path / "broken.obj"
+    bad.write_text("not a model")
+    for f, faces in ((good, True), (bad, True)):      # счупеният файл: надписът също се маха, старият модел остава
+        monkeypatch.setattr(gui.QFileDialog, "getOpenFileName", lambda *a, f=f, **k: (str(f), ""))
+        window.on_browse_model()
+        assert "Loading" in view.busy
+        window.poll_preview(wait=True)
+        assert view.busy == "" and bool(len(view.f)) == faces
+    assert "Error" in window.mesh_info.text()
+
+
 def test_fov_tab_halves(window):
     # всяка страна е половина (до 50 %, 50 + 50 = цялото поле); 10.12: без каска
     from pracing_mr import fov
@@ -760,3 +797,60 @@ def test_about_coffee_button_opens_kofi(window, monkeypatch):
     root = Path(__file__).resolve().parents[2]
     assert "ko_fi: pracinglab" in (root / ".github" / "FUNDING.yml").read_text(encoding="utf-8")
     assert gui.KOFI in (root / "README.md").read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("version,shown", [("0.21.0-pr.21.143", True), ("0.21.0", False), ("0.21.0-beta.1", False)])
+def test_back_to_official_only_on_a_test_build(tmp_path, monkeypatch, version, shown):
+    """26.12 (потребителят): от тестова версия назад с бутон на видно място; без бета програмата Test builds го няма."""
+    import time
+    import pracing_mr.gui as gui
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    monkeypatch.setattr(gui, "__version__", version)
+    app = QApplication.instance() or QApplication([])
+    cfg = StudioSettings()
+    win = MainWindow(cfg, Engine(cfg, block=shm.SharedBlock(), api=FakeApi()), settings_path=tmp_path / "studio.json")
+    try:
+        assert win.test_build_card.isHidden() != shown
+        assert win.test_builds_button.isHidden()                     # бета програмата е изключена
+        win.on_beta_toggled(True, fetch=lambda: [])
+        assert not win.test_builds_button.isHidden()
+        win.on_beta_toggled(False, fetch=lambda: [])
+        assert win.test_builds_button.isHidden()
+        if not shown:
+            return
+        got = []
+        monkeypatch.setattr(win, "update_now", got.append)
+
+        def press(fetch):
+            win.on_back_to_official(fetch)
+            assert not win.back_button.isEnabled()                   # второ натискане не пуска второ сваляне
+            end = time.time() + 5
+            while not win.back_button.isEnabled() and time.time() < end:
+                app.processEvents()
+                time.sleep(0.01)
+            assert win.back_button.isEnabled()
+
+        def offline():
+            raise OSError("offline")
+        press(offline)
+        assert not got and "Could not reach" in win.back_note.text() and not win.back_note.isHidden()
+        press(lambda: [{"tag_name": "test-pr-9", "prerelease": True}, {"tag_name": "v0.20.0"}, {"tag_name": "v0.19.1"}])
+        assert [r.version for r in got] == ["0.20.0"] and win.back_note.isHidden()
+    finally:
+        win.close()
+        app.processEvents()
+
+
+def test_model_section_loads_the_3d_libraries_once(window, monkeypatch):
+    """26.12: библиотеките за модела се зареждат отзад при отваряне на Model, не при пускане и само веднъж."""
+    from pracing_mr import gui
+    calls = []
+    monkeypatch.setattr(gui.model_import, "preload_libs", lambda: calls.append(1) or object())
+    window.show_page("controls")
+    window.show_page("cockpit")
+    window.cockpit.open("wheel", "Position")
+    assert calls == []
+    window.cockpit.open("wheel", "Model")
+    window.cockpit.open("wheel", "Input")
+    window.cockpit.open("wheel", "Model")
+    assert calls == [1]
