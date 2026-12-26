@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import math
 import threading
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 import numpy as np
@@ -29,6 +29,7 @@ GAME_CELL_MM = 3.0      # опростяването; 10.12, скан на во�
                         # (при 1.5 мм: 245 хил. и 0.23 мм)
 MAX_DEPTH_MM = 300.0    # по-дълбокото не е волан (база, стойка)
 MAX_SAMPLES = 4_000_000
+WHEEL_MM = (200.0, 420.0)  # 23.12: толкова е истински волан; така се познава в какви единици е файлът
 
 _libs_lock = threading.Lock()
 
@@ -78,6 +79,7 @@ class ImportResult:
     scale: float                # мм за единица от файла
     depth_mm: float             # цялата дълбочина на модела във файла (след мащаба)
     source: wheel_mesh.Mesh | None = None   # 11.12: файлът в същите оси (метри): сив под модела в изгледа
+    size_mm: float | None = None    # 23.12: диаметърът, познат от файла (run_new); None = не личи
 
     def text(self) -> str:
         v = self.mesh.vertices
@@ -207,6 +209,14 @@ def place(V: np.ndarray, F: np.ndarray, opt: ImportOptions) -> tuple[np.ndarray,
     return P, s, float(-P[:, 2].min())
 
 
+def guess_size(V: np.ndarray, F: np.ndarray, opt: ImportOptions) -> float | None:
+    """Външният диаметър от самия файл (мм), ако е в мм, см или м: само едното дава размер на волан. Скан без
+    мерки и инчове: None (човекът го въвежда)."""
+    raw = opt.size_mm / place(V, F, opt)[1]
+    fits = [raw * k for k in (1.0, 10.0, 1000.0) if WHEEL_MM[0] <= raw * k <= WHEEL_MM[1]]
+    return round(fits[0], 1) if fits else None
+
+
 def surface_points(P: np.ndarray, F: np.ndarray, per_mm2: float) -> np.ndarray:
     """Точки по повърхността, равномерно: всеки триъгълник получава своя дял по площ (trimesh тегли триъгълник за
     всяка точка поотделно: 0.85 s за 2.2 млн. точки). 26.12"""
@@ -323,4 +333,11 @@ class Importer:
     def run(self, path: str | Path, opt: ImportOptions, out: str | Path) -> ImportResult:
         res = build(*self.load(path), opt)
         wheel_mesh.write_obj(res.mesh, out)
+        return res
+
+    def run_new(self, path: str | Path, opt: ImportOptions, out: str | Path) -> ImportResult:
+        """Файл, който се зарежда за пръв път: с диаметъра от него, ако личи."""
+        size = guess_size(*self.load(path), opt)
+        res = self.run(path, replace(opt, size_mm=size) if size else opt, out)
+        res.size_mm = size
         return res

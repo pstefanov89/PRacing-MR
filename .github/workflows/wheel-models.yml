@@ -1,0 +1,44 @@
+name: Wheel models
+# 22.12: моделите, споделени от Studio (pracinglab.com/api/model -> частното репо с докладите), стават PR-и към бранча
+# wheel-models. Мърдж = Studio ги показва на всички; Close = отказан (не се предлага пак).
+# Нужно: secret REPORTS_READ_TOKEN (само PRacing-MR-reports, Contents: Read-only) и Settings -> Actions -> General ->
+# "Allow GitHub Actions to create and approve pull requests". Без secret-а: нищо не прави.
+on:
+  schedule:
+    - cron: "17,47 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: wheel-models-collect
+
+jobs:
+  collect:
+    runs-on: ubuntu-latest
+    env:
+      READY: ${{ secrets.REPORTS_READ_TOKEN != '' }}
+    steps:
+      - if: env.READY != 'true'
+        run: echo "::notice::REPORTS_READ_TOKEN is not set, nothing to collect"
+      - if: env.READY == 'true'
+        uses: actions/checkout@v5
+        with:
+          ref: wheel-models
+          path: library
+          fetch-depth: 0
+      - if: env.READY == 'true'
+        uses: actions/checkout@v5
+        with:
+          repository: pstefanov89/PRacing-MR-reports
+          token: ${{ secrets.REPORTS_READ_TOKEN }}
+          path: inbox
+          sparse-checkout: models
+          persist-credentials: false
+      - if: env.READY == 'true'
+        working-directory: library
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 tools/collect.py ../inbox/models

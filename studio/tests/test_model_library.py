@@ -1,0 +1,256 @@
+"""22.12: библиотеката с модели (model_library.py, model_library_dialog.py и бутоните в Model)."""
+import base64
+import gzip
+import hashlib
+import json
+import os
+
+import numpy as np
+import pytest
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+pytest.importorskip("PySide6")
+trimesh = pytest.importorskip("trimesh")
+
+from PySide6.QtGui import QColor, QImage  # noqa: E402
+from PySide6.QtWidgets import QApplication  # noqa: E402
+
+from pracing_mr import model_history, model_library as ml, report, wheel_mesh  # noqa: E402
+from pracing_mr import model_library_dialog as dlgs  # noqa: E402
+from test_gui import window  # noqa: E402,F401
+
+
+def ring(radius=0.15):
+    t = trimesh.creation.torus(radius, 0.012, major_sections=40, minor_sections=10)
+    return wheel_mesh.Mesh(np.asarray(t.vertices) - [0, 0, 0.012], np.asarray(t.faces))
+
+
+def obj_file(path, radius=0.15):
+    wheel_mesh.write_obj(ring(radius), path)
+    return path
+
+
+def jpeg(color="red"):
+    QApplication.instance() or QApplication([])
+    img = QImage(400, 300, QImage.Format_RGB32)
+    img.fill(QColor(color))
+    return dlgs.photo_jpeg(img)
+
+
+class Site:
+    """Репото с моделите като речник път -> байтове; брои какво е искано."""
+
+    def __init__(self, tmp_path, models=(("simagic-gt-neo-a1b2c3", "Simagic", "GT Neo", 0.15),
+                                         ("moza-ks-d4e5f6", "MOZA", "KS", 0.14))):
+        self.files, self.asked, rows = {}, [], []
+        for mid, brand, model, radius in models:
+            body = ml.share_payload(obj_file(tmp_path / "src.obj", radius), jpeg(), "0.22.0", brand, model,
+                                    "With paddles")
+            gz, photo = base64.b64decode(body["obj_gz"]), base64.b64decode(body["photo_jpg"])
+            self.files[f"models/{mid}/wheel.obj.gz"], self.files[f"models/{mid}/photo.jpg"] = gz, photo
+            rows.append({"id": mid, **{k: body[k] for k in (*ml.LIMITS, "size_mm", "triangles")}, "date": "2026-12-22",
+                         "obj_sha256": hashlib.sha256(gz).hexdigest(),
+                         "photo_sha256": hashlib.sha256(photo).hexdigest()})
+        self.rows = rows
+        self.publish()
+
+    def publish(self):
+        self.files["index.json"] = json.dumps({"format": 1, "models": self.rows}).encode()
+
+    def get(self, url, limit):
+        name = url.removeprefix("x:/")
+        self.asked.append(name)
+        if name not in self.files:
+            raise ml.LibraryError("no connection to GitHub")
+        return self.files[name]
+
+
+@pytest.fixture
+def site(tmp_path):
+    return Site(tmp_path)
+
+
+@pytest.fixture
+def lib(tmp_path, site):
+    return ml.Library(tmp_path / "models", "x:", site.get)
+
+
+def test_list_download_and_offline(lib, site):
+    assert [e.title for e in lib.sync()] == ["MOZA KS", "Simagic GT Neo"]
+    e = lib.cached()[1]
+    path = lib.download(e)
+    got = wheel_mesh.read_obj(path)
+    assert e.size_mm == pytest.approx(324, abs=1.5) and len(got.faces) == e.triangles
+    assert np.abs(got.vertices - ring().vertices).max() < 1e-5          # геометрията не се променя по пътя
+    assert set(lib.installed()) == {e.id} and lib.find(path) == e.id
+    site.files.clear()                                                  # без мрежа: списъкът и моделът остават
+    with pytest.raises(ml.LibraryError):
+        lib.sync()
+    assert len(lib.cached()) == 2 and lib.obj(e.id).exists()
+    lib.remove(e.id)
+    assert not lib.installed() and len(lib.cached()) == 2
+
+
+def test_bad_rows_and_files_do_not_reach_the_layer(lib, site):
+    good = site.rows[0]
+    site.rows += [{**good, "id": "../../evil"}, {**good, "id": "a\n"}, {**good, "id": "x", "size_mm": float("inf")},
+                  {**good, "id": "no-hash", "obj_sha256": "zz"}, "text", None]
+    site.publish()
+    assert [e.id for e in lib.sync()] == ["moza-ks-d4e5f6", good["id"]]
+    e = lib.cached()[1]
+
+    def swap(obj: bytes):
+        gz = gzip.compress(obj)
+        site.files[f"models/{e.id}/wheel.obj.gz"] = gz
+        e.obj_sha256 = hashlib.sha256(gz).hexdigest()
+
+    site.files[f"models/{e.id}/wheel.obj.gz"] += b"x"                   # подменен файл: сумата не е от списъка
+    with pytest.raises(ml.LibraryError, match="not the one in the list"):
+        lib.download(e)
+    for obj, why in ((b"v 0 0 0\nv 0.3 0 0\nv 0 0.3 0\nf 1 2 9\n", "damaged"), (b"v nan 0 0\nf 1 1 1\n", "damaged"),
+                     (b"v 0 0 0\nv 30 0 0\nv 0 30 0\nf 1 2 3\n", "size of a wheel"), (b"", "empty"),
+                     (b"\0" * (ml.MAX_OBJ + 1), "too big")):
+        swap(obj)
+        with pytest.raises(ml.LibraryError, match=why):
+            lib.download(e)
+    assert not lib.installed()
+
+
+def test_payload_is_public_so_nothing_personal(tmp_path):
+    src = obj_file(tmp_path / "w.obj")
+    body = ml.share_payload(src, jpeg(), "0.22.0", " Simagic ", "GT\nNeo", "a  b\nc\x07", "")
+    assert set(body) == {"version", "brand", "model", "description", "author", "email", "license", "size_mm",
+                         "triangles", "obj_gz", "photo_jpg"}                          # без номера на инсталацията
+    assert (body["brand"], body["model"], body["description"]) == ("Simagic", "GT Neo", "a b\nc")
+    ml.check_obj(ml.gunzip(base64.b64decode(body["obj_gz"])))
+    assert ml.share_payload(src, jpeg(), "0.22.0", "a", "b", email=" me@example.com ")["email"] == "me@example.com"
+    with pytest.raises(ml.LibraryError, match="e-mail"):
+        ml.share_payload(src, jpeg(), "0.22.0", "a", "b", email="me at example")
+    assert "email" not in ml.Entry.__dataclass_fields__                  # в списъка няма къде да се появи
+    for args in (("", "x"), ("x", " ")):
+        with pytest.raises(ml.LibraryError, match="brand and the model"):
+            ml.share_payload(src, jpeg(), "0.22.0", *args)
+
+
+def test_phone_photo_loses_its_place_and_is_turned(tmp_path):
+    QApplication.instance() or QApplication([])
+    img = QImage(3000, 2000, QImage.Format_RGB32)
+    img.fill(QColor("blue"))
+    p = tmp_path / "phone.jpg"
+    img.save(str(p), "JPG")
+    raw = p.read_bytes()
+    # EXIF: завъртяна (Orientation 6) и име на място в него
+    tiff = b"MM\0*\0\0\0\x08\0\x02\x01\x0e\0\x02\0\0\0\x0c\0\0\0&\x01\x12\0\x03\0\0\0\x01\0\x06\0\0\0\0\0\0SofiaCenter\0"
+    exif = b"Exif\0\0" + tiff
+    p.write_bytes(raw[:2] + b"\xff\xe1" + (len(exif) + 2).to_bytes(2, "big") + exif + raw[2:])
+    out = dlgs.photo_jpeg(dlgs.load_photo(p))
+    assert b"Exif" not in out and b"Sofia" not in out and len(out) <= ml.MAX_PHOTO
+    small = QImage.fromData(out)
+    assert (small.width(), small.height()) == (600, 900)
+
+
+def test_dialog_search_download_load(lib):
+    QApplication.instance() or QApplication([])
+    d = dlgs.LibraryDialog(None, lib)
+    d.jobs.wait()
+    assert d.list.count() == 2 and "2 shared models" in d.status.text()
+    assert not d.list.item(0).icon().isNull()                           # снимките идват сами
+    d.search.setText("neo simagic")
+    assert d.list.count() == 1 and d.main_button.text() == "Download"
+    asked = []
+    d.load_requested.connect(asked.append)
+    d.on_main()
+    d.jobs.wait()
+    assert not asked and d.main_button.text() == "Load"                 # свалянето само не сменя нищо
+    d.on_main()
+    assert asked == ["simagic-gt-neo-a1b2c3"]
+
+
+def test_dialog_shows_strangers_text_as_text(lib, site):
+    QApplication.instance() or QApplication([])
+    site.rows[0].update(model="<b>x</b>", description='<img src="file:///c:/x">')
+    site.publish()
+    d = dlgs.LibraryDialog(None, lib)
+    d.jobs.wait()
+    d.search.setText("<b>")
+    from PySide6.QtCore import Qt
+    assert d.title.text() == "Simagic <b>x</b>"
+    assert all(w.textFormat() == Qt.PlainText for w in (d.title, d.facts, d.description, d.status))
+
+
+def test_dialog_new_version_and_offline(lib, site, tmp_path):
+    QApplication.instance() or QApplication([])
+    lib.sync()
+    lib.download(lib.cached()[0])
+    other = Site(tmp_path, (("moza-ks-d4e5f6", "MOZA", "KS", 0.16),))
+    site.files.update({k: v for k, v in other.files.items() if k != "index.json"})
+    site.rows[1] = other.rows[0]
+    site.publish()
+    d = dlgs.LibraryDialog(None, lib, current="moza-ks-d4e5f6")
+    d.jobs.wait()
+    assert d.selected_id() == "moza-ks-d4e5f6" and d.main_button.text() == "Download"
+    d.on_main()
+    d.jobs.wait()
+    assert d.main_button.text() == "Load" and d.main_button.isEnabled()
+    site.files.pop("index.json")
+    d.sync()
+    d.jobs.wait()
+    assert "Showing the last one" in d.status.text() and d.list.count() == 2
+
+
+def test_load_keeps_my_own_model(window, lib):  # noqa: F811
+    files = model_history.default_files()
+    obj_file(files.obj, 0.13)
+    mine = files.obj.read_bytes()
+    for e in lib.sync():
+        lib.download(e)
+    for mid in ("simagic-gt-neo-a1b2c3", "moza-ks-d4e5f6"):             # два поред: Previous пази само един
+        assert window.load_library_model(lib, mid)
+        assert files.has_new() and window.save_model_button.isEnabled()
+        assert window.on_save_model()
+        assert files.obj.read_bytes() == lib.obj(mid).read_bytes()      # точно той, без нов внос
+        assert not window.model_dirty()
+    own = [e for e in lib.installed().values() if e.mine]
+    assert len(own) == 1 and lib.obj(own[0].id).read_bytes() == mine and lib.photo(own[0])
+    assert window.load_library_model(lib, own[0].id) and window.on_save_model()
+    assert files.obj.read_bytes() == mine
+
+
+def test_share_needs_a_model_in_the_game(window):  # noqa: F811
+    assert window.on_share_model() is None and "No model to share" in window.model_state.text()
+    files = model_history.default_files()
+    obj_file(files.obj)
+    obj_file(files.new_obj, 0.14)
+    assert window.on_share_model() is None and "Save the preview" in window.model_state.text()
+
+
+def test_share_dialog(tmp_path):
+    QApplication.instance() or QApplication([])
+    sent, fail = [], [True]
+
+    def send(body, on_progress):
+        on_progress(1, 2)
+        if fail:
+            fail.pop()
+            raise report.ReportError("no connection to pracinglab.com")
+        sent.append(body)
+        return {"ok": True}
+    d = dlgs.ShareDialog(None, obj_file(tmp_path / "wheel.obj"), "0.22.0", send)
+    assert d.jpeg.startswith(b"\xff\xd8\xff") and not d.send_button.isEnabled()    # картинка на модела; без съгласие - не
+    d.rights.setChecked(True)
+    d.on_send()
+    assert "brand" in d.status.text() and not sent
+    d.brand.setEditText("Simagic")
+    d.model.setText("GT Neo")
+    d.author.setText("Ivan")
+    d.email.setText("ivan@example.com")
+    (tmp_path / "bad.jpg").write_bytes(b"not a photo")
+    d.on_photo(str(tmp_path / "bad.jpg"))
+    assert "cannot be opened" in d.status.text()
+    d.on_send()
+    d.jobs.wait()
+    assert "Not sent: no connection" in d.status.text() and d.send_button.isEnabled()
+    d.on_send()
+    d.jobs.wait()
+    assert (sent[0]["author"], sent[0]["email"]) == ("Ivan", "ivan@example.com")
+    assert sent[0]["brand"] == "Simagic" and "thank you" in d.status.text() and d.send_button.isHidden()
