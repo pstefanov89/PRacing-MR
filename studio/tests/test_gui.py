@@ -342,6 +342,43 @@ def test_wheel_view_paints(window, tmp_path):
     assert key and min(key) < img.width() // 3 and max(key) > 2 * img.width() // 3
 
 
+def test_wheel_tile_draws_the_model_once(window, tmp_path):
+    """22.12: плочката рисуваше всички триъгълници на всеки tick (цяло ядро, бавен внос). Измерено с GT Neo:
+    54 ms -> 0.2 ms на кадър. Тук: въртенето ползва същата картинка, друг модел или размер прави нова."""
+    window.model_path_edit.setText(str(ring_file(tmp_path)))
+    assert window.on_import() and window.on_apply_model()
+    v = window.wheel_view
+    v.set_angle(10)
+    v.grab()
+    first = v._image
+    v.set_angle(95)
+    v.grab()
+    assert first is not None and v._image is first
+    v.setFixedSize(v.width() + 60, v.height() + 60)
+    v.grab()
+    bigger = v._image
+    assert bigger is not first
+    window.size_spin.setValue(250)
+    assert window.on_import() and window.on_apply_model()
+    v.grab()
+    assert v._image is not bigger
+
+
+def test_new_file_says_loading_until_it_is_shown(window, tmp_path, monkeypatch):
+    """22.12 (потребителят): новият модел не се виждаше веднага и изглеждаше, че трябва смяна на страницата."""
+    from pracing_mr import gui
+    view = window.model_view.view
+    good, bad = ring_file(tmp_path), tmp_path / "broken.obj"
+    bad.write_text("not a model")
+    for f, faces in ((good, True), (bad, True)):      # счупеният файл: надписът също се маха, старият модел остава
+        monkeypatch.setattr(gui.QFileDialog, "getOpenFileName", lambda *a, f=f, **k: (str(f), ""))
+        window.on_browse_model()
+        assert "Loading" in view.busy
+        window.poll_preview(wait=True)
+        assert view.busy == "" and bool(len(view.f)) == faces
+    assert "Error" in window.mesh_info.text()
+
+
 def test_fov_tab_halves(window):
     # всяка страна е половина (до 50 %, 50 + 50 = цялото поле); 10.12: без каска
     from pracing_mr import fov
@@ -786,3 +823,18 @@ def test_back_to_official_only_on_a_test_build(tmp_path, monkeypatch, version, s
     finally:
         win.close()
         app.processEvents()
+
+
+def test_model_section_loads_the_3d_libraries_once(window, monkeypatch):
+    """26.12: библиотеките за модела се зареждат отзад при отваряне на Model, не при пускане и само веднъж."""
+    from pracing_mr import gui
+    calls = []
+    monkeypatch.setattr(gui.model_import, "preload_libs", lambda: calls.append(1) or object())
+    window.show_page("controls")
+    window.show_page("cockpit")
+    window.cockpit.open("wheel", "Position")
+    assert calls == []
+    window.cockpit.open("wheel", "Model")
+    window.cockpit.open("wheel", "Input")
+    window.cockpit.open("wheel", "Model")
+    assert calls == [1]

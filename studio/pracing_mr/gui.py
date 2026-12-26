@@ -14,7 +14,7 @@ from pathlib import Path
 
 import numpy as np
 from PySide6.QtCore import QEvent, QObject, QPointF, QSize, Qt, QTimer, QUrl
-from PySide6.QtGui import QColor, QDesktopServices, QPainter, QPen, QPolygonF
+from PySide6.QtGui import QColor, QDesktopServices, QPainter, QPen, QPixmap, QPolygonF
 from PySide6.QtWidgets import (QAbstractSpinBox, QApplication, QButtonGroup, QCheckBox, QColorDialog, QComboBox,
                                QDoubleSpinBox, QFileDialog, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit,
                                QMainWindow, QProgressBar, QProgressDialog, QPushButton, QScrollArea, QSlider, QSpinBox, QStackedWidget,
@@ -93,31 +93,56 @@ class WheelView(QWidget):
         self.angle = 0.0
         self.extent = 160.0  # мм от центъра до най-далечната точка
         self.background = theme.PANEL
+        # 22.12: силуетът се рисува веднъж в картинка и после само се върти. Преди: всички триъгълници (37 000 при
+        # GT Neo, 53 ms) на всеки tick, и заради заетия GIL новият модел се строеше 22-31 s вместо 3-5 s
+        self._image: QPixmap | None = None
+        self._image_key = None
 
     def set_mesh(self, mesh: wheel_mesh.Mesh | None) -> None:
         self.polys = front_polygons(mesh) if mesh is not None else []
         if self.polys:
             # радиусът (не най-голямата координата): завъртяният модел трябва да се събира при всеки ъгъл
             self.extent = float(max(np.linalg.norm(np.vstack(self.polys), axis=1).max(), 1.0))
+        self._image = None
         self.update()
 
     def set_angle(self, deg: float) -> None:
-        self.angle = deg
-        self.update()
+        if deg != self.angle:
+            self.angle = deg
+            self.update()
+
+    def silhouette(self, scale: float) -> QPixmap:
+        """Моделът при ъгъл 0 на прозрачен фон (центърът му = оста); нов само при друг модел, размер или екран."""
+        ratio = self.devicePixelRatioF()
+        key = (scale, ratio)
+        if self._image is None or self._image_key != key:
+            half = int(self.extent * scale) + 2
+            img = QPixmap(round(2 * half * ratio), round(2 * half * ratio))
+            img.setDevicePixelRatio(ratio)
+            img.fill(Qt.transparent)
+            p = QPainter(img)
+            # без сглаждане: иначе между съседните триъгълници личат тънки линии
+            p.translate(half, half)
+            p.setPen(Qt.NoPen)
+            p.setBrush(KEY_COLOR)
+            for tri in self.polys:
+                p.drawPolygon(QPolygonF([QPointF(x * scale, -y * scale) for x, y in tri]))
+            p.end()
+            self._image, self._image_key = img, key
+        return self._image
 
     def paintEvent(self, _event):
         p = QPainter(self)
-        # без сглаждане: иначе между съседните триъгълници личат тънки линии
         p.fillRect(self.rect(), QColor(self.background))
         top = 30                    # 11.12: място за надписа с ъгъла (иначе го застъпва, когато е нисък)
         scale = 0.45 * min(self.width(), self.height() - top) / self.extent
         p.translate(self.width() / 2, top + (self.height() - top) / 2)
         p.rotate(self.angle)  # + = по часовниковата стрелка, както вижда пилотът
-        p.setPen(Qt.NoPen)
-        p.setBrush(KEY_COLOR)
         if self.polys:
-            for tri in self.polys:
-                p.drawPolygon(QPolygonF([QPointF(x * scale, -y * scale) for x, y in tri]))
+            img = self.silhouette(scale)
+            half = img.deviceIndependentSize().width() / 2
+            p.setRenderHint(QPainter.SmoothPixmapTransform)
+            p.drawPixmap(QPointF(-half, -half), img)
         else:
             p.setPen(QPen(KEY_COLOR, 12))
             p.setBrush(Qt.NoBrush)
@@ -643,6 +668,9 @@ class MainWindow(QMainWindow):
                   "hands": ObjectPanel(OBJECTS[1], self._build_hands_tab())}
         for obj in OBJECTS[2:]:
             panels[obj.key] = soon_panel(obj)
+        # 26.12: първият модел след пускане чакаше библиотеките ~9 s. Чак при „Model“: заемат ~110 MB
+        self._model_libs = None
+        panels["wheel"].stack.currentChanged.connect(self._preload_model_libs)
         self.cockpit = CockpitPage(panels, {"wheel": self.wheel_view})
         tiles = self.cockpit.tiles
         # превключвателят на плочката = „Show ... in the game“ (двупосочно; toggled идва само при промяна)
@@ -650,6 +678,10 @@ class MainWindow(QMainWindow):
             tile.switch.toggled.connect(check.setChecked)
             check.toggled.connect(tile.switch.setChecked)
         return self.cockpit
+
+    def _preload_model_libs(self, *_args) -> None:
+        if self._model_libs is None and self.cockpit.panels["wheel"].current_section() == "Model":
+            self._model_libs = model_import.preload_libs()
 
     def refresh_tiles(self) -> None:
         """Кратко състояние под всяка плочка; оранжево, когато нещо липсва."""
@@ -1259,6 +1291,7 @@ class MainWindow(QMainWindow):
             if not path:
                 return False
         try:
+            model_import.load_libs()
             import trimesh
             mesh = wheel_mesh.read_obj(src)
             trimesh.Trimesh(mesh.vertices * 1000.0, mesh.faces, process=False).export(path)
@@ -1275,6 +1308,8 @@ class MainWindow(QMainWindow):
             self.model_path_edit.setText(path)
             self.on_model_option()
             self.start_preview()        # нов файл: веднага
+            if self._build is not None:
+                self.model_view.set_busy("Loading the new model...")
 
     def model_settings_from_widgets(self) -> settings.ModelSettings:
         return settings.ModelSettings(
@@ -1362,6 +1397,7 @@ class MainWindow(QMainWindow):
         try:
             res = fut.result()
         except Exception as e:  # noqa: BLE001 - грешката отива при потребителя, Studio не пада
+            self.model_view.set_busy("")
             self.mesh_info.setText(f"Error: {e}")
             self._model_state("", theme.MUTED)
             self.refresh_model_buttons()
@@ -1373,6 +1409,8 @@ class MainWindow(QMainWindow):
             self._build_again = False
             if self.model_settings_from_widgets() != m:
                 self.start_preview()
+        if self._build is None:
+            self.model_view.set_busy("")
         return True
 
     def on_import(self) -> bool:

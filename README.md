@@ -30,8 +30,8 @@ Download and news: **[pracinglab.com/en/pracing-mr](https://pracinglab.com/en/pr
 - **Recenter like in the game:** sit, press Recenter, and the game's cockpit lines up with your wheel again. Put it
   on the same wheel button you use to recenter the game. When Virtual Desktop resets the view (holding the Meta
   button, or headset off and on), the wheel stays on the real one in your room.
-- **Image and performance:** crop the game's field of view to save GPU (in Studio or in the overlay's View tab); in iRacing, move the sharp zone of foveated
-  rendering a bit down, where you really look while driving (nobody looks dead ahead; the headset has no eye
+- **Image and performance:** crop the game's field of view to save GPU (in Studio or in the overlay's View tab); in games with dynamic foveated rendering, move the sharp zone
+  a bit down, where you really look while driving (nobody looks dead ahead; the headset has no eye
   tracking, so the game gets a fixed gaze, not a moving one); set antialiasing for the wheel and hands.
 - **Controls:** every action on a keyboard key or a button on your wheel or button box.
 
