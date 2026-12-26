@@ -187,3 +187,17 @@ def test_result_has_the_file_in_the_same_axes():
     src = np.hypot(*r.source.vertices[:, :2].T).max() * 2000
     out = np.hypot(*r.mesh.vertices[:, :2].T).max() * 2000
     assert src == pytest.approx(330, abs=1) and out == pytest.approx(338, abs=1.5)
+
+
+def test_surface_points_lie_on_the_triangles_and_follow_the_area():
+    """26.12: собственото разпръскване на точки (вместо trimesh): по площта и само в триъгълниците."""
+    P = np.array([[0, 0, 0], [30, 0, 0], [0, 30, 0], [100, 0, 5], [110, 0, 5], [100, 10, 5]], float)
+    F = np.array([[0, 1, 2], [3, 4, 5], [0, 0, 1]])           # 450 mm2, 50 mm2 и един без площ
+    pts = mi.surface_points(P, F, 100.0)
+    assert len(pts) == 50000
+    big = pts[pts[:, 0] < 50]
+    small = pts[pts[:, 0] >= 50]
+    assert abs(len(big) / len(pts) - 0.9) < 0.001
+    assert np.allclose(big[:, 2], 0) and np.allclose(small[:, 2], 5)
+    assert (big[:, :2] >= -1e-4).all() and (big[:, 0] + big[:, 1] <= 30 + 1e-3).all()
+    assert np.allclose(big.mean(axis=0), [10, 10, 0], atol=0.1)      # равномерно: центърът на триъгълника
