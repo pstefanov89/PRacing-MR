@@ -1,13 +1,14 @@
 name: Release
-# Версия при мърджнат PR в main (или на ръка: Actions -> Release -> Run workflow). 24.12: номерът се избира тук, не в
+# 26.12 (потребителят): версия се пуска само на ръка: Actions -> Release -> Run workflow (от main). Мърджнатите PR-и се
+# събират в main и излизат заедно в една версия; мърджът сам не пуска нищо. 24.12: номерът се избира тук, не в
 # PR-а: последната пусната версия + най-голямата стъпка от новите файлове в changes/ (packaging/next_version.py).
 # Няма нови файлове = нищо не се публикува. Билдът си записва номера в своето копие; в main не се пише нищо.
 # 11.12: на всеки отворен PR се билдва същото (exe, инсталация, zip) без публикуване: грешка в билда се вижда преди merge.
 # 10.12: Studio се компилира с Nuitka (packaging/build_studio.ps1): инсталация (Inno Setup) + портабъл zip + слоят
 # отделно (XR_APILAYER_PRACINGLAB.dll).
 # 12.12: подпис през SignPath Foundation (docs/SIGNING.md). Изключен, докато в Settings -> Secrets and variables ->
-# Actions няма променлива SIGNPATH_ORGANIZATION_ID и secret SIGNPATH_API_TOKEN. Само при публикуване (merge с нова
-# версия): всяко подписване се одобрява на ръка в SignPath. Два пъти: exe + DLL (преди да влязат в инсталатора и
+# Actions няма променлива SIGNPATH_ORGANIZATION_ID и secret SIGNPATH_API_TOKEN. Само при публикуване
+# (на ръка): всяко подписване се одобрява на ръка в SignPath. Два пъти: exe + DLL (преди да влязат в инсталатора и
 # zip-а), после инсталаторът.
 # 24.12 (потребителят: „да избирам PR-ите от Studio, без номера на ръка“): всеки отворен PR от това репо с файл в changes/
 # има тестова версия: pre-release с таг test-pr-<номер>, подменя се при всеки нов commit и се трие, щом PR-ът се затвори.
@@ -20,11 +21,11 @@ on:
     branches: [main]
   workflow_dispatch:
 
-# 24.12: версиите излизат една по една (обща опашка за мърджнатите): следващата чака тага на предишната, иначе два бързи
+# 24.12: версиите излизат една по една (обща опашка): следващата чака тага на предишната, иначе два бързи
 # merge-а щяха да вземат един и същ номер. GitHub пази само последния чакащ: той съдържа и промените на пропуснатите.
 # Затворен без merge PR не влиза в опашката (щеше да изхвърли чакаща версия).
 concurrency:
-  group: ${{ (github.event.pull_request.merged == true || github.event_name == 'workflow_dispatch') && 'release-main' || format('release-pr-{0}', github.event.pull_request.number) }}
+  group: ${{ github.event_name == 'workflow_dispatch' && 'release-main' || format('release-pr-{0}', github.event.pull_request.number) }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' && github.event.action != 'closed' }}
 
 permissions:
@@ -33,8 +34,8 @@ permissions:
 
 jobs:
   version:
-    # затворен без merge: нищо
-    if: github.event_name == 'workflow_dispatch' || github.event.action != 'closed' || github.event.pull_request.merged == true
+    # затворен или мърджнат PR: нищо (само remove-test-build); на ръка: само от main
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' || github.event_name == 'pull_request' && github.event.action != 'closed'
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.v.outputs.version }}
@@ -54,14 +55,13 @@ jobs:
           gh release delete "test-pr-${{ github.event.pull_request.number }}" --cleanup-tag --yes || echo "No test build."
       - uses: actions/checkout@v5
         with:
-          # 24.12: merge_commit_sha only after the merge: for an open PR the event still has the merge of the previous
-          # push (the build was one commit behind); github.sha is the current one
-          ref: ${{ github.event.pull_request.merged == true && github.event.pull_request.merge_commit_sha || github.sha }}
+          # 24.12: not the event's merge_commit_sha: for an open PR it is the merge of the previous push (the build was
+          # one commit behind); github.sha is the current one
+          ref: ${{ github.sha }}
           fetch-depth: 0
       - id: v
         env:
           EVENT: ${{ github.event_name }}
-          ACTION: ${{ github.event.action }}
           PR: ${{ github.event.pull_request.number }}
           # a pull request from a fork has no right to publish anything
           OURS: ${{ github.event.pull_request.head.repo.full_name == github.repository }}
@@ -73,11 +73,11 @@ jobs:
           V=$(sed -n 's/^version=//p' plan.txt)
           N=$(sed -n 's/^changes=//p' plan.txt)
           echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
-          if [ "$EVENT" = "pull_request" ] && [ "$ACTION" != "closed" ]; then
+          if [ "$EVENT" = "pull_request" ]; then
             echo "publish=false" >> "$GITHUB_OUTPUT"
-            echo "Open PR: build only, no release. If it were merged now: $V."
+            echo "Open PR: build only, no release. In the next version: $V."
             if [ "$N" = "0" ] && ! git diff --quiet HEAD^1 HEAD -- studio/pracing_mr layer/src layer/include; then
-              echo "::warning::This changes the program but adds no file in changes/: after the merge nothing is released (changes/README.md)"
+              echo "::warning::This changes the program but adds no file in changes/: it alone makes no new version and nobody is told about it (changes/README.md)"
             fi
             if [ "$N" != "0" ] && [ "$OURS" = "true" ]; then
               # 0.20.0-pr.21.143: PR 21, build 143; Studio puts it before 0.20.0
@@ -86,15 +86,16 @@ jobs:
             fi
           elif [ "$N" = "0" ]; then
             echo "publish=false" >> "$GITHUB_OUTPUT"
-            echo "No new files in changes/ since the last release: nothing to publish."
+            echo "::warning::No new files in changes/ since the last release: nothing to publish."
           else
             echo "publish=true" >> "$GITHUB_OUTPUT"
+            echo "PRacing MR $V, with $N changes since the last version" >> "$GITHUB_STEP_SUMMARY"
           fi
           echo "test=$TEST" >> "$GITHUB_OUTPUT"
 
   windows:
     needs: version
-    # отворен PR: проверка на билда; merge/на ръка: само ако версията е нова
+    # отворен PR: проверка на билда; на ръка: само ако има нещо ново
     if: needs.version.outputs.publish == 'true' || github.event.action != 'closed' && github.event_name == 'pull_request'
     runs-on: windows-latest
     env:

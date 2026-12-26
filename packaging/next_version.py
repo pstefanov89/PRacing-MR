@@ -1,4 +1,5 @@
-"""24.12: the version is chosen when a pull request is merged, not when it is written (.github/workflows/release.yml).
+"""24.12: the version is chosen when it is released, not when a pull request is written (.github/workflows/release.yml).
+26.12: released by hand (Actions -> Release -> Run workflow); all pull requests merged until then go out together.
 
 Before: every open pull request had its own number in VERSION. Merged in another order, a lower number came out after a
 higher one, and Studio never offered it. Now a pull request only adds changes/<name>.md (see changes/README.md): what

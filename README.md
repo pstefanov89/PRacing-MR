@@ -144,9 +144,9 @@ game. If you change the shared memory layout in
 Build the Windows app with `packaging\build_studio.ps1` (details in [docs/STUDIO.md](docs/STUDIO.md)).
 
 **Versions:** a pull request does not carry a version number, so pull requests can be merged in any order. It adds one
-small file in [changes/](changes/README.md): `feature` or `fix`, and a few lines for the people who use it. When it is
-merged, the release takes the last released version, picks the next one and builds it; Studio shows the lines before it
-updates. No file: nothing is released. `VERSION`, `__version__` and [CHANGELOG.md](CHANGELOG.md) in the repository are
+small file in [changes/](changes/README.md): `feature` or `fix`, and a few lines for the people who use it. Merging
+releases nothing. A new version is made by hand (*Actions → Release → Run workflow*): it has everything merged since the
+last one, and takes the next number. Studio shows the lines before it updates. No new files: nothing is released. `VERSION`, `__version__` and [CHANGELOG.md](CHANGELOG.md) in the repository are
 not raised by hand: the build fills them in (`packaging/next_version.py`), so Studio run from source shows an older
 number.
 

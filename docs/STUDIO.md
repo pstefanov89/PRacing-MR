@@ -182,8 +182,8 @@ PRacingXR“** най-горе в Studio: копира DLL-а в `%LOCALAPPDATA%
   Подписът: `docs/SIGNING.md`.
 - В exe-то „Инжектирай“ взима слоя от папката `layer` до него; администраторската част е `PRacingStudio.exe
   --layer-install ...`. Настройките и при портабъл, и при инсталация са в `%LOCALAPPDATA%\PRacing-MR` (там ги чете слоят).
-- Релийз: `.github/workflows/release.yml`: при мърджнат PR в main с нов файл
-  в `changes/` (или Run workflow): номерът се избира тогава (`packaging/next_version.py`, `changes/README.md`), тестове, билд, инсталация, zip и слоят отделно в GitHub Release.
+- Релийз: `.github/workflows/release.yml`, само на ръка (Actions → Release → Run workflow), с всичко мърджнато в main
+  от последния насам: номерът се избира тогава (`packaging/next_version.py`, `changes/README.md`), тестове, билд, инсталация, zip и слоят отделно в GitHub Release.
 - Studio (само exe-то) проверява при старт за по-нов релийз: зелен бутон „Нова версия X“ горе, отваря страницата.
 - Nuitka трябва да е 4.4 или по-нова: с 2.8.9 exe-то падаше без съобщение още на `import numpy` (0xC0000409).
 - Ако exe-то пада при старт: билд с `-Console` (вижда се грешката на Python) и/или `PRACING_TRACE=<файл>`
