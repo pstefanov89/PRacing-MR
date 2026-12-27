@@ -3,13 +3,14 @@ from __future__ import annotations
 
 import threading
 
-from PySide6.QtCore import QBuffer, QByteArray, QIODevice, QSize, Qt, QTimer, Signal
+from PySide6.QtCore import QBuffer, QByteArray, QIODevice, QPoint, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QIcon, QImage, QImageReader, QPainter, QPixmap
-from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QFileDialog, QHBoxLayout, QLabel, QLineEdit, QListWidget,
-                               QListWidgetItem, QMessageBox, QProgressBar, QTextEdit, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QFileDialog, QHBoxLayout, QLabel, QLineEdit,
+                               QListWidget, QListWidgetItem, QMenu, QMessageBox, QProgressBar, QTextEdit, QVBoxLayout, QWidget)
 
 from . import model_library as ml
 from . import report, theme, wheel_mesh
+from .model_import import EXTENSIONS, load_libs
 
 FIELDS = (f"QListWidget, QTextEdit {{ background: {theme.PANEL}; border: 1px solid {theme.LINE}; border-radius: 8px; "
           f"padding: 4px; }} QListWidget::item {{ border-radius: 6px; }} QListWidget::item:selected {{ background: "
@@ -109,13 +110,16 @@ def render_photo(obj_path) -> bytes:
     view.hud = False
     view.resize(720, 540)
     view.set_mesh(mesh)
-    view.yaw, view.pitch, view.zoom = -25.0, 15.0, 1.3
+    view.yaw, view.pitch = -25.0, 15.0
+    view.fit()      # 27.12 (потребителят): с твърдо приближение 1.3 кръглият волан излизаше отрязан горе и долу
     return photo_jpeg(view.grab().toImage())
 
 
 class LibraryDialog(QDialog):
     load_requested = Signal(str)     # id: кой модел от компютъра да се зареди
     share_requested = Signal(str)    # 27.12: кой мой модел да се сподели
+    file_requested = Signal(str)     # път до мой 3D файл
+    removed = Signal(str)            # SHA-256 на изтрития файл
 
     def __init__(self, parent, library: ml.Library, current: str = "", sync: bool = True):
         super().__init__(parent)
@@ -129,19 +133,30 @@ class LibraryDialog(QDialog):
         self.entries: dict[str, ml.Entry] = {}
         self._asked: set[str] = set()       # снимки, които вече са искани
         self._busy = ""                     # id, който се сваля
+        self._syncing = 0                   # номерът на синхронизирането, което върви (0 = няма)
+        self._syncs = 0
+        self._icons: dict[str, QIcon] = {}
 
         lay = QVBoxLayout(self)
         lay.setSpacing(10)
         top = QHBoxLayout()
+        self.file_button = theme.button("Open a file...")        # 27.12 (потребителят): и файлът се избира тук
+        self.file_button.setToolTip("Your own 3D model: " + ", ".join(x[1:].upper() for x in EXTENSIONS))
+        self.file_button.setAutoDefault(False)
+        self.file_button.clicked.connect(lambda: self.on_file())
         self.search = QLineEdit(placeholderText="Search")
         self.search.textChanged.connect(self.fill)
         self.brand = QComboBox()
         self.brand.currentIndexChanged.connect(self.fill)
         self.only_local = QCheckBox("On this PC")
         self.only_local.toggled.connect(self.fill)
-        self.refresh_button = theme.button("Refresh")
+        # 27.12 (потребителят): Sync с отказ; тегли само списъка, снимките идват за редовете, които се виждат
+        self.refresh_button = theme.button("Sync")
+        self.refresh_button.setToolTip("Gets the list of the models shared by other people. Studio also does it each time "
+                                       "this window opens. A model is downloaded only when you choose it.")
         self.refresh_button.setAutoDefault(False)
-        self.refresh_button.clicked.connect(self.sync)
+        self.refresh_button.clicked.connect(lambda: self.cancel_sync() if self._syncing else self.sync())
+        top.addWidget(self.file_button)
         top.addWidget(self.search, 1)
         top.addWidget(self.brand)
         top.addWidget(self.only_local)
@@ -153,6 +168,10 @@ class LibraryDialog(QDialog):
         self.list = QListWidget()
         self.list.setIconSize(QSize(96, 72))
         self.list.currentItemChanged.connect(lambda *_: self.show_entry())
+        self.list.itemDoubleClicked.connect(self.on_double)
+        self.list.verticalScrollBar().valueChanged.connect(lambda _v: self.load_visible())
+        self.list.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.list.customContextMenuRequested.connect(self.on_menu)
         mid.addWidget(self.list, 5)
         side = QWidget()
         s = QVBoxLayout(side)
@@ -166,9 +185,18 @@ class LibraryDialog(QDialog):
         self.main_button = theme.button("Download", "accent")
         self.main_button.setAutoDefault(False)
         self.main_button.clicked.connect(self.on_main)
-        self.remove_button = theme.button("Remove from this PC", "ghost")
-        self.remove_button.setAutoDefault(False)
+        # 27.12 (потребителят): и Export е тук (беше на страницата), за избрания модел
+        self.export_button = theme.button("Export...")
+        self.export_button.setToolTip("Saves this model as a 3D file, in millimetres.")
+        self.export_button.setAutoDefault(False)
+        self.export_button.clicked.connect(lambda: self.on_export())
+        # 27.12 (потребителят): марка, модел, бележка и изтриване, тук и с десен бутон в списъка
+        self.edit_button = theme.button("Edit...")
+        self.edit_button.clicked.connect(self.on_edit)
+        self.remove_button = theme.button("Delete...")
         self.remove_button.clicked.connect(self.on_remove)
+        for b in (self.edit_button, self.remove_button):
+            b.setAutoDefault(False)
         self.share_button = theme.button("Share...")
         self.share_button.setAutoDefault(False)
         self.share_button.clicked.connect(self.on_share)
@@ -176,8 +204,14 @@ class LibraryDialog(QDialog):
             s.addWidget(w)
         s.addStretch(1)
         s.addWidget(self.main_button)
-        s.addWidget(self.share_button)
-        s.addWidget(self.remove_button)
+        row = QHBoxLayout()
+        for b in (self.share_button, self.export_button):
+            row.addWidget(b, 1)
+        s.addLayout(row)
+        row = QHBoxLayout()
+        for b in (self.edit_button, self.remove_button):
+            row.addWidget(b, 1)
+        s.addLayout(row)
         mid.addWidget(side, 4)
         lay.addLayout(mid, 1)
         self.status = theme.hint("")
@@ -190,19 +224,29 @@ class LibraryDialog(QDialog):
 
     # --- списъкът ---
     def sync(self) -> None:
-        self.refresh_button.setEnabled(False)
-        self.status.setText("Getting the list...")
-        self.jobs.run(self.lib.sync, self._synced)
+        self._syncs += 1
+        n = self._syncing = self._syncs
+        self.refresh_button.setText("Cancel")
+        self.status.setText("Getting the list of shared models...")
+        self.jobs.run(self.lib.sync, lambda found, error: self._synced(found, error) if n == self._syncing else None)
+
+    def cancel_sync(self) -> None:
+        """Нишката си свършва сама (най-много TIMEOUT_S); резултатът ѝ вече не се чака."""
+        self._syncing = 0
+        self.refresh_button.setText("Sync")
+        self.status.setText("Cancelled." + (" Showing the last list." if self.online else ""))
 
     def _synced(self, found, error) -> None:
-        self.refresh_button.setEnabled(True)
+        self._syncing = 0
+        self.refresh_button.setText("Sync")
         if error:
             self.status.setText(f"The list is not refreshed: {error}." +
                                 (" Showing the last one." if self.online else ""))
             return
         self._asked.clear()
         self.reload(found)
-        self.status.setText(f"{len(found)} shared model{'' if len(found) == 1 else 's'}.")
+        self.status.setText(f"{len(found)} shared model{'' if len(found) == 1 else 's'}." if found
+                            else "Nobody has shared a model yet. Yours can be the first: Share...")
 
     def reload(self, online=None) -> None:
         if online is not None:
@@ -237,41 +281,77 @@ class LibraryDialog(QDialog):
         brand = self.brand.currentText() if self.brand.currentIndex() > 0 else ""
         self.list.blockSignals(True)
         self.list.clear()
-        for e in sorted(self.entries.values(), key=lambda e: (e.id not in self.local, e.title.lower())):
-            hay = f"{e.title} {e.description} {e.author}".lower()
+        # 27.12 (потребителят): „ще има повече от един за марка и модел“: най-новият първи; редът казва размер и автор
+        newest = sorted(self.entries.values(), key=lambda e: e.date, reverse=True)
+        for e in sorted(newest, key=lambda e: (e.id not in self.local, e.title.lower())):
+            hay = f"{e.brand} {e.title} {e.description} {e.author} {self.note(e.id)}".lower()
             if (brand and e.brand != brand) or not all(w in hay for w in words) or \
                     (self.only_local.isChecked() and e.id not in self.local):
                 continue
-            it = QListWidgetItem(f"{e.title}\n{self.state(e.id)}")
+            note = self.note(e.id).split("\n")[0]
+            which = "" if e.mine else f"{e.size_mm:.0f} mm" + (f" \u00b7 by {e.author}" if e.author else "")
+            it = QListWidgetItem("\n".join(x for x in (e.title, which, self.state(e.id), note[:39] + "\u2026" if len(note) > 40
+                                                       else note) if x))
             it.setData(Qt.UserRole, e.id)
             it.setSizeHint(QSize(200, 84))
             self.list.addItem(it)
-            self._icon(it, e)
             if e.id == keep:
                 self.list.setCurrentItem(it)
         if self.list.currentRow() < 0 and self.list.count():
             self.list.setCurrentRow(0)
         self.list.blockSignals(False)
         self.show_entry()
-        self._next_photo()
+        self.load_visible()
+
+    def note(self, mid: str) -> str:
+        return self.local[mid].note if mid in self.local else ""
 
     def selected_id(self) -> str:
         it = self.list.currentItem()
         return it.data(Qt.UserRole) if it else ""
 
     # --- снимките: една по една (дълъг списък да не пуска стотици нишки) ---
+    AHEAD = 6       # толкова реда и под видимите: при превъртане снимката вече е там
+
+    def visible(self) -> list[QListWidgetItem]:
+        first = max(0, self.list.indexAt(QPoint(8, 8)).row())
+        out, extra = [], 0
+        for i in range(first, self.list.count()):
+            it = self.list.item(i)
+            extra += self.list.visualItemRect(it).top() > self.list.viewport().height()
+            if extra > self.AHEAD:
+                break
+            out.append(it)
+        return out
+
+    def load_visible(self) -> None:
+        for it in self.visible():
+            e = self.entries.get(it.data(Qt.UserRole))
+            if e and it.icon().isNull():
+                self._icon(it, e)
+        self._next_photo()
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        self.load_visible()
+
     def _icon(self, it: QListWidgetItem, e: ml.Entry) -> None:
         path = self.lib.photo(e, online=False)
-        img = load_photo(path) if path else QImage()
-        if not img.isNull():
-            it.setIcon(QIcon(QPixmap.fromImage(img.scaled(96, 72, Qt.KeepAspectRatio, Qt.SmoothTransformation))))
+        if not path:
+            return
+        if str(path) not in self._icons:
+            img = load_photo(path)
+            self._icons[str(path)] = QIcon() if img.isNull() else QIcon(
+                QPixmap.fromImage(img.scaled(96, 72, Qt.KeepAspectRatio, Qt.SmoothTransformation)))
+        it.setIcon(self._icons[str(path)])
 
     _photo_running = False
 
     def _next_photo(self) -> None:
         if self._photo_running:
             return
-        for e in self.entries.values():
+        for e in [self.entries[x] for x in (self.selected_id(), *(i.data(Qt.UserRole) for i in self.visible()))
+                  if x in self.entries]:
             if e.photo_sha256 and e.id not in self._asked and not self.lib.photo(e, online=False):
                 self._asked.add(e.id)
                 self._photo_running = True
@@ -291,10 +371,10 @@ class LibraryDialog(QDialog):
     # --- избраният ---
     def show_entry(self) -> None:
         e = self.entries.get(self.selected_id())
-        for w in (self.main_button, self.share_button, self.remove_button, self.title, self.facts, self.description):
+        for w in (self.main_button, self.share_button, self.export_button, self.edit_button, self.remove_button, self.title, self.facts, self.description):
             w.setVisible(e is not None)
         if e is None:
-            self.photo.setText("Nothing found." if self.entries else "No models yet.")
+            self.photo.setText("Nothing found." if self.entries else "No models yet. Open your own 3D file.")
             return
         path = self.lib.photo(e, online=False)
         img = load_photo(path) if path else QImage()
@@ -305,13 +385,18 @@ class LibraryDialog(QDialog):
         self.title.setText(e.title)
         self.facts.setText("  ·  ".join(x for x in (f"{e.size_mm:.0f} mm", f"{e.triangles:,} triangles",
                                                     f"by {e.author}" if e.author else "", e.date) if x))
-        self.description.setText(e.description)
+        note = self.note(e.id)
+        self.description.setText("\n\n".join(x for x in (e.description, f"Your note: {note}" if note else "") if x))
         local = e.id in self.local and not self.outdated(e.id)
         self.main_button.setText("Downloading..." if self._busy == e.id else "Load" if local else "Download")
         self.main_button.setEnabled(not self._busy and not (local and e.id == self.current))
         self.share_button.setVisible(e.mine)           # само моите: чуждите вече са споделени
-        self.remove_button.setVisible(e.id in self.local and e.id not in self.lib.own)
-        self.remove_button.setEnabled(not self._busy)
+        self.export_button.setVisible(e.id in self.local)
+        self.edit_button.setVisible(e.id in self.local)
+        self.remove_button.setVisible(e.id in self.local)
+        self.remove_button.setEnabled(not self._busy and e.id != self.current)
+        self.remove_button.setToolTip("It is in the game. Load another model and save it first." if e.id == self.current
+                                      else "")
 
     def on_main(self) -> None:
         mid = self.selected_id()
@@ -326,6 +411,41 @@ class LibraryDialog(QDialog):
         self.status.setText(f"Downloading {e.title}...")
         self.show_entry()
         self.jobs.run(lambda: self.lib.download(e), lambda _v, err: self._downloaded(e, err))
+
+    def on_double(self, _item) -> None:
+        """27.12 (потребителят): двойно щракване = големият бутон (Load; ако още не е свален, Download)."""
+        if self.main_button.isEnabled():
+            self.on_main()
+
+    def on_file(self, path: str | None = None) -> None:
+        if path is None:
+            exts = " ".join("*" + e for e in EXTENSIONS)
+            path, _ = QFileDialog.getOpenFileName(self, "3D model of the wheel", "", f"3D models ({exts})")
+        if path:
+            self.accept()
+            self.file_requested.emit(path)
+
+    def on_export(self, path: str | None = None) -> bool:
+        """Файл в мм, защото така го отварят програмите за 3D."""
+        e = self.local.get(self.selected_id())
+        if e is None:
+            return False
+        if path is None:
+            name = "".join(c if c.isalnum() or c in " -_.," else "_" for c in e.title).strip(" .") or "wheel"
+            path, _ = QFileDialog.getSaveFileName(self, "Export the model", f"{name}.obj",
+                                                  "OBJ (*.obj);;STL (*.stl);;PLY (*.ply);;GLB (*.glb)")
+            if not path:
+                return False
+        try:
+            load_libs()
+            import trimesh
+            mesh = wheel_mesh.read_obj(self.lib.obj(e.id))
+            trimesh.Trimesh(mesh.vertices * 1000.0, mesh.faces, process=False).export(path)
+        except Exception as err:  # noqa: BLE001 - грешката отива при потребителя
+            self.status.setText(f"Export failed: {err}")
+            return False
+        self.status.setText(f"Exported: {path}")
+        return True
 
     def on_share(self) -> None:
         mid = self.selected_id()
@@ -342,24 +462,111 @@ class LibraryDialog(QDialog):
 
     def on_remove(self) -> None:
         e = self.local.get(self.selected_id())
-        if e is None or (e.mine and not self.confirm(f"{e.title} is only on this PC. Remove it for good?")):
+        if e is None or e.id == self.current or \
+                (e.mine and not self.confirm(f"{e.title} is only on this PC. Delete it for good?")):
             return
+        sha = ml.sha_of(self.lib.obj(e.id))
         self.lib.remove(e.id)
+        self.removed.emit(sha)
         self.reload()
-        self.status.setText(f"{e.title} is removed from this PC.")
+        self.status.setText(f"{e.title} is deleted from this PC.")
+
+    def menu(self) -> QMenu:
+        """Същото като бутоните за избрания модел."""
+        m = QMenu(self)
+        for b in (self.main_button, self.share_button, self.export_button, self.edit_button, self.remove_button):
+            if not b.isHidden():
+                if b is self.remove_button:
+                    m.addSeparator()
+                m.addAction(b.text(), b.click).setEnabled(b.isEnabled())
+        return m
+
+    def on_menu(self, pos) -> None:
+        it = self.list.itemAt(pos)
+        if it:
+            self.list.setCurrentItem(it)
+            m = self.menu()
+            m.setAttribute(Qt.WA_DeleteOnClose)
+            m.popup(self.list.viewport().mapToGlobal(pos))
+
+    def on_edit(self) -> None:
+        e = self.local.get(self.selected_id())
+        if e is None:
+            return
+        got = self.ask(e, self.lib.label(e))
+        if got is None:
+            return
+        try:
+            self.lib.set_label(e, **got)
+        except (OSError, ml.LibraryError) as err:
+            self.status.setText(f"Not saved: {err}.")
+            return
+        self.reload()
+
+    def ask(self, e: ml.Entry, label: dict) -> dict | None:
+        d = EditDialog(self, e, label)
+        return d.values() if d.exec() == QDialog.Accepted else None
 
     def confirm(self, text: str) -> bool:
-        return QMessageBox.question(self, "Remove the model", text) == QMessageBox.Yes
+        return QMessageBox.question(self, "Delete the model", text) == QMessageBox.Yes
+
+
+def brand_box(text: str = "") -> QComboBox:
+    b = QComboBox(editable=True)
+    b.addItems(ml.BRANDS)
+    b.setCurrentIndex(-1)
+    b.lineEdit().setPlaceholderText("Brand (for example Simagic)")
+    b.lineEdit().setMaxLength(ml.LIMITS["brand"])
+    b.setEditText(text)
+    return b
+
+
+class EditDialog(QDialog):
+    """27.12 (потребителят): марка, модел и бележка на моя модел; на чуждия само бележката (другото е от автора)."""
+
+    def __init__(self, parent, e: ml.Entry, label: dict):
+        super().__init__(parent)
+        self.setWindowTitle("Edit the model")
+        self.setMinimumWidth(440)
+        self.setStyleSheet(FIELDS)
+        lay = QVBoxLayout(self)
+        lay.setSpacing(10)
+        name = plain(e.title)
+        name.setStyleSheet("font-weight: 600;")
+        lay.addWidget(name)
+        self.brand = brand_box(label["brand"])
+        self.model = QLineEdit(label["model"], placeholderText="Model (for example GT Neo)", maxLength=ml.LIMITS["model"])
+        self.note = QTextEdit()
+        self.note.setAcceptRichText(False)
+        self.note.setPlainText(label["note"])
+        self.note.setPlaceholderText("Your note (for example: the scan from November, without the paddles)")
+        self.note.setMaximumHeight(110)
+        for w in (self.brand, self.model):
+            w.setVisible(e.mine)
+            lay.addWidget(w)
+        lay.addWidget(self.note)
+        lay.addWidget(theme.hint("The note stays on this PC, also when you share the model."))
+        row = QHBoxLayout()
+        row.addStretch(1)
+        cancel, save = theme.button("Cancel", "ghost"), theme.button("Save", "accent")
+        cancel.setAutoDefault(False)
+        cancel.clicked.connect(self.reject)
+        save.clicked.connect(self.accept)
+        row.addWidget(cancel)
+        row.addWidget(save)
+        lay.addLayout(row)
+
+    def values(self) -> dict[str, str]:
+        return {"brand": self.brand.currentText(), "model": self.model.text(), "note": self.note.toPlainText()}
 
 
 class ShareDialog(QDialog):
     """Марка, модел, описание, снимка -> сайтът -> преглед -> всички го виждат."""
 
-    def __init__(self, parent, obj_path, version: str, send=ml.share, models=(), chosen: str = "", prepare=None):
-        """models: (id, име) на моите модели; prepare(id) -> файлът за споделяне (без ореола) на избрания."""
+    def __init__(self, parent, obj_path, version: str, send=ml.share, name: str = "",
+                 known: dict | None = None):
+        """name: кой мой модел е; known: марката и моделът от Edit. 27.12 (потребителят): избира се преди това (Share... в списъка), не и тук."""
         super().__init__(parent)
-        self._prepare = prepare
-        self._own_photo = False
         self.obj_path, self.version, self._send = obj_path, version, send
         self.jpeg = b""
         self.setWindowTitle("Share your wheel model")
@@ -368,12 +575,9 @@ class ShareDialog(QDialog):
         self.jobs = Jobs(self)
         lay = QVBoxLayout(self)
         lay.setSpacing(10)
-        self.which = QComboBox()
-        for mid, name in models:
-            self.which.addItem(name, mid)
-        self.which.setCurrentIndex(max(0, self.which.findData(chosen)))
-        self.which.currentIndexChanged.connect(self.on_which)
-        self.which.setVisible(len(models) > 1)
+        self.which = plain(name)
+        self.which.setStyleSheet("font-weight: 600;")
+        self.which.setVisible(bool(name))
         lay.addWidget(self.which)
         self.picture = QLabel(alignment=Qt.AlignCenter)
         self.picture.setMinimumHeight(240)
@@ -386,12 +590,9 @@ class ShareDialog(QDialog):
         row.addWidget(self.photo_hint, 1)
         row.addWidget(self.photo_button)
         lay.addLayout(row)
-        self.brand = QComboBox(editable=True)
-        self.brand.addItems(ml.BRANDS)
-        self.brand.setCurrentIndex(-1)
-        self.brand.lineEdit().setPlaceholderText("Brand (for example Simagic)")
-        self.brand.lineEdit().setMaxLength(ml.LIMITS["brand"])
-        self.model = QLineEdit(placeholderText="Model (for example GT Neo)", maxLength=ml.LIMITS["model"])
+        known = known or {}
+        self.brand = brand_box(known.get("brand", ""))
+        self.model = QLineEdit(known.get("model", ""), placeholderText="Model (for example GT Neo)", maxLength=ml.LIMITS["model"])
         self.description = QTextEdit()
         self.description.setAcceptRichText(False)
         self.description.setPlaceholderText("Description: how it was made, what it includes (paddles, quick release)")
@@ -443,22 +644,12 @@ class ShareDialog(QDialog):
         self.picture.setPixmap(pm.scaled(520, 240, Qt.KeepAspectRatio, Qt.SmoothTransformation))
         return True
 
-    def on_which(self, *_a) -> None:
-        """Друг мой модел: и картинката е неговата (снимката на предишния волан не е за него)."""
-        self.obj_path = self._prepare(self.which.currentData())
-        if self._own_photo:
-            self._own_photo = False
-            self.photo_hint.setText("This is a picture of the model. Choose a photo of this wheel.")
-        self.status.setText("")
-        self.set_photo(render_photo(self.obj_path))
-
     def on_photo(self, path: str | None = None) -> None:
         if path is None:
             path, _ = QFileDialog.getOpenFileName(self, "Photo of the wheel", "", "Photos (*.jpg *.jpeg *.png *.webp)")
         if not path:
             return
         if self.set_photo(photo_jpeg(load_photo(path))):
-            self._own_photo = True
             self.photo_hint.setText("Your photo. The place and time saved in it by the phone are removed.")
             self.status.setText("")
         else:

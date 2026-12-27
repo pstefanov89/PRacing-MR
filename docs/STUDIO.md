@@ -29,7 +29,9 @@ Studio е PC приложението (Python + PySide6). Докато рабо�
 
 ## Библиотека с модели (22.12)
 
-Model -> „Wheel models...“ и „Share my model...“ (`model_library.py`, `model_library_dialog.py`).
+Model -> „Wheel models...“ (`model_library.py`, `model_library_dialog.py`): един прозорец за отваряне на файл, моите и
+чуждите модели, споделяне, Export, Edit (марка, модел, бележка) и изтриване (бутони и десен бутон; двойно щракване = Load). Марките,
+моделите и бележките са в `models/labels.json`, само на компютъра.
 
 - **Къде са:** бранчът `wheel-models` на това репо (без общо с `main`, за да не тежи на кода и билдовете):
   `models/<id>/` (`model.json`, `wheel.obj.gz`, `photo.jpg`) и `index.json`, който се прави сам при мърдж.

@@ -367,13 +367,13 @@ def test_wheel_tile_draws_the_model_once(window, tmp_path):
 
 def test_new_file_says_loading_until_it_is_shown(window, tmp_path, monkeypatch):
     """22.12 (потребителят): новият модел не се виждаше веднага и изглеждаше, че трябва смяна на страницата."""
-    from pracing_mr import gui
+    from pracing_mr import model_library_dialog
     view = window.model_view.view
     good, bad = ring_file(tmp_path), tmp_path / "broken.obj"
     bad.write_text("not a model")
     for f, faces in ((good, True), (bad, True)):      # счупеният файл: надписът също се маха, старият модел остава
-        monkeypatch.setattr(gui.QFileDialog, "getOpenFileName", lambda *a, f=f, **k: (str(f), ""))
-        window.on_browse_model()
+        monkeypatch.setattr(model_library_dialog.QFileDialog, "getOpenFileName", lambda *a, f=f, **k: (str(f), ""))
+        window.on_library(sync=False).on_file()
         assert "Loading" in view.busy
         window.poll_preview(wait=True)
         assert view.busy == "" and bool(len(view.f)) == faces
@@ -694,12 +694,12 @@ def test_map_places_from_the_user(window):
 
 
 def test_settings_without_a_file_say_so(window):
-    """11.12: без 3D файл настройките нямат от какво да строят: казва го и бутонът за файла е оранжев."""
+    """11.12: без 3D файл настройките нямат от какво да строят: казва го и бутонът за модел е оранжев (27.12: „Wheel models...“, файлът се отваря оттам)."""
     window.model_path_edit.setText("")
     window.smooth_spin.setValue(20)
     window.start_preview()
     assert "3D file first" in window.model_state.text() and window._build is None
-    assert window.browse_button.property("role") == "accent"
+    assert window.library_button.property("role") == "accent" and window.model_name.text() == "No model yet"
 
 
 def test_model_in_the_game_becomes_the_source_without_a_file(tmp_path, monkeypatch):
@@ -730,21 +730,25 @@ def test_model_in_the_game_becomes_the_source_without_a_file(tmp_path, monkeypat
 
 @pytest.mark.parametrize("ext", ["obj", "stl", "ply", "glb"])
 def test_export_writes_the_preview_in_mm(window, tmp_path, ext):
-    """11.12: Export: моделът от прегледа като файл, в мм (диаметърът ~ настройката)."""
+    """11.12: Export: моделът като файл, в мм (диаметърът ~ настройката). 27.12: от Wheel models, за избрания модел."""
     import trimesh as tm
     window.model_path_edit.setText(str(ring_file(tmp_path)))
     window.size_spin.setValue(300)
     window.margin_spin.setValue(0)
     window.auto_orient_check.setChecked(False)
-    assert window.on_import()
+    assert window.on_save_model()
     out = tmp_path / f"out.{ext}"
-    assert window.on_export_model(str(out)) and "Exported" in window.model_state.text()
+    d = window.on_library(sync=False)
+    assert not d.export_button.isHidden() and d.on_export(str(out)) and "Exported" in d.status.text()
+    d.close()
     m = tm.load(out, force="mesh")
     assert len(m.faces) > 100 and m.extents[:2].max() == pytest.approx(300, abs=4)
 
 
 def test_export_without_a_model(window, tmp_path):
-    assert not window.on_export_model(str(tmp_path / "x.obj")) and "No model" in window.model_state.text()
+    d = window.on_library(sync=False)
+    assert not d.on_export(str(tmp_path / "x.obj")) and d.export_button.isHidden() and "Open your own" in d.photo.text()
+    d.close()
 
 
 def test_key_hints_follow_the_controls(tmp_path, monkeypatch):

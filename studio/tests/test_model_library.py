@@ -162,7 +162,7 @@ def test_dialog_search_download_load(lib):
     d.on_main()
     d.jobs.wait()
     assert not asked and d.main_button.text() == "Load"                 # свалянето само не сменя нищо
-    d.on_main()
+    d.list.itemDoubleClicked.emit(d.list.currentItem())                 # 27.12: двойно щракване зарежда
     assert asked == ["simagic-gt-neo-a1b2c3"]
 
 
@@ -268,7 +268,7 @@ def test_my_models_are_in_the_list_and_in_share(window, lib, tmp_path):  # noqa:
     d = window.on_library(lib, sync=False)
     assert set(d.local) == {IN_GAME, BEFORE} and d.current == d.selected_id() == IN_GAME
     assert d.title.text() == "My wheel gt_neo" and not d.main_button.isEnabled()       # вече е в играта
-    assert not d.share_button.isHidden() and d.remove_button.isHidden()                # не е копие: няма какво да се трие
+    assert not d.share_button.isHidden() and not d.remove_button.isEnabled()             # в играта е: не се трие
     assert not d.list.item(0).icon().isNull() and not d.list.item(1).icon().isNull()
     assert not lib.stored()                                                            # само гледането не копира
     # Share от списъка: предишният; в прозореца се сменя, с неговата картинка
@@ -278,19 +278,31 @@ def test_my_models_are_in_the_list_and_in_share(window, lib, tmp_path):  # noqa:
     d.on_share()
     assert asked == [BEFORE]
     s = window.on_share_model(BEFORE, lib)
-    assert s.which.count() == 2 and s.which.currentData() == BEFORE and "before the one" in s.which.currentText()
+    assert "gt_neo" not in s.which.text() and "My wheel" in s.which.text()    # точно избраният, без нов избор
     assert s.obj_path.read_bytes() == before
-    first = s.jpeg
-    s.on_photo(str(lib.photo(lib.own[IN_GAME][0])))
-    assert s._own_photo
-    s.which.setCurrentIndex(s.which.findData(IN_GAME))
-    assert s.obj_path.read_bytes() == files.obj.read_bytes() and s.jpeg != first and not s._own_photo
     s.close()
     # Load на предишния: влиза в библиотеката, защото Save сменя файла му; и този от играта се пази
     assert window.load_library_model(lib, BEFORE) and window.on_save_model()
     assert files.obj.read_bytes() == before
     window.my_models(lib)
     assert len(lib.stored()) == 2 and not lib.own                                      # всеки по веднъж
+
+
+@pytest.mark.parametrize("size", [(0.33, 0.33), (0.30, 0.17), (0.12, 0.36)])
+def test_picture_shows_the_whole_model(tmp_path, size):
+    """27.12 (потребителят): в My wheel кръглият волан беше отрязан горе и долу. Кръгъл, широк и висок, и встрани от
+    оста: целият е вътре, в средата, и не е дребен."""
+    QApplication.instance() or QApplication([])
+    m = ring()
+    v = m.vertices / np.ptp(m.vertices, axis=0) * [*size, 0.05] + [0.02, -0.03, 0]
+    wheel_mesh.write_obj(wheel_mesh.Mesh(v, m.faces), tmp_path / "w.obj")
+    img = QImage.fromData(dlgs.render_photo(tmp_path / "w.obj")).convertToFormat(QImage.Format_RGB888)
+    a = np.frombuffer(img.constBits(), np.uint8).reshape(img.height(), img.bytesPerLine())[:, : 3 * img.width()]
+    a = a.reshape(img.height(), img.width(), 3).astype(int)
+    ys, xs = np.nonzero(a[..., 0] - a[..., 1] > 60)                          # лилавото на модела
+    gaps = xs.min(), img.width() - 1 - xs.max(), ys.min(), img.height() - 1 - ys.max()
+    assert min(gaps) >= 15 and min(gaps) < 45
+    assert abs(gaps[0] - gaps[1]) < 8 and abs(gaps[2] - gaps[3]) < 8
 
 
 def test_downloaded_model_is_not_offered_again(window, lib):  # noqa: F811
@@ -301,7 +313,8 @@ def test_downloaded_model_is_not_offered_again(window, lib):  # noqa: F811
     files.obj.write_bytes(lib.obj(e.id).read_bytes())
     assert window.on_share_model(library=lib) is None and "already shared" in window.model_state.text()
     d = window.on_library(lib, sync=False)
-    assert d.current == e.id and d.share_button.isHidden() and not d.remove_button.isHidden()
+    assert d.current == e.id and d.share_button.isHidden()
+    assert not d.edit_button.isHidden() and not d.remove_button.isEnabled()
     d.close()
 
 
@@ -319,3 +332,177 @@ def test_kept_model_is_shared_without_the_margin(window, lib, tmp_path):  # noqa
     obj_file(source, 0.11)                      # на същия път вече е друг волан: праща се този, който се вижда
     out = window.obj_to_share(files.obj, replace(m, size_mm=250.0))
     assert out == files.obj
+
+
+def test_rename_note_and_delete(window, lib, tmp_path, monkeypatch):  # noqa: F811
+    """27.12 (потребителят): десен бутон или бутони отстрани: име, бележка, изтриване."""
+    from pracing_mr.gui import BEFORE, IN_GAME
+    files = model_history.default_files()
+    obj_file(files.obj, 0.13)
+    obj_file(files.prev_obj, 0.16)
+    d = window.on_library(lib, sync=False)
+
+    def choose(mid):
+        d.list.setCurrentRow([d.list.item(i).data(256) for i in range(d.list.count())].index(mid))
+
+    def answer(text):
+        monkeypatch.setattr(d, "ask", lambda *_a, **_k: text)
+    choose(BEFORE)
+    assert [a.text() for a in d.menu().actions() if a.text()] == [
+        "Load", "Share...", "Export...", "Edit...", "Delete..."]
+    answer({"brand": " Simagic ", "model": "GT  <b>Neo</b>", "note": "5 mm halo\nsecond line"})
+    next(a for a in d.menu().actions() if a.text() == "Edit...").trigger()
+    assert d.selected_id() == BEFORE and d.title.text() == "Simagic GT <b>Neo</b>"
+    assert d.brand.findText("Simagic") > 0                              # и филтърът по марка го знае
+    assert "Your note: 5 mm halo\nsecond line" in d.description.text()
+    assert d.list.currentItem().text().split("\n") == ["Simagic GT <b>Neo</b>", "Before the one in the game", "5 mm halo"]
+    d.search.setText("halo")
+    assert d.list.count() == 1
+    d.search.setText("")
+    answer(None)                                                        # Cancel
+    d.on_edit()
+    assert d.title.text() == "Simagic GT <b>Neo</b>" and "halo" in d.description.text()
+    s = window.on_share_model(BEFORE, lib)                              # бележката не се праща
+    assert (s.brand.currentText(), s.model.text()) == ("Simagic", "GT <b>Neo</b>")    # от Edit, наготово
+    assert "Simagic" in s.which.text() and "halo" not in s.description.toPlainText()
+    s.close()
+    # изтриване: този в играта не може; предишният - след въпрос, и не се появява пак
+    window.my_models(lib)
+    choose(IN_GAME)
+    assert not d.menu().actions()[-1].isEnabled()
+    d.on_remove()
+    assert files.obj.exists()
+    d.load_requested.disconnect()
+    d.load_requested.connect(lambda _m: pytest.fail("already in the game"))
+    d.list.itemDoubleClicked.emit(d.list.currentItem())
+    choose(BEFORE)
+    monkeypatch.setattr(d, "confirm", lambda _t: False)
+    d.on_remove()
+    assert files.prev_obj.exists()
+    monkeypatch.setattr(d, "confirm", lambda _t: True)
+    d.on_remove()
+    assert not files.prev_obj.exists() and list(d.local) == [IN_GAME] and not window.previous_model_button.isEnabled()
+    d.close()
+
+
+def test_name_stays_with_the_wheel(window, lib):  # noqa: F811
+    """Името е на волана: остава, когато се запази в списъка, и когато се запише с друг ореол."""
+    from pracing_mr.gui import IN_GAME
+    lib = ml.Library()
+    files = model_history.default_files()
+    source = obj_file(files.obj.with_name("mine.obj"))
+    window.choose_model(str(source))
+    assert window.on_save_model()
+    window.my_models(lib)
+    lib.set_label(lib.installed()[IN_GAME], brand="Moza", model="Race wheel", note="n")
+    window.margin_spin.setValue(window.margin_spin.value() + 4)
+    assert window.on_save_model()
+    e = window.my_models(lib).installed()[IN_GAME]
+    assert (e.title, e.note) == ("Moza Race wheel", "n")
+    kept = lib.keep(files.obj)
+    assert lib.installed()[kept.id].title == "Moza Race wheel"
+    lib.set_label(lib.installed()[kept.id])
+    assert lib.installed()[kept.id].title.startswith("My wheel")
+    (lib.root / "labels.json").write_text("[1, 2", encoding="utf-8")    # повреден: без имена, но работи
+    assert lib.installed()[kept.id].title.startswith("My wheel")
+
+
+def test_page_shows_the_name_and_files_open_from_the_list(window, tmp_path):  # noqa: F811
+    """27.12 (потребителят): файлът се отваря от Wheel models, а на страницата стои името на модела, не пътят."""
+    a, b, c = (obj_file(tmp_path / f"{n}.obj", r) for n, r in (("gt_neo", 0.14), ("ks", 0.15), ("fx", 0.16)))
+    d = window.on_library(sync=False)
+    d.on_file(str(a))
+    assert window.model_name.text() == "My wheel gt_neo" and window.model_name.toolTip() == str(a)
+    assert window.on_save_model()
+    d = window.on_library(sync=False)
+    d.ask = lambda *_a: {"brand": "", "model": "Race <i>wheel</i>", "note": ""}
+    d.on_edit()
+    d.close()
+    assert window.model_name.text() == "Race <i>wheel</i>"
+    # още два файла: първият вече не е и предишен, но с името си е в списъка
+    for f in (b, c):
+        window.on_library(sync=False).on_file(str(f))
+        assert window.model_name.text() == f"My wheel {f.stem}" and window.on_save_model()
+    titles = sorted(e.title for e in window.my_models().installed().values())
+    assert titles == ["My wheel fx", "My wheel ks", "Race <i>wheel</i>"]
+    lib = window.my_models()
+    kept = next(iter(lib.stored()))
+    assert window.load_library_model(lib, kept) and window.model_name.text() == "Race <i>wheel</i>"
+    # само настройка на същия волан не пълни списъка
+    n = len(window.my_models().stored())
+    for margin in (3, 4, 5):
+        window.margin_spin.setValue(margin)
+        assert window.on_save_model()
+    assert len(window.my_models().stored()) <= n + 1
+
+
+def test_a_thousand_shared_models_and_cancel(tmp_path):
+    """27.12 (потребителят): „ако са 1000, ще има да зарежда“. Списъкът е един файл; снимки само за видимите; отказ."""
+    import threading
+    import time
+    QApplication.instance() or QApplication([])
+    photo = jpeg()
+    rows = [dict(id=f"m-{i:04d}", brand="Test", model=f"{i:04d}", size_mm=300, triangles=9, obj_sha256="a" * 64,
+                 photo_sha256=hashlib.sha256(str(i).encode()).hexdigest()) for i in range(1000)]
+    asked, gate = [], threading.Event()
+
+    def get(url, _limit):
+        if url.endswith("index.json"):
+            gate.wait(20)
+            return json.dumps({"models": rows}).encode()
+        asked.append(url)
+        return photo
+    lib = ml.Library(tmp_path / "m", "x:", get)
+    lib._checked = lambda name, limit, _sha: get(f"x:/models/{name}", limit)
+    d = dlgs.LibraryDialog(None, lib)
+    d.resize(920, 640)
+    assert d.refresh_button.text() == "Cancel" and d.list.count() == 0
+    d.refresh_button.click()
+    assert d.refresh_button.text() == "Sync" and "Cancelled" in d.status.text()
+    gate.set()
+    d.jobs.wait()
+    assert d.list.count() == 0 and "Cancelled" in d.status.text()       # закъснелият отговор не се показва
+    t = time.perf_counter()
+    d.refresh_button.click()
+    d.jobs.wait()
+    assert d.list.count() == 1000 and "1000 shared models" in d.status.text()
+    assert 0 < len(asked) < 30 and time.perf_counter() - t < 15
+    n = len(asked)
+    d.list.scrollToItem(d.list.item(700))
+    d.jobs.wait()
+    assert n < len(asked) < 60 and not d.list.item(700).icon().isNull()
+    assert d.list.item(500).icon().isNull()                             # прескочените не се теглят
+
+
+def test_empty_shared_list_says_so(tmp_path):
+    QApplication.instance() or QApplication([])
+    d = dlgs.LibraryDialog(None, ml.Library(tmp_path / "m", "x:", lambda *_a: b'{"models": []}'))
+    d.jobs.wait()
+    assert "Nobody has shared" in d.status.text()
+
+
+def test_edit_window(lib):
+    """Моят: марка, модел, бележка; чуждият: само бележка (марката и моделът са от автора)."""
+    QApplication.instance() or QApplication([])
+    d = dlgs.EditDialog(None, ml.Entry("my-1", "My wheel", "x"), {"brand": "Fanatec", "model": "GT3", "note": "a"})
+    assert d.values() == {"brand": "Fanatec", "model": "GT3", "note": "a"} and not d.model.isHidden()
+    e = lib.sync()[0]
+    lib.download(e)
+    d = dlgs.EditDialog(None, e, lib.label(e))
+    assert d.brand.isHidden() and d.model.isHidden() and not d.note.isHidden()
+    lib.set_label(e, brand="Other", model="Other", note="fits")
+    got = lib.installed()[e.id]
+    assert (got.title, got.note) == (e.title, "fits")
+
+
+def test_two_models_of_the_same_wheel(tmp_path):
+    """27.12 (потребителят): повече от един модел за една марка и модел: личи кой е от кого, новият е първи."""
+    QApplication.instance() or QApplication([])
+    rows = [dict(id=f"simagic-gt-neo-{k}", brand="Simagic", model="GT Neo", author=who, date=day, size_mm=mm, triangles=9,
+                 obj_sha256="a" * 64) for k, who, day, mm in (("a1", "Ivan", "2026-12-01", 300), ("b2", "", "2027-01-05", 301))]
+    d = dlgs.LibraryDialog(None, ml.Library(tmp_path / "m", "x:", lambda *_a: json.dumps({"models": rows}).encode()))
+    d.jobs.wait()
+    assert [d.list.item(i).text().split("\n")[:2] for i in range(2)] == [
+        ["Simagic GT Neo", "301 mm"], ["Simagic GT Neo", "300 mm \u00b7 by Ivan"]]
+    d.search.setText("neo ivan")
+    assert d.list.count() == 1 and d.selected_id().endswith("a1")

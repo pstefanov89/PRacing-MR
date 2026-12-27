@@ -66,6 +66,7 @@ class Entry:
     date: str = ""
     obj_sha256: str = ""       # на wheel.obj.gz; "" = само на този компютър (мой)
     photo_sha256: str = ""
+    note: str = ""             # 27.12: от потребителя, само на този компютър (Library.set_label)
 
     @property
     def title(self) -> str:
@@ -197,11 +198,11 @@ class Library:
             mesh = wheel_mesh.read_obj(obj_path)
             e = Entry(mid, "My wheel", clean(name, LIMITS["model"]), size_mm=front_size(mesh), triangles=len(mesh.faces),
                       date=dt.date.fromtimestamp(obj_path.stat().st_mtime).isoformat())
-            photo = self.cache / f"own-{hashlib.sha256(data).hexdigest()}.jpg"
+            photo = self.cache / f"own2-{hashlib.sha256(data).hexdigest()}.jpg"
             if render and not photo.exists():
                 jpeg = render(obj_path)
                 if jpeg:
-                    for old in self.cache.glob("own-*.jpg"):       # само на сегашните два
+                    for old in self.cache.glob("own*.jpg"):       # само на сегашните два; own- са отрязаните до 27.12
                         if old not in {f for _e, _p, f in self.own.values()}:
                             old.unlink(missing_ok=True)
                     _write(photo, jpeg)
@@ -242,7 +243,54 @@ class Library:
         return self.own[mid][1] if mid in self.own else self.folder(mid) / "wheel.obj"
 
     def installed(self) -> dict[str, Entry]:
-        return {**{mid: e for mid, (e, _p, _f) in self.own.items()}, **self.stored()}
+        found = {**{mid: e for mid, (e, _p, _f) in self.own.items()}, **self.stored()}
+        labels = self.labels()
+        for e in found.values():
+            d = labels.get(self._label_key(e), {}) if labels else {}
+            if e.mine and (d.get("brand") or d.get("model")):
+                e.brand, e.model = d["brand"], d["model"]
+            e.note = d.get("note", "")
+        return found
+
+    # --- 27.12 (потребителят): марка и модел на моите, бележка за всички; само на този компютър ---
+    def labels(self) -> dict[str, dict]:
+        try:
+            d = json.loads((self.root / "labels.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError, RecursionError):
+            return {}
+        return {k: self._label(v.get("brand"), v.get("model"), v.get("note")) for k, v in d.items() if isinstance(v, dict)} if isinstance(d, dict) else {}
+
+    @staticmethod
+    def _label(brand, model, note) -> dict[str, str]:
+        return {"brand": clean(brand, LIMITS["brand"]), "model": clean(model, LIMITS["model"]),
+                "note": clean(note, LIMITS["description"], True)}
+
+    def _label_key(self, e: Entry) -> str:
+        """Моят модел: по съдържанието на файла (същият е и в играта, и като предишен, и в списъка); чуждият: по id."""
+        return sha_of(self.obj(e.id)) if e.mine else e.id
+
+    def label(self, e: Entry) -> dict[str, str]:
+        return self.labels().get(self._label_key(e)) or self._label("", "", "")
+
+    def set_label(self, e: Entry, brand: str = "", model: str = "", note: str = "") -> None:
+        """Празни марка и модел: пак както е било."""
+        key, labels = self._label_key(e), self.labels()
+        if not key:
+            raise LibraryError("the model file is not there")
+        labels[key] = self._label(brand, model, note) if e.mine else self._label("", "", note)
+        if not any(labels[key].values()):
+            del labels[key]
+        self._write_labels(labels)
+
+    def _write_labels(self, labels: dict) -> None:
+        _write(self.root / "labels.json", json.dumps(labels, indent=2, ensure_ascii=False).encode("utf-8"))
+
+    def carry_label(self, old: str, new: str) -> None:
+        """Същият волан, записан с други настройки (друг файл): името и бележката остават."""
+        labels = self.labels()
+        if old in labels and new and new not in labels:
+            labels[new] = labels[old]
+            self._write_labels(labels)
 
     def stored(self) -> dict[str, Entry]:
         """Само това, което е в папката на библиотеката."""
@@ -270,6 +318,9 @@ class Library:
         return out
 
     def remove(self, mid: str) -> None:
+        if mid in self.own:
+            self.own.pop(mid)[1].unlink(missing_ok=True)
+            return
         shutil.rmtree(self.folder(mid), ignore_errors=True)
 
     def find(self, obj_path: Path) -> str:
@@ -309,6 +360,13 @@ class Library:
         except (OSError, ValueError, LibraryError, RecursionError):
             return None
         return d if isinstance(d, dict) else None
+
+
+def sha_of(path: Path) -> str:
+    try:
+        return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+    except OSError:
+        return ""
 
 
 def front_size(mesh: wheel_mesh.Mesh) -> float:

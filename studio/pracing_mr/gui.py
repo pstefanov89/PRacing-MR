@@ -1186,27 +1186,20 @@ class MainWindow(QMainWindow):
         (и при всяка промяна); звездичка = различно от модела в играта; Save го праща в играта, Revert връща."""
         form = theme.Card("Your wheel as a 3D file")
         self.model_form = form
-        self.model_path_edit = QLineEdit(placeholderText="OBJ, GLB, glTF, STL, PLY, OFF")
-        self.model_path_edit.editingFinished.connect(self.on_model_path)
-        browse = theme.button("Choose file...")
-        browse.clicked.connect(self.on_browse_model)
-        self.browse_button = browse
-        row = QHBoxLayout()
-        row.addWidget(self.model_path_edit, 1)
-        row.addWidget(browse)
-        form.body.addWidget(field("3D file", row))
-        # 22.12 (потребителят): готови модели от другите и споделяне на моя
-        row = QHBoxLayout()
+        self.model_path_edit = QLineEdit(form)      # пътят на файла; 27.12: не се вижда, показва се името на модела
+        self.model_path_edit.hide()
+        # 27.12 (потребителят): един прозорец за всичко: отваряне на файл, моите, чуждите, споделяне; тук - името
+        self.model_name = QLabel()
+        self.model_name.setTextFormat(Qt.PlainText)
+        self.model_name.setStyleSheet("font-size: 16px; font-weight: 600;")
         self.library_button = theme.button("Wheel models...")
-        self.library_button.setToolTip("Models shared by other people and the ones on this PC: choose which to load.")
+        self.library_button.setToolTip("Open your own 3D file, choose from the models on this PC or the ones shared by "
+                                       "other people, or share yours.")
         self.library_button.clicked.connect(lambda: self.on_library())
-        self.share_button = theme.button("Share my model...")
-        self.share_button.setToolTip("Offers the model in the game to everyone, with a photo and a description.")
-        self.share_button.clicked.connect(lambda: self.on_share_model())
+        row = QHBoxLayout()
+        row.addWidget(self.model_name, 1)
         row.addWidget(self.library_button)
-        row.addWidget(self.share_button)
-        row.addStretch(1)
-        form.body.addLayout(row)
+        form.body.addWidget(field("Model", row))
 
         def spin(lo, hi, step, suffix=" mm", dec=1):
             s = QDoubleSpinBox(minimum=lo, maximum=hi, singleStep=step, decimals=dec, suffix=suffix)
@@ -1269,12 +1262,8 @@ class MainWindow(QMainWindow):
                                               "again to undo).")
         self.previous_model_button.clicked.connect(self.on_previous_model)
         # 11.12 (потребителят): моделът с тези настройки и като файл (OBJ, STL, PLY, GLB)
-        self.export_model_button = theme.button("Export...")
-        self.export_model_button.setToolTip("Saves the model in the preview as a 3D file (in millimetres).")
-        self.export_model_button.clicked.connect(lambda: self.on_export_model())
         buttons.addWidget(self.save_model_button)
         buttons.addWidget(self.revert_model_button)
-        buttons.addWidget(self.export_model_button)
         buttons.addStretch(1)
         buttons.addWidget(self.previous_model_button)
         form.body.addLayout(buttons)
@@ -1288,6 +1277,15 @@ class MainWindow(QMainWindow):
         self.model_state = QLabel()
         self.model_state.setWordWrap(True)
         preview.body.addWidget(self.model_state)
+        # 27.12: познат файл, въведен някога с чужд диаметър (GT Neo: 330 вместо 301): един ред с бутон, само тогава
+        self.file_size_button = theme.button("", "accent")
+        self.file_size_button.clicked.connect(self.on_file_size)
+        self.file_size_button.hide()
+        preview.body.addWidget(self.file_size_button, 0, Qt.AlignLeft)
+        self._size_check = None         # (future, пътят)
+        self._real_size = ("", 0.0)     # файл, чийто диаметър е върнат към истинския: и Model size отпада
+        self.size_poll = QTimer(self, interval=100)
+        self.size_poll.timeout.connect(self.poll_file_size)
         self.importer = model_import.Importer()
         # прегледът се строи във фонова нишка (голям скан: секунди), след кратка пауза в пипането
         from concurrent.futures import ThreadPoolExecutor
@@ -1318,39 +1316,28 @@ class MainWindow(QMainWindow):
         self.save_settings()
         return True
 
-    def on_export_model(self, path: str | None = None) -> bool:
-        """Прегледът (или моделът в играта) като файл; мм, защото така ги отварят програмите за 3D."""
-        if self._build is not None:
-            self.poll_preview(wait=True)
-        files = model_history.default_files()
-        src = files.preview_obj()
-        if not src.exists():
-            self._model_state("No model to export yet.", theme.WARN)
-            return False
-        if path is None:
-            path, _ = QFileDialog.getSaveFileName(self, "Export the wheel model", "wheel.obj",
-                                                  "OBJ (*.obj);;STL (*.stl);;PLY (*.ply);;GLB (*.glb)")
-            if not path:
-                return False
-        try:
-            model_import.load_libs()
-            import trimesh
-            mesh = wheel_mesh.read_obj(src)
-            trimesh.Trimesh(mesh.vertices * 1000.0, mesh.faces, process=False).export(path)
-        except Exception as e:  # noqa: BLE001 - грешката отива при потребителя
-            self._model_state(f"Export failed: {e}", theme.WARN)
-            return False
-        self._model_state(f"Exported: {path}", theme.OK)
-        return True
-
     def on_library(self, library=None, sync: bool = True) -> LibraryDialog:
         lib = self.my_models(library)
         dlg = LibraryDialog(self, lib, lib.find(model_history.default_files().obj) or IN_GAME, sync)
         dlg.setAttribute(Qt.WA_DeleteOnClose)
         dlg.load_requested.connect(lambda mid: self.load_library_model(lib, mid))
         dlg.share_requested.connect(lambda mid: self.on_share_model(mid, lib))
+        dlg.removed.connect(self.forget_previous)
+        dlg.file_requested.connect(self.choose_model)
+        dlg.finished.connect(lambda _r: self.refresh_model_buttons())       # може да е преименуван
         dlg.open()
         return dlg
+
+    def forget_previous(self, sha: str) -> None:
+        """Изтритият от списъка е и предишният в играта: иначе щеше да се появи пак."""
+        files = model_history.default_files()
+        if files.has_prev() and model_library.sha_of(files.prev_obj) != sha:
+            return
+        files.prev_obj.unlink(missing_ok=True)
+        files.prev_pose.unlink(missing_ok=True)
+        self.cfg.model_prev = None
+        self.save_settings()
+        self.refresh_model_buttons()
 
     def my_models(self, library=None) -> model_library.Library:
         """27.12: библиотеката + моделът в играта и предишният, ако ги няма в нея."""
@@ -1358,11 +1345,30 @@ class MainWindow(QMainWindow):
         lib.own.clear()
         files = model_history.default_files()
         for mid, path, m in ((IN_GAME, files.obj, self.cfg.model_live), (BEFORE, files.prev_obj, self.cfg.model_prev)):
-            src = Path(m.path) if m and m.path else None
-            # файловете в нашата папка са с общи имена (wheel_source.obj): нищо не казват
-            name = src.stem if src and settings.data_dir() not in src.parents else ""
-            lib.add_own(mid, path, name, render_photo)
+            lib.add_own(mid, path, self.file_name(m), render_photo)
         return lib
+
+    @staticmethod
+    def file_name(m) -> str:
+        """Името на файла, от който е моделът; тези в нашата папка (wheel_source.obj) не казват нищо."""
+        src = Path(m.path) if m and m.path else None
+        return src.stem if src and settings.data_dir() not in src.parents else ""
+
+    def model_title(self, path: str) -> str:
+        """27.12 (потребителят): името на модела, същото като в Wheel models, вместо пътя до файла."""
+        if not path:
+            return ""
+        lib, p, files = model_library.Library(), Path(path), model_history.default_files()
+        if lib.root in p.parents:
+            e = lib.installed().get(p.parent.name)
+            return e.title if e else "My wheel"
+        key = self.cfg._model_key
+        for obj, m in ((files.obj, self.cfg.model_live), (files.prev_obj, self.cfg.model_prev)):
+            if m and m.path and key(m.path) == key(path):
+                d = lib.labels().get(model_library.sha_of(obj), {})
+                if d.get("brand") or d.get("model"):
+                    return f"{d['brand']} {d['model']}".strip()
+        return f"My wheel {self.file_name(settings.ModelSettings(path=path))}".strip()
 
     def load_library_model(self, lib, mid: str) -> bool:
         """Моделът от библиотеката като преглед (Save го праща в играта). Готов е за слоя: без нов внос. Моделът в
@@ -1392,6 +1398,8 @@ class MainWindow(QMainWindow):
             self._model_state(f"The model cannot be loaded: {e}", theme.WARN)
             return False
         self.cfg.remember_model(self.cfg.model)
+        self._size_check = None
+        self.file_size_button.hide()
         self._new_file = ""
         self._model_into_widgets(settings.ModelSettings(path=str(src), **opts))
         self.cfg.model = self.model_settings_from_widgets()    # закръглени като полетата: Save не го строи наново
@@ -1408,7 +1416,7 @@ class MainWindow(QMainWindow):
         return True
 
     def on_share_model(self, mid: str = "", library=None) -> ShareDialog | None:
-        """mid: кой от моите модели (по подразбиране този в играта); в прозореца може да се избере друг."""
+        """mid: кой от моите модели (Share... в списъка); по подразбиране този в играта."""
         files = model_history.default_files()
         if not files.obj.exists():
             self._model_state("No model to share yet: save one to the game first.", theme.WARN)
@@ -1422,22 +1430,15 @@ class MainWindow(QMainWindow):
             return None
         mid = mid or live
 
-        def label(k: str) -> str:
-            where = "in the game" if k == live else "before the one in the game" if k == BEFORE else "on this PC"
-            return f"{mine[k].title} \u00b7 {mine[k].size_mm:.0f} mm \u00b7 {where}"
-
-        def prepare(k: str) -> Path:
-            m = self.cfg.model_live if k in (IN_GAME, live) else self.cfg.model_prev if k == BEFORE else None
-            if m is None and lib.source(k):
-                m = settings.StudioSettings.from_dict({"model_live": lib.source(k)}).model_live
-            return self.obj_to_share(lib.obj(k), m)
         if mid not in mine:            # в играта е свален от другите: той вече е споделен
-            if not mine:
-                self._model_state("The model in the game is already shared. Choose your own first.", theme.WARN)
-                return None
-            mid = next(iter(mine))
-        dlg = ShareDialog(self, prepare(mid), __version__, models=[(k, label(k)) for k in mine], chosen=mid,
-                          prepare=prepare)
+            self._model_state("The model in the game is already shared. To share your own, choose it in Wheel models.",
+                              theme.WARN)
+            return None
+        m = self.cfg.model_live if mid == live else self.cfg.model_prev if mid == BEFORE else None
+        if m is None and lib.source(mid):
+            m = settings.StudioSettings.from_dict({"model_live": lib.source(mid)}).model_live
+        dlg = ShareDialog(self, self.obj_to_share(lib.obj(mid), m), __version__,
+                          name=f"{mine[mid].title} \u00b7 {mine[mid].size_mm:.0f} mm", known=lib.label(mine[mid]))
         dlg.setAttribute(Qt.WA_DeleteOnClose)
         dlg.open()
         return dlg
@@ -1464,32 +1465,54 @@ class MainWindow(QMainWindow):
             return live_obj
         return out if np.abs(grew[0] - grew[1] - 2 * max(0.0, m.margin_mm)).max() < 8 else live_obj
 
-    def on_browse_model(self) -> None:
-        exts = " ".join("*" + e for e in model_import.EXTENSIONS)
-        path, _ = QFileDialog.getOpenFileName(self, "3D model of the wheel", "", f"3D models ({exts})")
-        if path:
-            self.choose_model(path)
-
-    def on_model_path(self) -> None:
-        """Път, написан на ръка (Enter или излизане от полето)."""
-        path = self.model_path_edit.text().strip()
-        if path != self.cfg.model.path and Path(path).is_file():
-            self.choose_model(path)
-        else:
-            self.on_model_option()
-
     def choose_model(self, path: str) -> None:
         """23.12 (потребителят): познат файл идва с въведените за него настройки; нов - с тези по подразбиране и
         диаметъра от файла (GT Neo беше излязъл с диаметъра на предишния волан)."""
         self.cfg.remember_model(self.cfg.model)       # тези на досегашния
         known = self.cfg.recall_model(path)
         self._new_file = "" if known else path
+        self.file_size_button.hide()
+        self._size_check = None
+        if known:
+            opt = known[0].options()
+            self._size_check = (self._pool.submit(
+                lambda: model_import.guess_size(*self.importer.load(path), opt)), path)
+            self.size_poll.start()
         self._model_into_widgets(known[0] if known else settings.ModelSettings(path=path))
         self.cfg.model = self.model_settings_from_widgets()
         self.changed()
         self.start_preview()        # нов файл: веднага
         if self._build is not None:
             self.model_view.set_busy("Loading the new model...")
+
+    def poll_file_size(self, wait: bool = False) -> None:
+        if self._size_check is None:
+            self.size_poll.stop()
+            return
+        fut, path = self._size_check
+        if not wait and not fut.done():
+            return
+        self.size_poll.stop()
+        self._size_check = None
+        try:
+            size = fut.result()
+        except Exception:  # noqa: BLE001 - грешката във файла я показва прегледът
+            return
+        now = self.size_spin.value()
+        if size and self.model_path_edit.text().strip() == path and abs(size - now) > 0.02 * size:
+            self._real_size = (path, size)
+            self.file_size_button.setText(f"The file is {size:g} mm wide, not {now:g}: use {size:g} mm")
+            self.file_size_button.show()
+
+    def on_file_size(self) -> None:
+        """Model size от overlay-а е нагласяван за сбъркания диаметър: и той се връща на 100 %."""
+        path, size = self._real_size
+        self.file_size_button.hide()
+        if self.model_path_edit.text().strip() == path:
+            self.size_spin.setValue(size)
+            self._fixed_size = path
+
+    _fixed_size = ""
 
     def model_settings_from_widgets(self) -> settings.ModelSettings:
         return settings.ModelSettings(
@@ -1530,12 +1553,14 @@ class MainWindow(QMainWindow):
         self.model_form.title_label.setText("Your wheel as a 3D file" + ("  *" if dirty else ""))
         building = self._build is not None
         has_file = bool(self.cfg.model.path) and Path(self.cfg.model.path).is_file()
-        self.browse_button.setProperty("role", "" if self.cfg.model.path else "accent")
-        self.browse_button.style().unpolish(self.browse_button)
-        self.browse_button.style().polish(self.browse_button)
+        self.library_button.setProperty("role", "" if self.cfg.model.path else "accent")
+        self.library_button.style().unpolish(self.library_button)
+        self.library_button.style().polish(self.library_button)
+        self.model_name.setText(self.model_title(self.cfg.model.path) or "No model yet")
+        self.model_name.setToolTip(self.cfg.model.path)
         self.save_model_button.setEnabled(dirty and has_file and not building)
         self.revert_model_button.setEnabled(dirty)
-        self.previous_model_button.setEnabled(not files.has_new() and files.has_prev() and not building)
+        self.previous_model_button.setEnabled(files.has_prev())
 
     def on_model_option(self, *_args) -> None:
         if not self._loading:
@@ -1689,8 +1714,14 @@ class MainWindow(QMainWindow):
         files = model_history.default_files()
         new = self.model_settings_from_widgets()
         self._carry_model_size(files, new)
+        live = self.cfg.model_live
+        old = model_library.sha_of(files.obj) if live and live.path and \
+            self.cfg._model_key(live.path) == self.cfg._model_key(new.path) else ""
+        self._keep_previous(files, new)
         ok = files.apply()
         if ok:
+            if old:
+                model_library.Library().carry_label(old, model_library.sha_of(files.obj))
             self.cfg.model_prev = self.cfg.model_live
             self.cfg.model_live = new
             self.cfg.remember_model(new)
@@ -1700,6 +1731,20 @@ class MainWindow(QMainWindow):
         if ok:
             self._model_state("Saved: the model is in the game. Previous model brings the old one back.", theme.OK)
         return ok
+
+    def _keep_previous(self, files, new: settings.ModelSettings) -> None:
+        """27.12: предишният се презаписва от този в играта. Ако е друг волан, отива в списъка: там се вижда, може да
+        има име и бележка и не бива да изчезва сам."""
+        prev, live = self.cfg.model_prev, self.cfg.model_live
+        if not files.has_new() or not files.has_prev() or not prev or not prev.path or not live:
+            return
+        key = self.cfg._model_key
+        if key(prev.path) in (key(live.path), key(new.path)):       # същият волан с други настройки
+            return
+        try:
+            model_library.Library().keep(files.prev_obj, render_photo(files.prev_obj), asdict(prev), self.file_name(prev))
+        except (OSError, ValueError, IndexError):
+            pass            # записът в играта е по-важен
 
     def _live_scale(self) -> float | None:
         p = placement.load(settings.wheel_pose_path())
@@ -1711,11 +1756,14 @@ class MainWindow(QMainWindow):
         live, pose = self.cfg.model_live, placement.load(files.pose)
         if not files.has_new() or live is None or pose is None or files.new_pose.exists():
             return
-        if self.cfg._model_key(live.path) == self.cfg._model_key(new.path):
+        fixed, self._fixed_size = self._fixed_size == new.path, ""
+        if self.cfg._model_key(live.path) == self.cfg._model_key(new.path) and not fixed:
             return
         self.cfg.remember_model(live, pose.scale)
         known = self.cfg.recall_model(new.path)
-        scale = known[1] if known else 1.0
+        scale = 1.0 if fixed or not known else known[1]
+        if fixed:
+            self.cfg.remember_model(new, 1.0)
         if abs(scale - pose.scale) > 1e-6:
             pose.scale = scale
             placement.save(pose, files.new_pose)
@@ -1723,6 +1771,8 @@ class MainWindow(QMainWindow):
     def on_revert_model(self) -> None:
         """Настройките на модела в играта; прегледът се маха."""
         self.preview_timer.stop()
+        self._fixed_size, self._size_check = "", None
+        self.file_size_button.hide()
         self._build_again = False
         if self._build is not None:
             self.poll_preview(wait=True)
@@ -1757,6 +1807,10 @@ class MainWindow(QMainWindow):
         return what
 
     def on_previous_model(self) -> str:
+        """27.12 (потребителят): и с незаписана промяна (преместена ос): тя пада сама, без Revert преди това."""
+        if self._build is not None or self.preview_timer.isActive() or model_history.default_files().has_new() \
+                or self.model_dirty():
+            self.on_revert_model()
         return self.on_back_model()
 
     # ---------- обект "Wheel": Position ----------

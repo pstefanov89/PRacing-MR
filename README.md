@@ -23,8 +23,8 @@ Download and news: **[pracinglab.com/en/pracing-mr](https://pracinglab.com/en/pr
 
 - **Your wheel, live:** the model follows the wheel angle from the base and turns with the real wheel.
 - **Wheel models from other people:** Studio shows the shared models with photos, downloads the ones you choose and
-  keeps them, so you can switch between wheels. Your own wheels are in the same list. **Share my model...** offers the
-  one you choose to everyone.
+  keeps them, so you can switch between wheels. Your own wheels are in the same list, with your names and notes for them
+  (the notes stay on your PC). **Share...** offers the chosen one to everyone.
 - **Your hands:** from the headset's hand tracking, either the real hands from the cameras or a Quest-style
   silhouette; margin and finger length can be tuned in the overlay.
 - **In-game overlay (Ctrl+F12):** move, tilt, turn and resize the wheel model while you sit in the car and look at
@@ -204,7 +204,7 @@ page, with a box for each choice; both can be changed any time in Studio, **Abou
 
 - **Report a problem** sends what the form shows, only when you click Send, to `pracinglab.com` (stored privately),
   with a random installation number (the same as for usage data), so reports from the same PC can be told apart.
-- **Wheel models:** opening the list and downloading asks GitHub, nothing about you is sent. **Share my model...** sends
+- **Wheel models:** opening the list and downloading asks GitHub, nothing about you is sent. **Share...** sends
   what the form shows (model, photo, brand, model name, description; your name and e-mail only if you give them), only
   when you click Share. The e-mail stays private with the developer; the rest is public after a check.
   The models are in the [wheel-models](https://github.com/pstefanov89/PRacing-MR/tree/wheel-models) branch
