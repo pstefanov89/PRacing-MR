@@ -20,7 +20,7 @@ MAX_OBJ = 12_000_000
 MAX_TRIANGLES = 150_000
 TEXT = {"brand": 40, "model": 60, "description": 600, "author": 40}
 LICENSE = "CC0-1.0"
-KINDS = {"wheel": "models", "shifter": "shifters"}   # its list in index.json; a Studio without shifters reads only "models"
+KINDS = {"wheel": "models", "shifter": "shifters", "buttonbox": "buttonboxes"}   # its list in index.json; a Studio without shifters reads only "models"
 
 
 def need(ok, why):
@@ -47,7 +47,7 @@ def check_obj(gz: bytes) -> int:
     need(all(math.isfinite(x) and abs(x) <= 1 for p in v for x in p), "a vertex is too far")
     need(all(1 <= i <= len(v) for f in faces for i in f), "a triangle without a vertex")
     span = 1000 * max(max(p[k] for p in v) - min(p[k] for p in v) for k in (0, 1))
-    need(100 <= span <= 600, f"{span:.0f} mm is not a steering wheel or a shifter")
+    need(100 <= span <= 600, f"{span:.0f} mm is not a steering wheel, a shifter or a button box")
     return len(faces)
 
 
