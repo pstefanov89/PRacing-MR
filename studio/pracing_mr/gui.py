@@ -1280,8 +1280,18 @@ class MainWindow(QMainWindow):
         # 27.12: познат файл, въведен някога с чужд диаметър (Neo GT: 330 вместо 301): един ред с бутон, само тогава
         self.file_size_button = theme.button("", "accent")
         self.file_size_button.clicked.connect(self.on_file_size)
-        self.file_size_button.hide()
-        preview.body.addWidget(self.file_size_button, 0, Qt.AlignLeft)
+        self.keep_size_button = theme.button("")        # 27.12 (потребителят): „ако човек не иска да го скейлва“
+        self.keep_size_button.clicked.connect(self.on_keep_size)
+        self.file_size_text = QLabel()
+        self.file_size_text.setWordWrap(True)
+        self.file_size_row = QWidget()
+        row = QHBoxLayout(self.file_size_row)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.addWidget(self.file_size_text, 1)
+        row.addWidget(self.file_size_button)
+        row.addWidget(self.keep_size_button)
+        self.file_size_row.hide()
+        preview.body.addWidget(self.file_size_row)
         self._size_check = None         # (future, пътят)
         self._real_size = ("", 0.0)     # файл, чийто диаметър е върнат към истинския: и Model size отпада
         self.size_poll = QTimer(self, interval=100)
@@ -1419,7 +1429,7 @@ class MainWindow(QMainWindow):
             return False
         self.cfg.remember_model(self.cfg.model)
         self._size_check = None
-        self.file_size_button.hide()
+        self.file_size_row.hide()
         self._new_file = ""
         self._model_into_widgets(settings.ModelSettings(path=str(src), **opts))
         self.cfg.model = self.model_settings_from_widgets()    # закръглени като полетата: Save не го строи наново
@@ -1493,7 +1503,7 @@ class MainWindow(QMainWindow):
         self.cfg.remember_model(self.cfg.model)       # тези на досегашния
         known = self.cfg.recall_model(path)
         self._new_file = "" if known else path
-        self.file_size_button.hide()
+        self.file_size_row.hide()
         self._size_check = None
         self._model_into_widgets(known[0] if known else settings.ModelSettings(path=path))
         self.cfg.model = self.model_settings_from_widgets()
@@ -1507,9 +1517,9 @@ class MainWindow(QMainWindow):
     def check_file_size(self, m) -> None:
         """Диаметърът в изходния файл на заредения модел (m: от какво е направен) във фона -> poll_file_size.
         27.12 (потребителят): Neo GT пак беше 330 мм, защото дойде с Previous model, а проверката беше само за файл."""
-        self.file_size_button.hide()
+        self.file_size_row.hide()
         self._size_check = None
-        if m is None or not Path(m.path).is_file():
+        if m is None or not Path(m.path).is_file() or self.cfg._model_key(m.path) in self.cfg.keep_size:
             return
         path, opt = m.path, m.options()
         self._size_check = (self._pool.submit(lambda: model_import.guess_size(*self.importer.load(path), opt)), path,
@@ -1532,15 +1542,24 @@ class MainWindow(QMainWindow):
         now = self.size_spin.value()
         if size and self.model_path_edit.text().strip() == shown and abs(size - now) > 0.02 * size:
             self._real_size = (path, size)
-            self.file_size_button.setText(f"The file is {size:g} mm wide, not {now:g}: use {size:g} mm")
-            self.file_size_button.show()
+            self.file_size_text.setText(f"The file says {size:g} mm, this model is {now:g} mm.")
+            self.file_size_button.setText(f"Use {size:g} mm")
+            self.keep_size_button.setText(f"Keep {now:g} mm")
+            self.file_size_row.show()
+
+    def on_keep_size(self) -> None:
+        """Диаметърът остава, както е въведен, и за този файл повече не се пита."""
+        key = self.cfg._model_key(self._real_size[0])
+        self.cfg.keep_size = [k for k in self.cfg.keep_size if k != key][-39:] + [key]
+        self.file_size_row.hide()
+        self.save_settings()
 
     def on_file_size(self) -> None:
         """Model size от overlay-а е нагласяван за сбъркания диаметър: и той се връща на 100 %."""
         path, size = self._real_size
         if self.model_path_edit.text().strip() != path:     # от списъка е зареден готовият модел: строи се от файла му
             self.choose_model(path)
-        self.file_size_button.hide()
+        self.file_size_row.hide()
         self._size_check = None
         self._new_file = ""
         self.size_spin.setValue(size)
@@ -1826,7 +1845,7 @@ class MainWindow(QMainWindow):
         """Настройките на модела в играта; прегледът се маха."""
         self.preview_timer.stop()
         self._fixed_size, self._size_check = "", None
-        self.file_size_button.hide()
+        self.file_size_row.hide()
         self._build_again = False
         if self._build is not None:
             self.poll_preview(wait=True)

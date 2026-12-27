@@ -102,19 +102,19 @@ def test_old_wrong_diameter_is_offered_from_the_file(window, tmp_path, in_game):
     if not in_game:
         choose(window, other)
         window.poll_file_size(wait=True)
-        assert window.file_size_button.isHidden() and window.on_save_model()     # нов файл: няма разлика
+        assert window.file_size_row.isHidden() and window.on_save_model()     # нов файл: няма разлика
     window.choose_model(str(neo))               # в играта е същият: няма какво да се строи, но разликата пак се казва
     window.poll_preview(wait=True)
     window.poll_file_size(wait=True)
-    assert window.size_spin.value() == 330 and not window.file_size_button.isHidden()
+    assert window.size_spin.value() == 330 and not window.file_size_row.isHidden()
     assert "301" in window.file_size_button.text()
     window.on_file_size()
-    assert window.size_spin.value() == pytest.approx(301, abs=0.5) and window.file_size_button.isHidden()
+    assert window.size_spin.value() == pytest.approx(301, abs=0.5) and window.file_size_row.isHidden()
     assert window.on_save_model() and placement.load(pose).scale == 1.0
     choose(window, other)
     choose(window, neo)                                                          # вече е верен: не пита пак
     window.poll_file_size(wait=True)
-    assert window.size_spin.value() == pytest.approx(301, abs=0.5) and window.file_size_button.isHidden()
+    assert window.size_spin.value() == pytest.approx(301, abs=0.5) and window.file_size_row.isHidden()
 
 
 @pytest.mark.parametrize("way", ["previous", "list"])
@@ -133,14 +133,14 @@ def test_wrong_diameter_is_offered_however_it_is_loaded(window, tmp_path, way): 
     else:
         assert window.load_library_model(window.my_models(), "before-it")
     window.poll_file_size(wait=True)
-    assert not window.file_size_button.isHidden() and "301" in window.file_size_button.text()
+    assert not window.file_size_row.isHidden() and "301" in window.file_size_button.text()
     window.on_file_size()
-    assert window.size_spin.value() == pytest.approx(301, abs=0.5) and window.file_size_button.isHidden()
+    assert window.size_spin.value() == pytest.approx(301, abs=0.5) and window.file_size_row.isHidden()
     assert window.on_save_model() and placement.load(pose).scale == 1.0
     width = np.ptp(wheel_mesh.read_obj(model_history.default_files().obj).vertices[:, 0]) * 1000
     assert width == pytest.approx(301 + 2 * window.margin_spin.value(), abs=2.5)
     window.poll_file_size(wait=True)
-    assert window.file_size_button.isHidden()
+    assert window.file_size_row.isHidden()
 
 
 @pytest.mark.parametrize("save, twice", [(True, False), (False, False), (True, True)])
@@ -163,7 +163,7 @@ def test_fixed_diameter_is_fixed_in_the_list_too(window, tmp_path, save, twice):
     assert window.on_save_model()
     assert window.load_library_model(lib, wrong.id)
     window.poll_file_size(wait=True)
-    assert not window.file_size_button.isHidden()
+    assert not window.file_size_row.isHidden()
     window.on_file_size()
     if save:
         assert window.on_save_model()
@@ -177,7 +177,31 @@ def test_fixed_diameter_is_fixed_in_the_list_too(window, tmp_path, save, twice):
     window.on_revert_model()
     window.load_library_model(lib, mine[0].id)
     window.poll_file_size(wait=True)
-    assert window.file_size_button.isHidden()
+    assert window.file_size_row.isHidden()
+
+
+def test_other_diameter_can_be_kept(window, tmp_path):  # noqa: F811
+    """27.12 (потребителят): който нарочно е сложил друг размер, да може да махне подсказката; помни се."""
+    neo, other = wheel_file(tmp_path / "neo.obj", 301), wheel_file(tmp_path / "other.obj", 270)
+    choose(window, neo)
+    window.size_spin.setValue(330)
+    assert window.on_save_model()
+    choose(window, other)
+    assert window.on_save_model() and window.on_previous_model() == "preview"
+    window.poll_file_size(wait=True)
+    assert not window.file_size_row.isHidden() and window.keep_size_button.text() == "Keep 330 mm"
+    window.on_keep_size()
+    assert window.file_size_row.isHidden() and window.size_spin.value() == 330
+    for load in (lambda: window.choose_model(str(neo)), window.on_previous_model,
+                 lambda: window.load_library_model(window.my_models(), "before-it")):
+        window.on_revert_model()
+        load()
+        window.poll_file_size(wait=True)
+        window.poll_preview(wait=True)
+        assert window.file_size_row.isHidden() and window.size_spin.value() == pytest.approx(330, abs=7)   # измерено 335.2: + ореолът 2 мм
+    window.save_settings()
+    assert StudioSettings.load(window.settings_path).keep_size == window.cfg.keep_size != []
+    assert StudioSettings.from_dict({"keep_size": 5}).keep_size == []
 
 
 def test_previous_model_without_revert_first(window, tmp_path):  # noqa: F811

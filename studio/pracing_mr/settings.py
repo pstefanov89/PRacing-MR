@@ -151,6 +151,7 @@ class StudioSettings:
     model_prev: ModelSettings | None = None
     # 23.12: файл (пътят) -> {"settings": ModelSettings, "scale": мащабът от overlay-а}; само на този компютър
     model_memory: dict = field(default_factory=dict)
+    keep_size: list = field(default_factory=list)      # 27.12: файлове с нарочно друг диаметър (Keep ... mm)
     wheel_visible: bool = True
     hands_visible: bool = True
     # действие (bindings.NAMES) -> {"device": име, "device_id": номер, "button": от 1}; клавишите са в bindings.ini
@@ -231,6 +232,7 @@ class StudioSettings:
 
         return cls(steering=pick(SteeringSettings, d.get("steering")), model=pick(ModelSettings, d.get("model")),
                    model_live=maybe(d.get("model_live")), model_prev=maybe(d.get("model_prev")),
+                   keep_size=[k for k in d["keep_size"] if isinstance(k, str)] if isinstance(d.get("keep_size"), list) else [],
                    model_memory=dict(d["model_memory"]) if isinstance(d.get("model_memory"), dict) else {},
                    wheel_visible=bool(d.get("wheel_visible", True)),
                    hands_visible=bool(d.get("hands_visible", True)),
