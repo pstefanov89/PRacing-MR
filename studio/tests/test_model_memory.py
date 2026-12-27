@@ -1,5 +1,5 @@
 """23.12 (потребителят): новият файл сам дава диаметъра си, а всеки волан помни настройките и мащаба си. Поводът:
-GT Neo (301 мм) излезе с 330 от стария волан, намален беше на 93 % в играта, а после и старият остана с 93 %."""
+Neo GT (301 мм) излезе с 330 от стария волан, намален беше на 93 % в играта, а после и старият остана с 93 %."""
 import json
 
 import numpy as np
@@ -84,13 +84,14 @@ def test_model_size_in_the_game_goes_with_the_wheel(window, tmp_path):  # noqa: 
     assert (p.x, p.y, p.z, p.pitch_deg) == (0.1, 1.0, -0.4, -15.0)                     # мястото не мърда
     choose(window, a)
     assert window.on_save_model() and scale() == pytest.approx(0.93)
-    assert window.on_previous_model() == "restored" and scale() == 1.0
+    assert window.on_previous_model() == "preview" and scale() == pytest.approx(0.93)     # 27.12: в играта - чак със Save
+    assert window.on_save_model() and scale() == 1.0
     assert window.size_spin.value() == pytest.approx(270, abs=0.5)
 
 
 @pytest.mark.parametrize("in_game", [True, False])
 def test_old_wrong_diameter_is_offered_from_the_file(window, tmp_path, in_game):  # noqa: F811
-    """27.12: GT Neo (301 мм) беше внесен с 330 от предишния волан и смален до 93 % в играта; файлът се помни с 330."""
+    """27.12: Neo GT (301 мм) беше внесен с 330 от предишния волан и смален до 93 % в играта; файлът се помни с 330."""
     pose = settings.wheel_pose_path()
     placement.save(placement.WheelPlacement(0.1, 1.0, -0.4), pose)
     neo, other = wheel_file(tmp_path / "neo.obj", 301), wheel_file(tmp_path / "other.obj", 270)
@@ -132,10 +133,26 @@ def test_previous_model_without_revert_first(window, tmp_path):  # noqa: F811
             assert files.has_new()
         window.refresh_model_buttons()
         assert window.previous_model_button.isEnabled()
-        assert window.on_previous_model() == "restored"
+        assert window.on_previous_model() == "preview"
+        assert (files.obj.read_bytes(), files.prev_obj.read_bytes()) == (live, prev)      # играта не се пипа
+        assert window.on_previous_model() == "reverted" and not files.has_new()           # второ натискане: обратно
+        assert not window.model_dirty() and files.obj.read_bytes() == live
+        assert window.on_previous_model() == "preview" and window.on_save_model()
         assert (files.obj.read_bytes(), files.prev_obj.read_bytes()) == (prev, live)
         assert not files.has_new() and not window.model_dirty() and not window.preview_timer.isActive()
         assert window.axis_x_spin.value() == 0
+
+
+def test_previous_model_without_its_source_file(window, tmp_path):  # noqa: F811
+    a, b = wheel_file(tmp_path / "a.obj", 300), wheel_file(tmp_path / "b.obj", 270)
+    for f in (a, b):
+        choose(window, f)
+        assert window.on_save_model()
+    files = model_history.default_files()
+    prev, live = files.prev_obj.read_bytes(), files.obj.read_bytes()
+    (tmp_path / "a.obj").unlink()
+    assert window.on_previous_model() == "preview" and files.obj.read_bytes() == live
+    assert window.save_model_button.isEnabled() and window.on_save_model() and files.obj.read_bytes() == prev
 
 
 def test_shared_model_has_no_personal_settings(window, tmp_path):  # noqa: F811

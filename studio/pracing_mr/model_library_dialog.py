@@ -515,7 +515,7 @@ def brand_box(text: str = "") -> QComboBox:
     b = QComboBox(editable=True)
     b.addItems(ml.BRANDS)
     b.setCurrentIndex(-1)
-    b.lineEdit().setPlaceholderText("Brand (for example Simagic)")
+    b.lineEdit().setPlaceholderText("Brand")
     b.lineEdit().setMaxLength(ml.LIMITS["brand"])
     b.setEditText(text)
     return b
@@ -535,11 +535,11 @@ class EditDialog(QDialog):
         name.setStyleSheet("font-weight: 600;")
         lay.addWidget(name)
         self.brand = brand_box(label["brand"])
-        self.model = QLineEdit(label["model"], placeholderText="Model (for example GT Neo)", maxLength=ml.LIMITS["model"])
+        self.model = QLineEdit(label["model"], placeholderText="Model", maxLength=ml.LIMITS["model"])
         self.note = QTextEdit()
         self.note.setAcceptRichText(False)
         self.note.setPlainText(label["note"])
-        self.note.setPlaceholderText("Your note (for example: the scan from November, without the paddles)")
+        self.note.setPlaceholderText("Your note")
         self.note.setMaximumHeight(110)
         for w in (self.brand, self.model):
             w.setVisible(e.mine)
@@ -592,7 +592,7 @@ class ShareDialog(QDialog):
         lay.addLayout(row)
         known = known or {}
         self.brand = brand_box(known.get("brand", ""))
-        self.model = QLineEdit(known.get("model", ""), placeholderText="Model (for example GT Neo)", maxLength=ml.LIMITS["model"])
+        self.model = QLineEdit(known.get("model", ""), placeholderText="Model", maxLength=ml.LIMITS["model"])
         self.description = QTextEdit()
         self.description.setAcceptRichText(False)
         self.description.setPlaceholderText("Description: how it was made, what it includes (paddles, quick release)")

@@ -130,7 +130,7 @@ def test_import_writes_proposal_then_apply(window, tmp_path):
     assert StudioSettings.load(window.settings_path).model == m
 
 
-def test_back_discards_then_restores_previous(window, tmp_path):
+def test_revert_and_previous_model(window, tmp_path):
     window.model_path_edit.setText(str(ring_file(tmp_path)))
     window.size_spin.setValue(300)
     window.on_import()
@@ -138,12 +138,18 @@ def test_back_discards_then_restores_previous(window, tmp_path):
     first = wheel_mesh.read_obj(settings.wheel_obj_path()).vertices[:, 0].max()
     window.size_spin.setValue(350)
     window.on_import()
-    assert window.on_back_model() == "discarded"  # не ти харесва: махнато, в играта е старият
+    window.on_revert_model()                      # не ти харесва: махнато, в играта е старият
     assert wheel_mesh.read_obj(settings.wheel_obj_path()).vertices[:, 0].max() == first
+    assert window.size_spin.value() == 300        # Revert връща и настройките
+    window.size_spin.setValue(350)
     window.on_import()
     window.on_apply_model()
     assert wheel_mesh.read_obj(settings.wheel_obj_path()).vertices[:, 0].max() > first
-    assert window.on_back_model() == "restored" and "Restored" in window.model_state.text()
+    big = settings.wheel_obj_path().read_bytes()
+    # 27.12 (потребителят): преди отиваше направо в играта; вече само преглед, до Save
+    assert window.on_previous_model() == "preview" and "NOT in the game" in window.model_state.text()
+    assert settings.wheel_obj_path().read_bytes() == big and window.save_model_button.isEnabled()
+    assert window.on_save_model()
     assert wheel_mesh.read_obj(settings.wheel_obj_path()).vertices[:, 0].max() == first
 
 

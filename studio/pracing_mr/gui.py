@@ -100,7 +100,7 @@ class WheelView(QWidget):
         self.extent = 160.0  # мм от центъра до най-далечната точка
         self.background = theme.PANEL
         # 22.12: силуетът се рисува веднъж в картинка и после само се върти. Преди: всички триъгълници (37 000 при
-        # GT Neo, 53 ms) на всеки tick, и заради заетия GIL новият модел се строеше 22-31 s вместо 3-5 s
+        # Neo GT, 53 ms) на всеки tick, и заради заетия GIL новият модел се строеше 22-31 s вместо 3-5 s
         self._image: QPixmap | None = None
         self._image_key = None
 
@@ -1258,8 +1258,8 @@ class MainWindow(QMainWindow):
         self.revert_model_button.setToolTip("Back to the settings of the model in the game.")
         self.revert_model_button.clicked.connect(self.on_revert_model)
         self.previous_model_button = theme.button("Previous model", "ghost")
-        self.previous_model_button.setToolTip("Brings back the model that was in the game before the last save (press "
-                                              "again to undo).")
+        self.previous_model_button.setToolTip("Shows the model that was in the game before the last save. It goes into "
+                                              "the game with Save to game.")
         self.previous_model_button.clicked.connect(self.on_previous_model)
         # 11.12 (потребителят): моделът с тези настройки и като файл (OBJ, STL, PLY, GLB)
         buttons.addWidget(self.save_model_button)
@@ -1277,7 +1277,7 @@ class MainWindow(QMainWindow):
         self.model_state = QLabel()
         self.model_state.setWordWrap(True)
         preview.body.addWidget(self.model_state)
-        # 27.12: познат файл, въведен някога с чужд диаметър (GT Neo: 330 вместо 301): един ред с бутон, само тогава
+        # 27.12: познат файл, въведен някога с чужд диаметър (Neo GT: 330 вместо 301): един ред с бутон, само тогава
         self.file_size_button = theme.button("", "accent")
         self.file_size_button.clicked.connect(self.on_file_size)
         self.file_size_button.hide()
@@ -1467,7 +1467,7 @@ class MainWindow(QMainWindow):
 
     def choose_model(self, path: str) -> None:
         """23.12 (потребителят): познат файл идва с въведените за него настройки; нов - с тези по подразбиране и
-        диаметъра от файла (GT Neo беше излязъл с диаметъра на предишния волан)."""
+        диаметъра от файла (Neo GT беше излязъл с диаметъра на предишния волан)."""
         self.cfg.remember_model(self.cfg.model)       # тези на досегашния
         known = self.cfg.recall_model(path)
         self._new_file = "" if known else path
@@ -1729,7 +1729,7 @@ class MainWindow(QMainWindow):
         self.load_mesh_preview()
         self.reload_pose()
         if ok:
-            self._model_state("Saved: the model is in the game. Previous model brings the old one back.", theme.OK)
+            self._model_state("Saved: the model is in the game. Previous model shows the old one again.", theme.OK)
         return ok
 
     def _keep_previous(self, files, new: settings.ModelSettings) -> None:
@@ -1787,31 +1787,42 @@ class MainWindow(QMainWindow):
         if model_history.default_files().obj.exists():
             self._model_state("Reverted: this is the model in the game.", theme.MUTED)
 
-    def on_back_model(self) -> str:
-        """Без преглед: предишният модел в играта (и неговите настройки); с преглед: махва го."""
-        self.cfg.remember_model(self.cfg.model_live, self._live_scale())
-        self._new_file = ""
-        what = model_history.default_files().back()
-        if what == "restored":
-            self.cfg.model_live, self.cfg.model_prev = self.cfg.model_prev, self.cfg.model_live
-            if self.cfg.model_live is not None:
-                self._model_into_widgets(self.cfg.model_live)
-                self.cfg.model = self.model_settings_from_widgets()
-            self.save_settings()
-        self.load_mesh_preview()
-        self.reload_pose()
-        if what == "discarded":
-            self._model_state("The preview is dropped. The model in the game stays.", theme.MUTED)
-        elif what == "restored":
-            self._model_state("Restored the previous model and its position (press again to undo).", theme.OK)
-        return what
-
     def on_previous_model(self) -> str:
-        """27.12 (потребителят): и с незаписана промяна (преместена ос): тя пада сама, без Revert преди това."""
-        if self._build is not None or self.preview_timer.isActive() or model_history.default_files().has_new() \
-                or self.model_dirty():
-            self.on_revert_model()
-        return self.on_back_model()
+        """Предишният модел като преглед, с неговите настройки; второ натискане: пак този в играта.
+        27.12 (потребителят): преди двата си сменяха местата направо в играта. В играта отива само със Save to game.
+        И с незаписана промяна работи: тя пада сама. -> "preview", "reverted" или "" (няма предишен)."""
+        files = model_history.default_files()
+        if not files.has_prev():
+            return ""
+        shown = files.has_new() and self._build is None and not self.preview_timer.isActive() and \
+            files.new_obj.read_bytes() == files.prev_obj.read_bytes()
+        self.cfg.remember_model(self.cfg.model_live, self._live_scale())
+        self.on_revert_model()
+        self._new_file = ""
+        if shown:
+            return "reverted"
+        m = self.cfg.model_prev
+        if m is None or not Path(m.path).is_file():     # изходният файл го няма: от копие в списъка
+            lib = model_library.Library()
+            mid = lib.find(files.prev_obj)
+            if not mid:
+                try:
+                    kept = lib.keep(files.prev_obj, render_photo(files.prev_obj), asdict(m) if m else None, self.file_name(m))
+                except (OSError, ValueError, IndexError) as e:
+                    self._model_state(f"The model cannot be loaded: {e}", theme.WARN)
+                    return ""
+                mid = kept.id
+            if not self.load_library_model(lib, mid):
+                return ""
+        else:
+            files.new_obj.write_bytes(files.prev_obj.read_bytes())
+            files.new_pose.unlink(missing_ok=True)
+            self._model_into_widgets(m)
+            self.cfg.model = self.model_settings_from_widgets()     # закръглени: Save не го строи наново
+            self.save_settings()
+            self.load_mesh_preview()
+        self._model_state("Preview: the previous model. NOT in the game yet: Save to game, or Revert.", theme.WARN)
+        return "preview"
 
     # ---------- обект "Wheel": Position ----------
 
