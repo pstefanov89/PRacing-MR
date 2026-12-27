@@ -235,7 +235,6 @@ struct PerfFrame {
 
 constexpr double kPerfWindowS = 30.0;    // 1% low и изпуснатите кадри са за последните 30 s
 constexpr double kPerfAverageS = 0.5;    // fps е средното за 0.5 s (27.12; беше 1 s и падането се виждаше късно)
-constexpr double kPerfDropShownS = 1.0;  // толкова fps остава оранжев след изпуснат кадър
 // 27.12 (потребителят: „числото не е истината, на графиката подскача“): времената са за последните 0.25 s, колкото е
 // и паузата между две рисувания (беше 1 s)
 constexpr double kPerfTimesS = 0.25;
@@ -375,7 +374,6 @@ struct PerfNumbers {
   PerfLimiter limiter = PerfLimiter::kUnknown;
   int over = kPerfOver30s;         // за колко време са low и dropped
   int dropped = 0;
-  int just_dropped = 0;            // за последната секунда
   uint32_t width = 0, height = 0;  // на око
   bool d3d12 = false;
   // датчиците (perf_sensors): < 0 = не се знае
@@ -451,13 +449,9 @@ inline void FillPerfNumbers(const PerfHistory& h, PerfNumbers* n) {
   n->sent_ms = cpu_n ? static_cast<float>(sent / cpu_n) : 0;
   n->half_rate = checked >= 40 && twos * 10 >= checked * 9;
   const int expected = n->half_rate ? 2 : 1;
-  n->dropped = n->just_dropped = 0;
-  double ago = 0;
+  n->dropped = 0;
   for (size_t i = 0; i < used; ++i) {
-    const int lost = (std::max)(0, h.At(i).periods - expected);
-    n->dropped += lost;
-    if (ago < kPerfDropShownS * 1000) n->just_dropped += lost;
-    ago += h.At(i).interval_ms;
+    n->dropped += (std::max)(0, h.At(i).periods - expected);
   }
   // 1% low: средното от най-бавния 1 % от кадрите; под 100 кадъра няма смисъл
   n->low = 0;
@@ -567,14 +561,15 @@ struct PerfText {
   bool Header() const { return !fps.empty() || !hz.empty() || !low.empty() || !note.empty(); }
 };
 
-// Зелено: държи херците; оранжево: малко под тях или току-що е изпуснат кадър (27.12, потребителят: стътърът се усеща,
-// а средното си стои 90); червено: далеч. На половин честота се сравнява с половината: 45 при 90 Hz е зелено (решение
+// Зелено: държи херците; оранжево: малко под тях; червено: далеч. Цветът е само за числото, което се вижда:
+// 27.12 оранжевото оставаше 1 s след изпуснат кадър и потребителят виждаше оранжево 90 (бъг за него; махнато, изпуснатото
+// се вижда в числото за 0.5 s, в графиката и в „Dropped“). На половин честота се сравнява с половината: 45 при 90 Hz е зелено (решение
 // на потребителя, 27.12; ще се гледа пак след тестове).
-inline PerfTone FpsTone(float fps, float hz, bool half_rate, int just_dropped = 0) {
+inline PerfTone FpsTone(float fps, float hz, bool half_rate) {
   if (fps <= 0 || hz <= 0) return PerfTone::kNormal;
   if (half_rate) hz /= 2;
   if (PerfFar(fps, hz)) return PerfTone::kBad;
-  return PerfHolds(fps, hz) && !just_dropped ? PerfTone::kGood : PerfTone::kWarn;
+  return PerfHolds(fps, hz) ? PerfTone::kGood : PerfTone::kWarn;
 }
 
 namespace perf_detail {
@@ -599,7 +594,7 @@ inline PerfText MakePerfText(const PerfConfig& c, const PerfNumbers& n) {
   PerfText t;
   if (on(kPerfFps)) {
     t.fps = n.fps > 0 ? Fmt("%.0f", n.fps) : "-";
-    t.fps_tone = FpsTone(n.fps, n.hz, n.half_rate, n.just_dropped);
+    t.fps_tone = FpsTone(n.fps, n.hz, n.half_rate);
   }
   if (on(kPerfHeadset) && n.hz > 0) t.hz = Fmt("%.0f Hz", n.hz);
   if (on(kPerfLow)) t.low = n.low > 0 ? Fmt("1%% low %.0f", n.low) : "1% low -";

@@ -1407,16 +1407,25 @@ int main(int argc, char** argv) {
       CHECK(v.limiter == PerfLimiter::kNone);
     }
 
-    // 27.12: един изпуснат кадър: оранжево за секунда, после пак зелено; броят за 30 s остава
+    // 27.12: един изпуснат кадър: 88 в оранжево, докато е в средното (0.5 s), после 90 и веднага зелено (потребителят:
+    // оранжево 90 е бъг; преди цветът се задържаше 1 s); броят за 30 s остава
     PerfHistory one;
     PerfNumbers on;
     on.hz = 90;
     for (int i = 0; i < 300; ++i) one.Push({i == 299 ? 22.222f : 11.111f, 4.0f, i == 299 ? 2 : 1});
     FillPerfNumbers(one, &on);
-    CHECK(on.just_dropped == 1 && FpsTone(on.fps, on.hz, on.half_rate, on.just_dropped) == PerfTone::kWarn);
-    for (int i = 0; i < 95; ++i) one.Push({11.111f, 4.0f, 1});
-    FillPerfNumbers(one, &on);
-    CHECK(on.just_dropped == 0 && on.dropped == 1 && FpsTone(on.fps, on.hz, on.half_rate, on.just_dropped) == PerfTone::kGood);
+    PerfConfig fps_only;
+    PerfText shown = MakePerfText(fps_only, on);
+    CHECK(shown.fps == "88" && shown.fps_tone == PerfTone::kWarn);
+    int green_90 = 0;
+    for (int i = 0; i < 95; ++i) {
+      one.Push({11.111f, 4.0f, 1});
+      FillPerfNumbers(one, &on);
+      shown = MakePerfText(fps_only, on);
+      CHECK((shown.fps == "90" || shown.fps == "89") == (shown.fps_tone == PerfTone::kGood));
+      green_90 += shown.fps == "90";
+    }
+    CHECK(green_90 > 45 && on.dropped == 1);
 
     // 27.12: спайк на GPU, докато средното на Windows за секундата е още ниско: вижда се в числото, върха и графиката
     PerfHistory spike;
@@ -1443,13 +1452,13 @@ int main(int argc, char** argv) {
       auto tone = [&](int fps) { return FpsTone(static_cast<float>(fps), r, false); };
       CHECK(tone(rate) == PerfTone::kGood && tone(green) == PerfTone::kGood && tone(green - 1) == PerfTone::kWarn);
       CHECK(tone(orange) == PerfTone::kWarn && tone(red) == PerfTone::kBad && red == orange - 1);
-      CHECK(FpsTone(r / 2, r, true) == PerfTone::kGood && FpsTone(r / 2, r, true, 1) == PerfTone::kWarn &&
+      CHECK(FpsTone(r / 2, r, true) == PerfTone::kGood &&
             FpsTone(r / 2, r, false) == PerfTone::kBad && FpsTone(r / 3, r, true) == PerfTone::kBad);
     }
     // цветът е за числото, което се вижда: 88.6 се пише 89, а 89.98 Hz са 90
     CHECK(FpsTone(88.6f, 90, false) == PerfTone::kGood && FpsTone(88.4f, 90, false) == PerfTone::kWarn &&
           FpsTone(89, 89.98f, false) == PerfTone::kGood &&
-          FpsTone(90, 90, false, 1) == PerfTone::kWarn && FpsTone(60, 90, false, 9) == PerfTone::kBad &&
+          FpsTone(60, 90, false) == PerfTone::kBad &&
           FpsTone(0, 90, false) == PerfTone::kNormal && FpsTone(60, 0, false) == PerfTone::kNormal);
 
     // текстът
