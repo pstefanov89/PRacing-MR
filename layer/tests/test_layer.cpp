@@ -1383,6 +1383,23 @@ int main(int argc, char** argv) {
       CHECK(v.limiter == PerfLimiter::kNone);
     }
 
+    // 27.12: спайк на GPU, докато средното на Windows за секундата е още ниско: вижда се в числото, върха и графиката
+    PerfHistory spike;
+    for (int i = 0; i < 300; ++i) spike.Push({11.111f, 4.0f, 1}), spike.PushGpu(i < 290 ? 7.5f : i == 295 ? 24.0f : 15.0f);
+    PerfNumbers sp;
+    sp.hz = 90, sp.game_gpu_share = 68;    // 7.6 ms от 11.1
+    FillPerfNumbers(spike, &sp);
+    CHECK(sp.gpu_ms > 10.5f);              // преди: 7.6
+    NEAR(sp.gpu_max_ms, 24.0f, 0.5f);
+    NEAR(sp.cpu_max_ms, 4.0f, 1e-3);
+    // бави процесорът и картата чака половината време: паузите пак не се броят
+    PerfHistory starved;
+    for (int i = 0; i < 300; ++i) starved.Push({20.0f, 19.0f, 2}), starved.PushGpu(18.0f);
+    PerfNumbers st;
+    st.hz = 90, st.game_gpu_share = 40;
+    FillPerfNumbers(starved, &st);
+    NEAR(st.gpu_ms, 8.0f, 0.1f);
+
     CHECK(FpsTone(89.5f, 90, false) == PerfTone::kGood && FpsTone(80, 90, false) == PerfTone::kWarn &&
           FpsTone(60, 90, false) == PerfTone::kBad && FpsTone(45, 90, true) == PerfTone::kWarn &&
           FpsTone(0, 90, false) == PerfTone::kNormal && FpsTone(60, 0, false) == PerfTone::kNormal);

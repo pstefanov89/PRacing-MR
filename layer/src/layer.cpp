@@ -1859,9 +1859,9 @@ XrResult EndFrame(XrSession session, const XrFrameEndInfo* info, double entered)
     LogLayerCost(*s, s->frames ? "last 900 frames" : nullptr);
     if (s->perf_watch.Running() && s->frames) {
       const PerfNumbers n = s->perf_watch.Numbers();
-      Log("performance: %.1f fps, 1%% low %.1f, %.0f Hz%s, CPU %.1f ms (%.1f until the frame is sent), GPU %.1f ms, dropped %d (%s), GPU load %.0f %%, encoder %.0f %%, "
+      Log("performance: %.1f fps, 1%% low %.1f, %.0f Hz%s, CPU %.1f ms (%.1f until the frame is sent), GPU %.1f ms, slowest frame in 2 s CPU %.1f / GPU %.1f ms, dropped %d (%s), GPU load %.0f %%, encoder %.0f %%, "
           "busiest core %.0f %%, video memory %.1f of %.1f GB", n.fps, n.low, n.hz, n.half_rate ? " (half rate)" : "",
-          n.cpu_ms, n.sent_ms, n.gpu_ms, n.dropped, PerfOverKey(n.over), n.gpu_load, n.encoder_load, n.cpu_core, n.vram_used_gb, n.vram_total_gb);
+          n.cpu_ms, n.sent_ms, n.gpu_ms, n.cpu_max_ms, n.gpu_max_ms, n.dropped, PerfOverKey(n.over), n.gpu_load, n.encoder_load, n.cpu_core, n.vram_used_gb, n.vram_total_gb);
     }
   }
   ++s->frames;

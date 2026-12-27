@@ -352,6 +352,7 @@ struct PerfNumbers {
   bool half_rate = false;          // играта върви точно на половината херци
   float budget_ms = 0;             // времето за кадър на дисплея (90 Hz: 11.1)
   float cpu_ms = 0, gpu_ms = 0, sent_ms = 0;
+  float cpu_max_ms = 0, gpu_max_ms = 0;  // най-бавният кадър от показаните в графиката (2 s)
   PerfLimiter limiter = PerfLimiter::kUnknown;
   int over = kPerfOver30s;         // за колко време са low и dropped
   int dropped = 0;
@@ -439,14 +440,17 @@ inline void FillPerfNumbers(const PerfHistory& h, PerfNumbers* n) {
   for (size_t i = 0; i < gn; ++i) gpu += h.Gpu(i);
   n->gpu_ms = gn ? static_cast<float>(gpu / static_cast<double>(gn)) : 0;
   // Отметките мерят от началото до края на кадъра, с паузите, в които картата чака процесора. Windows знае колко от
-  // времето тя е работила за играта: повече от това не може да е било.
+  // времето тя е работила за играта: оттам е делът на истинската работа. 27.12 (потребителят: „не отразява спайковете“):
+  // делът се смята от цяла секунда, колкото е и средното на Windows, и се прилага на всеки кадър; преди самото число се
+  // режеше до средното и върховете изчезваха. Малка разлика (броячите не са точни) не се пипа.
   float busy = 1;
-  if (n->game_gpu_share >= 1 && n->fps > 0 && n->gpu_ms > 0) {
-    const float busy_ms = n->game_gpu_share / 100.0f * 1000.0f / n->fps;
-    if (busy_ms < n->gpu_ms) {
-      busy = busy_ms / n->gpu_ms;
-      n->gpu_ms = busy_ms;
-    }
+  double second = 0;
+  const size_t sn = (std::min)(h.GpuSize(), static_cast<size_t>((std::max)(recent_n, 1)));
+  for (size_t i = 0; i < sn; ++i) second += h.Gpu(i);
+  if (n->game_gpu_share >= 1 && n->fps > 0 && second > 0) {
+    const float ratio = n->game_gpu_share / 100.0f * 1000.0f / n->fps / static_cast<float>(second / static_cast<double>(sn));
+    busy = ratio >= 0.9f ? 1.0f : ratio > 0.7f ? 0.7f + (ratio - 0.7f) * 1.5f : ratio;
+    n->gpu_ms *= busy;
   }
   n->limiter = FindLimiter(n->cpu_ms, n->gpu_ms, n->budget_ms, n->gpu_load);
   if (n->limiter == PerfLimiter::kNone && !n->half_rate && n->fps > 0 && n->fps < kPerfHolds * n->hz)
@@ -460,6 +464,9 @@ inline void FillPerfNumbers(const PerfHistory& h, PerfNumbers* n) {
     n->graph_dropped.push_back(h.At(i).periods > expected);
   }
   for (size_t i = (std::min)(h.GpuSize(), kPerfGraphFrames); i-- > 0;) n->graph_gpu.push_back(h.Gpu(i) * busy);
+  auto top = [](const std::vector<float>& v) { return v.empty() ? 0.0f : *std::max_element(v.begin(), v.end()); };
+  n->cpu_max_ms = top(n->graph_cpu);
+  n->gpu_max_ms = top(n->graph_gpu);
 }
 
 // CPU времето на кадър. Една нишка: от връщането на xrWaitFrame до следващото му викане. Игра с отделна нишка за

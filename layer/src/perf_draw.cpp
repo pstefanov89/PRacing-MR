@@ -32,7 +32,7 @@ void Curve(HDC dc, const std::vector<float>& ms, const RECT& r, float top_ms, CO
   DeleteObject(pen);
 }
 
-void Graph(HDC dc, HFONT font, const PerfNumbers& n, RECT r, bool legend) {
+void Graph(HDC dc, HFONT font, const PerfNumbers& n, RECT r) {
   Fill(dc, r, kDark);
   const float budget = n.budget_ms > 0 ? n.budget_ms : 11.1f, top = budget * 2.0f;
   const float step = static_cast<float>(r.right - r.left) / static_cast<float>(kPerfGraphFrames - 1);
@@ -49,10 +49,16 @@ void Graph(HDC dc, HFONT font, const PerfNumbers& n, RECT r, bool legend) {
   wchar_t label[24];
   swprintf_s(label, L"%.1f ms", budget);
   Text(dc, font, label, {r.left, y - 22, r.right - 6, y - 1}, kMuted, DT_RIGHT);
-  if (legend) {
-    Text(dc, font, L"CPU", {r.left + 8, r.top + 2, r.right, r.top + 22}, kCpuColor, DT_LEFT);
-    Text(dc, font, L"GPU", {r.left + 52, r.top + 2, r.right, r.top + 22}, kGpuColor, DT_LEFT);
-  }
+  // най-бавният кадър в графиката: числата горе са средни и един бавен кадър се губи в тях
+  int x = r.left + 8;
+  auto top_of = [&](const wchar_t* name, float ms, COLORREF color) {
+    wchar_t t[32];
+    swprintf_s(t, L"%s max %.1f", name, ms);
+    Text(dc, font, t, {x, r.top + 1, r.right, r.top + 21}, color, DT_LEFT);
+    x += TextWidth(dc, font, t) + 14;
+  };
+  if (n.cpu_max_ms > 0) top_of(L"CPU", n.cpu_max_ms, kCpuColor);
+  if (n.gpu_max_ms > 0) top_of(L"GPU", n.gpu_max_ms, kGpuColor);
 }
 
 // Умножен по alpha цвят в sRGB: runtime-ът чете текстурата като sRGB и смесва в линейно.
@@ -143,7 +149,7 @@ bool DrawPerfPanel(const PerfText& t, const PerfNumbers& n, float opacity, PerfI
     Text(dc, f_val, Wide(c.value), {label.empty() ? x : x + TextWidth(dc, f_row, label) + 8, yy, x + half, yy + kLineH}, tone(c.tone), DT_LEFT);
   }
   y += cells_h;
-  if (t.graph && y + kGraphH <= h) Graph(dc, f_small, n, {kPad, y, w - kPad, y + kGraphH}, t.units.empty());
+  if (t.graph && y + kGraphH <= h) Graph(dc, f_small, n, {kPad, y, w - kPad, y + kGraphH});
 
   static const Premultiply premultiply;
   out->width = w;
