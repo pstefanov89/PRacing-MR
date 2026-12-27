@@ -25,6 +25,7 @@ ACTIONS = [
     ("hands_toggle", "Show / hide hands", "ctrl+alt+H"),
     ("pause", "Pause the whole layer (compare with / without)", "ctrl+alt+P"),
     ("recenter", "Recenter: wheel back to your seat", "ctrl+alt+Space"),
+    ("perf_toggle", "Show / hide performance (fps, CPU, GPU)", "ctrl+alt+F"),   # 24.12
 ]
 NAMES = [a[0] for a in ACTIONS]
 # 16.12: стрелките на overlay-а не се показват в Controls (потребителят: само шум); клавишите им остават

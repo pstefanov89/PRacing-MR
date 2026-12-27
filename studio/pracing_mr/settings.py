@@ -59,6 +59,10 @@ def gaze_path() -> Path:
     return data_dir() / "gaze.ini"
 
 
+def perf_path() -> Path:
+    return data_dir() / "perf.ini"
+
+
 def layer_quality_path() -> Path:
     return data_dir() / "layer.ini"
 

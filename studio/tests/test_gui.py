@@ -297,7 +297,8 @@ def test_bindings_tab_keys_and_buttons(window):
     assert tab.key_buttons["wheel_toggle"].text() == "Ctrl+Alt+M"
     # 16.12: стрелките на overlay-а не са в списъка (клавишите им остават), махнатите действия ги няма
     assert set(tab.key_buttons) == set(bindings.NAMES) - bindings.HIDDEN
-    assert list(tab.key_buttons) == ["wheel_toggle", "overlay", "hands_toggle", "pause", "recenter"]
+    # 24.12: + perf_toggle (панелът с производителността)
+    assert list(tab.key_buttons) == ["wheel_toggle", "overlay", "hands_toggle", "pause", "recenter", "perf_toggle"]
     assert not settings.bindings_path().exists()  # само отварянето не пише
     # клавиш: пише bindings.ini, който слоят чете
     tab.set_key("pause", "F9")
@@ -564,7 +565,9 @@ def test_cockpit_page_tiles_and_panels(window):
     """11.12: Cockpit = карта с обектите + панелът на избрания; четири страници вместо шест таба."""
     from pracing_mr import gui
     # 11.12: и About (потребителят: проверка за обновление и за автора)
-    assert [k for k, _m, _t in gui.PAGES] == ["cockpit", "view", "controls", "test", "about"]
+    # 27.12 (потребителят): панелът с производителността е на своя страница
+    assert [k for k, _m, _t in gui.PAGES] == ["cockpit", "view", "perf", "controls", "test", "about"]
+    assert window.pages["perf"].isAncestorOf(window.perf_card)
     c = window.cockpit
     assert c.selected == "wheel" and list(c.panels["wheel"].buttons) == ["Input", "Model", "Position", "Visibility"]
     assert c.tiles["wheel"].isAncestorOf(window.wheel_view)   # живият волан е в плочката
@@ -781,6 +784,43 @@ def test_about_coffee_button_opens_kofi(window, monkeypatch):
     root = Path(__file__).resolve().parents[2]
     assert "ko_fi: pracinglab" in (root / ".github" / "FUNDING.yml").read_text(encoding="utf-8")
     assert gui.KOFI in (root / "README.md").read_text(encoding="utf-8")
+
+
+def test_performance_card_writes_and_follows_the_file(window):
+    # 24.12: картата „Performance in the game“: изглед, отметки, двете места поотделно; промяна от overlay-а в играта
+    # се вижда, а чакащ запис от Studio не се губи
+    from pracing_mr import perf
+    c, path = window.perf_card, settings.perf_path()
+    assert not path.exists() and not c.on_check.isChecked() and c.view_combo.currentText() == "Medium"
+    assert "Ctrl+Alt+F" in c.hint.text()
+    c.on_check.setChecked(True)
+    c.on_view(2)
+    assert all(b.isChecked() for b in c.checks.values())
+    c.checks["gpu_power"].setChecked(False)
+    assert c.view_combo.currentText() == "Custom"
+    c.side_spin.setValue(-40)
+    c.where_combo.setCurrentIndex(1)
+    assert c.side_spin.value() == 18                        # 27.12: сантиметри; мястото пред погледа е отделно
+    c.side_spin.setValue(20)
+    c.tilt_spin.setValue(-15)
+    c.save()
+    p = perf.load(path)
+    assert p.on and p.head and p.cockpit.x == pytest.approx(-0.4) and p.front.x == pytest.approx(0.2)
+    assert p.front.tilt == -15 and p.cockpit.tilt == 0
+    assert p.show == perf.FULL - {"gpu_power"} and p.over == "30s"
+    c.over_combo.setCurrentIndex(2)                         # 27.12
+    c.save()
+    assert perf.load(path).over == "session"
+
+    p.head, p.on, p.cockpit = False, False, perf.Place(0.15, 0.05, 0.8, 3.0)      # играта е записала
+    perf.save(p, path)
+    window.slow_tick()
+    assert not c.on_check.isChecked() and c.side_spin.value() == 15 and c.up_spin.value() == 5 and c.turn_spin.value() == 3
+    assert not c.save_timer.isActive()                      # прочетеното не се записва обратно
+    c.size_spin.setValue(35)                               # чака запис; междувременно файлът е сменен
+    perf.save(perf.Perf(), path)
+    window.slow_tick()
+    assert c.size_spin.value() == 35
 
 
 @pytest.mark.parametrize("version,shown", [("0.21.0-pr.21.143", True), ("0.21.0", False), ("0.21.0-beta.1", False)])

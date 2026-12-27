@@ -118,6 +118,7 @@ _ICONS = {
     "cockpit": '<circle cx="12" cy="10" r="6"/><circle cx="12" cy="10" r="1.5"/><path d="M6 10h4.5M13.5 10H18'
                'M5 21l2-4h10l2 4"/>',
     "view": '<path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
+    "perf": '<path d="M3 20h18M4 15l4-5 4 3 4-7 4 5"/>',
     "about": '<circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.5"/>',
     "test": '<path d="M5 21V4M5 4h12l-2 4 2 4H5"/>',
     "shifter": '<circle cx="12" cy="5" r="2.5"/><path d="M12 7.5V17M7 21h10M9 17h6"/>',

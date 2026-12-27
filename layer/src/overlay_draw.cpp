@@ -1,50 +1,14 @@
 #include "overlay_draw.h"
 
-#include <windows.h>
-
 #include <cstring>
+
+#include "gdi_text.h"
 
 namespace pracing {
 
 namespace {
-// theme.py
-constexpr COLORREF kPanel = RGB(0x16, 0x19, 0x1E), kRaised = RGB(0x1D, 0x21, 0x27), kLine = RGB(0x3A, 0x40, 0x4A),
-                   kText = RGB(0xE8, 0xEA, 0xED), kMuted = RGB(0x9A, 0xA1, 0xAC), kAccent = RGB(0xFF, 0x7A, 0x2E),
-                   kDark = RGB(0x0F, 0x11, 0x14);
-
 constexpr int kPad = 28, kTabH = 76, kRowH = 58, kHintH = 56, kMaxRows = 11;
 
-std::wstring Wide(const std::string& s) {
-  if (s.empty()) return L"";
-  int n = MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), nullptr, 0);
-  std::wstring w(n, L'\0');
-  MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), w.data(), n);
-  return w;
-}
-
-void Fill(HDC dc, RECT r, COLORREF c) {
-  HBRUSH b = CreateSolidBrush(c);
-  FillRect(dc, &r, b);
-  DeleteObject(b);
-}
-
-void Text(HDC dc, HFONT font, const std::wstring& t, RECT r, COLORREF c, UINT align) {
-  SelectObject(dc, font);
-  SetTextColor(dc, c);
-  DrawTextW(dc, t.c_str(), static_cast<int>(t.size()), &r, align | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX);
-}
-
-int TextWidth(HDC dc, HFONT font, const std::wstring& t) {
-  SelectObject(dc, font);
-  SIZE sz{};
-  GetTextExtentPoint32W(dc, t.c_str(), static_cast<int>(t.size()), &sz);
-  return sz.cx;
-}
-
-HFONT Font(int px, int weight) {
-  return CreateFontW(-px, 0, 0, 0, weight, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_TT_PRECIS, CLIP_DEFAULT_PRECIS,
-                     ANTIALIASED_QUALITY, DEFAULT_PITCH | FF_SWISS, L"Segoe UI");
-}
 }  // namespace
 
 bool DrawOverlayPanel(const OverlayMenu& menu, const std::vector<OverlayLine>& lines, const std::string& hint,
@@ -93,7 +57,8 @@ bool DrawOverlayPanel(const OverlayMenu& menu, const std::vector<OverlayLine>& l
     Text(dc, f_tab, name, r, t == menu.tab ? kText : kMuted, DT_CENTER);
     x += tw + 8;
   }
-  Text(dc, f_brand, L"PRacing MR", {x, ty, w - kPad, ty + kTabH}, kMuted, DT_RIGHT);
+  if (x + TextWidth(dc, f_brand, L"PRacing MR") <= w - kPad)  // 24.12: шест таба: надписът само ако се събира цял
+    Text(dc, f_brand, L"PRacing MR", {x, ty, w - kPad, ty + kTabH}, kMuted, DT_RIGHT);
   if (tabs_focus) {
     Fill(dc, {kPad - 8, ty - 8, kPad - 2, ty + kTabH + 8}, kAccent);
   }
@@ -101,7 +66,16 @@ bool DrawOverlayPanel(const OverlayMenu& menu, const std::vector<OverlayLine>& l
 
   // Редовете
   int y = ty + kTabH + 12 + 6;
-  for (size_t i = 1; i < lines.size() && static_cast<int>(i) <= kMaxRows; ++i) {
+  // 24.12: таб с повече редове от събиращите се (Stats list): превърта се след избрания, той е към средата
+  size_t first = 1;
+  if (lines.size() > static_cast<size_t>(kMaxRows) + 1) {
+    size_t sel = 1;
+    for (size_t i = 1; i < lines.size(); ++i)
+      if (lines[i].selected) sel = i;
+    const size_t half = kMaxRows / 2, last_first = lines.size() - kMaxRows;
+    first = sel > half + 1 ? (sel - half < last_first ? sel - half : last_first) : 1;
+  }
+  for (size_t i = first; i < lines.size() && i < first + kMaxRows; ++i) {
     const OverlayLine& l = lines[i];
     RECT r{kPad, y, w - kPad, y + kRowH - 6};
     if (l.selected) {
