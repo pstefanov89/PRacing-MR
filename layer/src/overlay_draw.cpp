@@ -84,8 +84,16 @@ bool DrawOverlayPanel(const OverlayMenu& menu, const std::vector<OverlayLine>& l
   const int ty = kPad;
   int tab_pad = 40, names_w = 0;  // 27.12: с всички предмети табовете са повече: по-събрани, вместо отрязани
   const std::vector<int> tabs = menu.Tabs();
-  for (int t : tabs) names_w += TextWidth(dc, f_tab, Wide(OverlayMenu::TabName(t)));
-  const int n_tabs = static_cast<int>(tabs.size()), room = w - 2 * kPad - names_w - 8 * n_tabs;
+  const int n_tabs = static_cast<int>(tabs.size());
+  for (int px = 34;; px -= 2) {  // не се събират и събрани: по-дребен шрифт
+    names_w = 0;
+    for (int t : tabs) names_w += TextWidth(dc, f_tab, Wide(OverlayMenu::TabName(t)));
+    if (names_w + 24 * n_tabs <= w - 2 * kPad || px <= 22) break;
+    SelectObject(dc, f_row);
+    DeleteObject(f_tab);
+    f_tab = Font(px - 2, FW_SEMIBOLD);
+  }
+  const int room = w - 2 * kPad - names_w - 8 * n_tabs;
   tab_pad = std::clamp(room / n_tabs, 10, tab_pad);
   const bool brand = room - tab_pad * n_tabs > TextWidth(dc, f_brand, L"PRacing MR") + 10;
   for (int t : tabs) {

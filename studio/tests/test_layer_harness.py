@@ -1616,3 +1616,52 @@ def test_button_box_linked_to_the_wheel_has_its_own_key_and_tab(setup):
     assert (data / "shifter.ini").read_bytes() == before
     assert placement.load(data / "wheel_pose.ini").x == pytest.approx(0.1)
     assert h.quit() == 0
+
+
+def test_legs_opening_is_hidden_by_the_dashboard_edge(setup):
+    # 27.12: отвор към стаята под ръба на таблото; над ръба и отстрани остава играта. Окото е на височината на волана.
+    from pracing_mr import bindings
+    h, data = setup
+    only = 1 << shm.OBJ_LEGS
+    bit = {n: 1 << bindings.NAMES.index(n) for n in bindings.NAMES}
+    edge = -0.6                                     # ръбът: 0.2 под и 0.1 зад волана, т.е. (0, 1.0, -0.6)
+    under, above, side = (0, 0.95, edge), (0, 1.05, edge), (0.45, 0.95, edge)
+    block = h.studio
+
+    def press(name, mask=only):
+        for actions in (bit[name], 0):
+            write_angle(block, 0.0, mask=mask, actions=actions)
+            h.frame([])
+    write_angle(block, 0.0, mask=1)
+    assert h.frame([under])["colors"] == [CLEAR]                            # изключен в Studio: нищо
+    write_angle(block, 0.0, mask=only)
+    assert h.frame([under, above, side])["colors"] == [KEY, CLEAR, CLEAR]   # без никакъв файл, и без волана
+    for want in (CLEAR, KEY):
+        press("legs_toggle")
+        assert h.frame([under])["colors"] == [want]
+    # Compare: ивици, и над ръба (таблото не закрива); втори път: пак отворът
+    row = [(-0.2 + i * 0.004, 0.95, edge) for i in range(100)]
+    press("legs_compare")
+    got = h.frame(row)["colors"]
+    assert 0.35 < sum(c == KEY for c in got) / len(got) < 0.65
+    assert sum(a != b and KEY in (a, b) for a, b in zip(got, got[1:])) >= 10
+    press("legs_compare")
+    assert all(c == KEY for c in h.frame(row)["colors"])
+    # overlay: таб Legs е последен; ръбът 2 стъпки надолу -> записан, воланът на място
+    both = only | 1
+    for name in ("overlay", "menu_up", "menu_left", "menu_down", "menu_down", "menu_down", "menu_left", "menu_left"):
+        press(name, both)
+    text = (data / "legs.ini").read_text()
+    assert "position = 0.00000 -0.21000 -0.10000" in text
+    assert placement.load(data / "wheel_pose.ini").x == pytest.approx(0.0)
+    press("overlay", only)
+    # от файл (Studio или друга сесия): ръбът под погледа -> там вече е играта; без файл: началната форма
+    (data / "legs.ini").write_text("[legs]\nposition = 0 -0.4 -0.1\n")
+    h.sleep(700)
+    write_angle(block, 0.0, mask=only)
+    assert h.frame([under, (0, 0.72, edge)])["colors"] == [CLEAR, KEY]
+    (data / "legs.ini").unlink()
+    h.sleep(700)
+    write_angle(block, 0.0, mask=only)
+    assert h.frame([under])["colors"] == [KEY]
+    assert h.quit() == 0

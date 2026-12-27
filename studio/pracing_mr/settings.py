@@ -55,6 +55,10 @@ def button_box_path() -> Path:
     return data_dir() / "button_box.ini"
 
 
+def legs_path() -> Path:
+    return data_dir() / "legs.ini"
+
+
 def hands_path() -> Path:
     return data_dir() / "hands.ini"
 
@@ -187,6 +191,7 @@ class StudioSettings:
     hands_visible: bool = True
     shifter: ShifterSettings = field(default_factory=ShifterSettings)
     buttonbox: ButtonBoxSettings = field(default_factory=ButtonBoxSettings)
+    legs_visible: bool = False  # 27.12: отворът към краката и педалите (legs.ini)
     # действие (bindings.NAMES) -> {"device": име, "device_id": номер, "button": от 1}; клавишите са в bindings.ini
     buttons: dict = field(default_factory=dict)
     # полето на играта (fov_profiles.FovSettings като речник); до 10.12 се казваше "helmet" (с каската)
@@ -261,6 +266,7 @@ class StudioSettings:
                    model_memory=dict(d["model_memory"]) if isinstance(d.get("model_memory"), dict) else {},
                    wheel_visible=bool(d.get("wheel_visible", True)),
                    hands_visible=bool(d.get("hands_visible", True)),
+                   legs_visible=bool(d.get("legs_visible", False)),
                    shifter=pick(ShifterSettings, d.get("shifter") if isinstance(d.get("shifter"), dict) else None),
                    buttonbox=pick(ButtonBoxSettings, d.get("buttonbox") if isinstance(d.get("buttonbox"), dict) else None),
                    buttons=dict(d.get("buttons") or {}) if isinstance(d.get("buttons"), dict) else {},

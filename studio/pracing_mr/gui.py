@@ -35,6 +35,7 @@ from .engine import Engine
 from .fov_tab import FovTab
 from .mesh_view import MeshViewPanel, decimate
 from .settings import StudioSettings
+from .legs_panel import LegsPanel
 from .shifter_panel import ShifterPanel
 
 KOFI = "https://ko-fi.com/pracinglab"   # 20.12: подкрепа (About, README, .github/FUNDING.yml)
@@ -671,7 +672,8 @@ class MainWindow(QMainWindow):
                   "hands": ObjectPanel(OBJECTS[1], self._build_hands_tab())}
         self.shifter_panel = ShifterPanel(self, field)
         self.buttonbox_panel = ButtonBoxPanel(self, field)
-        rig = {"shifter": self.shifter_panel, "buttonbox": self.buttonbox_panel}
+        self.legs_panel = LegsPanel(self)
+        rig = {"shifter": self.shifter_panel, "buttonbox": self.buttonbox_panel, "legs": self.legs_panel}
         for obj in OBJECTS[2:]:
             panels[obj.key] = ObjectPanel(obj, rig[obj.key].sections) if obj.key in rig else soon_panel(obj)
         # 26.12: първият модел след пускане чакаше библиотеките ~9 s. Чак при „Model“: заемат ~110 MB
@@ -682,7 +684,8 @@ class MainWindow(QMainWindow):
         # превключвателят на плочката = „Show ... in the game“ (двупосочно; toggled идва само при промяна)
         for check, tile in ((self.visible_check, tiles["wheel"]), (self.hands_check, tiles["hands"]),
                             (self.shifter_panel.visible_check, tiles["shifter"]),
-                            (self.buttonbox_panel.visible_check, tiles["buttonbox"])):
+                            (self.buttonbox_panel.visible_check, tiles["buttonbox"]),
+                            (self.legs_panel.visible_check, tiles["legs"])):
             tile.switch.setChecked(check.isChecked())
             tile.switch.toggled.connect(check.setChecked)
             check.toggled.connect(tile.switch.setChecked)
@@ -713,6 +716,7 @@ class MainWindow(QMainWindow):
 
         t["shifter"].set_status(self.shifter_panel.status())
         t["buttonbox"].set_status(self.buttonbox_panel.status())
+        t["legs"].set_status(self.legs_panel.status())
 
     def _build_wheel_visibility(self) -> QWidget:
         game = theme.Card("In the game")
@@ -1730,6 +1734,7 @@ class MainWindow(QMainWindow):
         if hasattr(self, "shifter_panel"):
             self.shifter_panel.refresh_keys()
             self.buttonbox_panel.refresh_keys()
+            self.legs_panel.refresh_keys()
 
     def reload_pose(self) -> None:
         path = settings.wheel_pose_path()
@@ -1812,6 +1817,7 @@ class MainWindow(QMainWindow):
             self.fov_tab.sync_from_file()  # 17.12: полето е записано от overlay-а в играта
         self.shifter_panel.slow_tick()
         self.buttonbox_panel.slow_tick()
+        self.legs_panel.slow_tick()
         if self._hands_file_mtime() != self._hands_mtime:
             self._load_hands_widgets()  # слоят е сменил ръцете (клавиши в играта)
 

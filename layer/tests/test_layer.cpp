@@ -5,6 +5,7 @@
 #include <fstream>
 #include <iterator>
 #include <string>
+#include <tuple>
 #include <vector>
 
 #include "pracing/actions.h"
@@ -633,7 +634,7 @@ int main(int argc, char** argv) {
     // Recenter: Ctrl+Alt+Space. 26.12: последното вече е shifter_toggle (27.12: buttonbox_toggle); новите са само накрая, за да не се
     // разместят битовете на старите в ShmBlock::actions
     CHECK(std::string(ActionTable()[kActRecenter].name) == "recenter");
-    CHECK(std::string(ActionTable()[kActionCount - 1].name) == "buttonbox_toggle" && def.keys[kActButtonBoxToggle].key == 'B' && def.keys[kActShifterToggle].key == 'G');
+    CHECK(std::string(ActionTable()[kActButtonBoxToggle].name) == "buttonbox_toggle" && std::string(ActionTable()[kActionCount - 1].name) == "legs_compare" && def.keys[kActButtonBoxToggle].key == 'B' && def.keys[kActShifterToggle].key == 'G');
     CHECK(def.keys[kActRecenter].key == vk::kSpace && def.keys[kActRecenter].ctrl && def.keys[kActRecenter].alt);
   }
 
@@ -1305,6 +1306,75 @@ int main(int argc, char** argv) {
     m.tab = OverlayMenu::kTabButtonBox;
     m.SetObjects(true, false);
     CHECK(m.tab == OverlayMenu::kTabWheel);
+
+    // 27.12: отворът към краката (legs.h)
+    LegsOpening legs;
+    LegsOpening back_again;
+    legs.p = {0.01f, -0.25f, -0.05f}, legs.width_m = 0.5f;
+    CHECK(ParseLegs(FormatLegs(legs), &back_again) && back_again.p.y == -0.25f && back_again.width_m == 0.5f);
+    CHECK(ParseLegs("[legs]\nwidth = 9\nnew_key = a b\n", &back_again) && back_again.width_m == kMaxLegsWidth &&
+          back_again.back_m == LegsOpening{}.back_m);
+    for (const char* broken : {"", "[legs]\nback = x\n", "[legs]\nsides = nan\n", "[legs]\nposition = 1\n"})
+      CHECK(!ParseLegs(broken, &back_again));
+    // лъч от окото към точка: минава ли през отвора (= вижда се стаята). Всичко е спрямо волана.
+    legs = LegsOpening{};
+    auto room = [&](Vec3 eye, Vec3 target, int compare) {
+      const std::vector<Vec3> v = LegsMesh(legs, compare);
+      const Vec3 o = Sub(eye, legs.p), d = Sub(target, eye);
+      auto cross = [](Vec3 a, Vec3 c) { return Vec3{a.y * c.z - a.z * c.y, a.z * c.x - a.x * c.z, a.x * c.y - a.y * c.x}; };
+      auto dot = [](Vec3 a, Vec3 c) { return a.x * c.x + a.y * c.y + a.z * c.z; };
+      for (size_t i = 0; i + 2 < v.size(); i += 3) {
+        const Vec3 e1 = Sub(v[i + 1], v[i]), e2 = Sub(v[i + 2], v[i]), h = cross(d, e2);
+        const float det = dot(e1, h);
+        if (std::fabs(det) < 1e-9f) continue;
+        const Vec3 q0 = Sub(o, v[i]), q1 = cross(q0, e1);
+        const float u = dot(q0, h) / det, vv = dot(d, q1) / det, at = dot(e2, q1) / det;
+        if (u >= 0 && vv >= 0 && u + vv <= 1 && at > 0) return true;
+      }
+      return false;
+    };
+    const Vec3 seated{0, 0.35f, 0.55f}, lower{0, 0.15f, 0.55f}, pedal{0.1f, -0.45f, -0.45f};
+    CHECK(room(seated, {0.15f, -0.35f, 0.25f}, 0) && room(seated, {0, -0.3f, 0.45f}, 0));   // бедрата, тялото
+    CHECK(room(seated, {0.15f, -0.6f, -0.2f}, 0));                                          // подът пред седалката
+    CHECK(!room(seated, pedal, 0) && room(lower, pedal, 0));                                // педалът: чак с наведена глава
+    CHECK(!room(seated, {0, -0.1f, -0.6f}, 0) && !room(seated, {0.6f, -0.4f, 0.3f}, 0));    // таблото и вратата са на играта
+    CHECK(!room(seated, {0.27f, -0.21f, -0.1f}, 0) && room(seated, {0, -0.21f, -0.1f}, 0)); // заоблен ъгъл
+    for (int c = 1; c < kLegsCompareCount; ++c) {  // Compare: делът на стаята, и педалът без табло пред него
+      int seen = 0;
+      for (int i = 0; i < 400; ++i) seen += room(seated, {-0.2f + i * 0.001f + 0.0005f, -0.42f, 0.3f}, c);
+      NEAR(seen / 400.0f, c * 0.25f, 0.04f);
+      bool any = false;
+      for (int i = 0; i < 80; ++i) any |= room(seated, {pedal.x + i * 0.001f, pedal.y, pedal.z}, c);
+      CHECK(any);
+    }
+    // табът: последен; Compare сам включва показването, Reset връща формата
+    bool legs_vis = false;
+    int compare = 0;
+    t.legs = &legs, t.legs_visible = &legs_vis, t.legs_compare = &compare;
+    m.SetObjects(true, true, true);
+    m.tab = OverlayMenu::kTabWheel, m.row = 0;
+    m.Apply(go_left, t);
+    CHECK(m.tab == OverlayMenu::kTabLegs && m.Lines(t)[0].label == "Legs" && m.Rows().size() == 10 && m.Notice(t).empty());
+    m.row = 2;
+    CHECK(m.Apply(go_enter, t) == kOvLegs && compare == 1 && legs_vis && m.Lines(t)[2].value == "25 % room");
+    CHECK(!m.Notice(t).empty());
+    m.Apply(go_left, t);
+    CHECK(compare == 0 && m.Lines(t)[2].value == "Off");
+    m.row = 3;
+    CHECK(m.Apply(go_right, t) == kOvLegs);
+    NEAR(legs.p.y, -0.195f, 1e-6);
+    for (auto [at, v, expect_v] : {std::tuple{5, &legs.width_m, 0.57f}, {7, &legs.sides_m, 0.215f}, {8, &legs.back_m, 0.855f}}) {
+      m.row = at;
+      CHECK(m.Apply(go_right, t) == kOvLegs);
+      NEAR(*v, expect_v, 1e-6);
+    }
+    m.row = 9;
+    CHECK(m.Apply(go_enter, t) == kOvLegs && legs.p.y == LegsOpening{}.p.y && legs.width_m == LegsOpening{}.width_m);
+    m.SetObjects(false, false, true);
+    m.tab = OverlayMenu::kTabWheel, m.row = 3;       // „само воланът“: и отворът остава в стаята
+    const Vec3 legs_was = RigPose(w, legs).p;
+    CHECK(m.Apply(go_right, t) & kOvLegs);
+    NEAR(RigPose(w, legs).p.x, legs_was.x, 1e-5);
   }
 
   if (failures == 0) std::puts("layer tests passed");

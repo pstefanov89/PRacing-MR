@@ -265,6 +265,11 @@ struct Session {
   // 27.12: бутон боксът (button_box.h)
   ButtonBoxPlace button_box;
   bool button_box_visible = true, button_box_on = false;
+  // 27.12: отворът към краката (legs.h); compare не се записва
+  LegsOpening legs;
+  bool legs_visible = true, legs_on = false;
+  int legs_compare = 0;
+  uint64_t legs_stamp = 0;
   float object_radius[D3D11Renderer::kObjects] = {};
   uint64_t shifter_stamp = 0, button_box_stamp = 0, object_stamp[D3D11Renderer::kObjects] = {};
   int out_of_view_frames = 0;  // кадри без нашия слой, защото воланът не е в полезрението (за лога)
@@ -398,7 +403,8 @@ bool LoadGeometry(Session& s) {
   return s.renderer.SetGeometry(tris);
 }
 
-const char* const kObjectFiles[D3D11Renderer::kObjects] = {"shifter.obj", "shifter_lever.obj", "button_box.obj"};
+const char* const kObjectFiles[D3D11Renderer::kObjects] = {"shifter.obj", "shifter_lever.obj", "button_box.obj", nullptr};
+constexpr int kLegsObject = 3;  // без файл: направен от legs.ini
 
 // Без файл или със счупен файл: частта я няма (без пробни форми, както при волана).
 void LoadObjectModel(Session& s, int part) {
@@ -415,6 +421,29 @@ void LoadObjectModel(Session& s, int part) {
   for (const Vec3& v : tris) r = (std::max)(r, std::sqrt(v.x * v.x + v.y * v.y + v.z * v.z));
   s.object_radius[part] = r;
   s.renderer.SetObjectGeometry(part, tris);
+}
+
+void BuildLegs(Session& s) {
+  const std::vector<Vec3> tris = LegsMesh(s.legs, s.legs_compare);
+  float r = 0;
+  for (const Vec3& v : tris) r = (std::max)(r, std::sqrt(v.x * v.x + v.y * v.y + v.z * v.z));
+  s.object_radius[kLegsObject] = r;
+  s.renderer.SetObjectGeometry(kLegsObject, tris);
+}
+
+void LogLegs(const Session& s) {
+  Log("legs: dashboard edge (%.3f, %.3f, %.3f) from the wheel, width %.3f, sides %.3f, back %.3f, compare %d",
+      s.legs.p.x, s.legs.p.y, s.legs.p.z, s.legs.width_m, s.legs.sides_m, s.legs.back_m, s.legs_compare);
+}
+
+void LoadLegs(Session& s) {
+  const std::string path = DataPath("legs.ini");
+  s.legs_stamp = FileStamp(path);
+  std::string text;
+  if (!ReadFile(path, &text)) s.legs = LegsOpening{};  // Reset от Studio маха файла
+  else if (!ParseLegs(text, &s.legs)) Log("legs.ini is invalid: keeping the previous one");
+  LogLegs(s);
+  BuildLegs(s);
 }
 
 void LoadShifterSettings(Session& s) {
@@ -680,9 +709,10 @@ void WatchFiles(Session& s) {
   s.watch_next = GetTickCount64() + 500;
   if (FileStamp(DataPath("wheel.obj")) != s.obj_stamp && !LoadGeometry(s)) s.failed = true;
   if (FileStamp(DataPath("wheel_pose.ini")) != s.pose_stamp) LoadPlacement(s);
-  for (int i = 0; i < D3D11Renderer::kObjects; ++i)
+  for (int i = 0; i < kLegsObject; ++i)
     if (FileStamp(DataPath(kObjectFiles[i])) != s.object_stamp[i]) LoadObjectModel(s, i);
   if (FileStamp(DataPath("button_box.ini")) != s.button_box_stamp) LoadButtonBox(s);
+  if (FileStamp(DataPath("legs.ini")) != s.legs_stamp) LoadLegs(s);
   if (FileStamp(DataPath("shifter.ini")) != s.shifter_stamp) LoadShifterSettings(s);
   if (FileStamp(DataPath("hands.ini")) != s.hands_stamp) LoadHandStyle(s);
   if (FileStamp(DataPath("bindings.ini")) != s.bindings_stamp) LoadBindings(s);
@@ -986,9 +1016,10 @@ bool InitSession(Session& s, XrSystemId system, ID3D11Device* device, bool own_d
       return false;
   }
   LoadPlacement(s);
-  for (int i = 0; i < D3D11Renderer::kObjects; ++i) LoadObjectModel(s, i);
+  for (int i = 0; i < kLegsObject; ++i) LoadObjectModel(s, i);
   LoadShifterSettings(s);
   LoadButtonBox(s);
+  LoadLegs(s);
   LoadSeat(s);
   LoadBindings(s);
   LoadBorderColor(s);
@@ -1028,6 +1059,11 @@ OverlayTarget OverlayTargetOf(Session& s) {
   if (s.overlay.has_button_box) {
     t.button_box = &s.button_box;
     t.button_box_visible = &s.button_box_visible;
+  }
+  if (s.overlay.has_legs) {
+    t.legs = &s.legs;
+    t.legs_visible = &s.legs_visible;
+    t.legs_compare = &s.legs_compare;
   }
   t.panel = &s.panel;
   t.has_saved = s.has_saved_pose;
@@ -1116,9 +1152,20 @@ void HandleHotkeys(Session& s, double now) {
     s.button_box_visible = !s.button_box_visible;
     Log("button box %s", s.button_box_visible ? "shown" : "hidden");
   }
+  const bool legs_here = s.angle.ObjectVisible(now, kObjLegs);
+  if (pressed(kActLegsToggle)) {
+    s.legs_visible = !s.legs_visible;
+    Log("legs %s", s.legs_visible ? "shown" : "hidden");
+  }
+  if (pressed(kActLegsCompare) && legs_here) {  // като в overlay-а: половината е стаята
+    s.legs_compare = s.legs_compare ? 0 : kLegsCompareCount / 2;
+    if (s.legs_compare) s.legs_visible = true;
+    LogLegs(s);
+    BuildLegs(s);
+  }
   // табовете Shifter и Button box: само когато предметът е включен в Studio и има модел
   s.overlay.SetObjects(s.angle.ObjectVisible(now, kObjShifter) && s.renderer.HasObject(0),
-                       s.angle.ObjectVisible(now, kObjButtonBox) && s.renderer.HasObject(2));
+                       s.angle.ObjectVisible(now, kObjButtonBox) && s.renderer.HasObject(2), legs_here);
   if (pressed(kActPause)) {
     s.paused = !s.paused;
     Log("layer %s", s.paused ? "PAUSED (game frame passed through untouched)" : "resumed");
@@ -1165,6 +1212,11 @@ void HandleHotkeys(Session& s, double now) {
         SaveObjectPlace("button_box.ini", FormatButtonBox(s.button_box), &s.button_box_stamp);
         Log("button box: (%.3f, %.3f, %.3f) from the wheel, turn %.1f, tilt %.1f, size %.3f", s.button_box.p.x,
             s.button_box.p.y, s.button_box.p.z, s.button_box.yaw_deg, s.button_box.pitch_deg, s.button_box.scale);
+      }
+      if (ch & kOvLegs) {
+        SaveObjectPlace("legs.ini", FormatLegs(s.legs), &s.legs_stamp);
+        LogLegs(s);
+        BuildLegs(s);
       }
       if (ch & kOvRecenter) s.recenter_requested = true;
       if (ch & kOvPlaceFront) s.place_requested = true;
@@ -1443,6 +1495,10 @@ bool RenderLayer(Session& s, XrTime time, bool wheel_on, bool hands_on, const Xr
   if (s.button_box_on && s.placed) {
     object_model[2] = rig_matrix(s.button_box);
     see(2, s.button_box.scale);
+  }
+  if (s.legs_on && s.placed) {
+    object_model[kLegsObject] = rig_matrix(s.legs);
+    see(kLegsObject, s.legs.scale);
   }
   if (hands_on) UpdateHands(s, time);
   hands_on = hands_on && s.renderer.HasHands();
@@ -1772,6 +1828,7 @@ XrResult XRAPI_CALL Hook_xrEndFrame(XrSession session, const XrFrameEndInfo* inf
                   (s->hand_trackers[0] != XR_NULL_HANDLE || s->hand_trackers[1] != XR_NULL_HANDLE);
   s->shifter_on = s->shifter_visible && s->angle.ObjectVisible(now, kObjShifter) && s->renderer.HasObject(0);
   s->button_box_on = s->button_box_visible && s->angle.ObjectVisible(now, kObjButtonBox) && s->renderer.HasObject(2);
+  s->legs_on = s->legs_visible && s->angle.ObjectVisible(now, kObjLegs);
   bool border_possible = s->border_enabled && app_fov;
   // Намалено поле: картината на играта в нашия слой (вж. AppSwapchain); ако нещо липсва, играта отива сама.
   D3D11Renderer::GameImage games_buf[2];
@@ -1808,7 +1865,7 @@ XrResult XRAPI_CALL Hook_xrEndFrame(XrSession session, const XrFrameEndInfo* inf
   }
   LARGE_INTEGER t0, t1, freq;
   QueryPerformanceCounter(&t0);
-  bool ours = (wheel_on || hands_on || s->shifter_on || s->button_box_on || border_possible || games || s->renderer.HasHelmet() || s->overlay.open ||
+  bool ours = (wheel_on || hands_on || s->shifter_on || s->button_box_on || s->legs_on || border_possible || games || s->renderer.HasHelmet() || s->overlay.open ||
                s->renderer.HasPanel()) &&
               RenderLayer(*s, info->displayTime, wheel_on, hands_on, app_fov, games, games ? game_poses : nullptr,
                           layer, views);

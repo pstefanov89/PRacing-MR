@@ -38,13 +38,16 @@ Download and news: **[pracinglab.com/en/pracing-mr](https://pracinglab.com/en/pr
   wheel, and its lever leans with your gear. In the overlay you choose if moving the wheel moves the whole cockpit.
 - **Button box:** in view next to the wheel too, and moves with it. There is a ready model of the PXN CB1; for any other
   one give its sizes, load a 3D file or take a model that other people shared. It has its own tab in the overlay.
+- **Legs and pedals:** look down and you see yourself, not an empty seat. The opening is shaped like the footwell of a
+  car: the game's dashboard hides the pedals as in a real one, and more of them shows when you lower your head. Turn it
+  on in **Cockpit view → Legs & pedals** and line it up in the overlay's **Legs** tab. **Compare** shows stripes of your
+  room and of the game, so you can set the seat height in the game to match your real seat.
 - **Image and performance:** crop the game's field of view to save GPU (in Studio or in the overlay's View tab); in games with dynamic foveated rendering, move the sharp zone
   a bit down, where you really look while driving (nobody looks dead ahead; the headset has no eye
   tracking, so the game gets a fixed gaze, not a moving one); set antialiasing for the wheel and hands.
 - **Controls:** every action on a keyboard key or a button on your wheel or button box.
 
-Coming next: keyboard and mouse that show up when your hand comes near, a window to your legs
-and pedals, and a test drive cockpit to set everything up without a game.
+Coming next: keyboard and mouse that show up when your hand comes near, and a test drive cockpit to set everything up without a game.
 
 ## Getting started
 
@@ -82,6 +85,8 @@ Studio must be running while you drive: it sends the wheel angle to the game.
 | Ctrl+Enter | Overlay: press the button (Save, Load, Recenter, Reset) |
 | Ctrl+Alt+M | Show / hide the wheel |
 | Ctrl+Alt+H | Show / hide the hands |
+| Ctrl+Alt+L | Show / hide your legs and pedals |
+| Ctrl+Alt+C | Compare the seat in the game with your real one (on / off) |
 | Ctrl+Alt+P | Pause the whole layer (the game exactly as without PRacing MR, to compare) |
 
 The hands' look, margin and finger length are in the overlay (tab **Hands**). The keys can be changed, or put on
