@@ -234,7 +234,8 @@ struct PerfFrame {
 };
 
 constexpr double kPerfWindowS = 30.0;    // 1% low и изпуснатите кадри са за последните 30 s
-constexpr double kPerfAverageS = 1.0;    // fps е средното за 1 s
+constexpr double kPerfAverageS = 0.5;    // fps е средното за 0.5 s (27.12; беше 1 s и падането се виждаше късно)
+constexpr double kPerfDropShownS = 1.0;  // толкова fps остава оранжев след изпуснат кадър
 // 27.12 (потребителят: „числото не е истината, на графиката подскача“): времената са за последните 0.25 s, колкото е
 // и паузата между две рисувания (беше 1 s)
 constexpr double kPerfTimesS = 0.25;
@@ -374,6 +375,7 @@ struct PerfNumbers {
   PerfLimiter limiter = PerfLimiter::kUnknown;
   int over = kPerfOver30s;         // за колко време са low и dropped
   int dropped = 0;
+  int just_dropped = 0;            // за последната секунда
   uint32_t width = 0, height = 0;  // на око
   bool d3d12 = false;
   // датчиците (perf_sensors): < 0 = не се знае
@@ -417,6 +419,8 @@ inline void FillPerfNumbers(const PerfHistory& h, PerfNumbers* n) {
   n->budget_ms = n->hz > 0 ? 1000.0f / n->hz : 0;
   std::vector<float> all;
   double sum = 0, recent = 0, cpu = 0, sent = 0;
+  double share_ms = 0;  // кадрите от последната секунда: колкото е средното на Windows за натоварването
+  int share_n = 0;
   int recent_n = 0, times_n = 0, cpu_n = 0, twos = 0, checked = 0;
   size_t used = 0;
   for (; used < h.Size() && sum < kPerfWindowS * 1000; ++used) {
@@ -425,6 +429,7 @@ inline void FillPerfNumbers(const PerfHistory& h, PerfNumbers* n) {
       recent += f.interval_ms;
       ++recent_n;
     }
+    if (sum < 1000) share_ms += f.interval_ms, ++share_n;
     if (sum < kPerfTimesS * 1000) {
       ++times_n;
       if (f.cpu_ms > 0) cpu += f.cpu_ms, sent += f.sent_ms, ++cpu_n;
@@ -441,8 +446,14 @@ inline void FillPerfNumbers(const PerfHistory& h, PerfNumbers* n) {
   n->sent_ms = cpu_n ? static_cast<float>(sent / cpu_n) : 0;
   n->half_rate = checked >= 40 && twos * 10 >= checked * 9;
   const int expected = n->half_rate ? 2 : 1;
-  n->dropped = 0;
-  for (size_t i = 0; i < used; ++i) n->dropped += (std::max)(0, h.At(i).periods - expected);
+  n->dropped = n->just_dropped = 0;
+  double ago = 0;
+  for (size_t i = 0; i < used; ++i) {
+    const int lost = (std::max)(0, h.At(i).periods - expected);
+    n->dropped += lost;
+    if (ago < kPerfDropShownS * 1000) n->just_dropped += lost;
+    ago += h.At(i).interval_ms;
+  }
   // 1% low: средното от най-бавния 1 % от кадрите; под 100 кадъра няма смисъл
   n->low = 0;
   if (all.size() >= 100) {
@@ -463,10 +474,10 @@ inline void FillPerfNumbers(const PerfHistory& h, PerfNumbers* n) {
   // режеше до средното и върховете изчезваха. Малка разлика (броячите не са точни) не се пипа.
   float busy = 1;
   double second = 0;
-  const size_t sn = (std::min)(h.GpuSize(), static_cast<size_t>((std::max)(recent_n, 1)));
+  const size_t sn = (std::min)(h.GpuSize(), static_cast<size_t>((std::max)(share_n, 1)));
   for (size_t i = 0; i < sn; ++i) second += h.Gpu(i);
-  if (n->game_gpu_share >= 1 && n->fps > 0 && second > 0) {
-    const float ratio = n->game_gpu_share / 100.0f * 1000.0f / n->fps / static_cast<float>(second / static_cast<double>(sn));
+  if (n->game_gpu_share >= 1 && share_n > 0 && second > 0) {
+    const float ratio = n->game_gpu_share / 100.0f * static_cast<float>(share_ms / share_n / (second / static_cast<double>(sn)));
     busy = ratio >= 0.9f ? 1.0f : ratio > 0.7f ? 0.7f + (ratio - 0.7f) * 1.5f : ratio;
     n->gpu_ms *= busy;
   }
@@ -551,11 +562,12 @@ struct PerfText {
   bool Header() const { return !fps.empty() || !hz.empty() || !low.empty() || !note.empty(); }
 };
 
-// Зелено: държи херците; оранжево: малко под тях (или играта върви на половината); червено: далеч.
-inline PerfTone FpsTone(float fps, float hz, bool half_rate) {
+// Зелено: държи херците; оранжево: малко под тях, играта върви на половината или току-що е изпуснат кадър (27.12,
+// потребителят: стътърът се усеща, а средното си стои 90); червено: далеч.
+inline PerfTone FpsTone(float fps, float hz, bool half_rate, int just_dropped = 0) {
   if (fps <= 0 || hz <= 0) return PerfTone::kNormal;
   if (half_rate) return PerfTone::kWarn;
-  return fps >= kPerfHolds * hz ? PerfTone::kGood : fps >= 0.85f * hz ? PerfTone::kWarn : PerfTone::kBad;
+  return fps >= kPerfHolds * hz && !just_dropped ? PerfTone::kGood : fps >= 0.85f * hz ? PerfTone::kWarn : PerfTone::kBad;
 }
 
 namespace perf_detail {
@@ -580,7 +592,7 @@ inline PerfText MakePerfText(const PerfConfig& c, const PerfNumbers& n) {
   PerfText t;
   if (on(kPerfFps)) {
     t.fps = n.fps > 0 ? Fmt("%.0f", n.fps) : "-";
-    t.fps_tone = FpsTone(n.fps, n.hz, n.half_rate);
+    t.fps_tone = FpsTone(n.fps, n.hz, n.half_rate, n.just_dropped);
   }
   if (on(kPerfHeadset) && n.hz > 0) t.hz = Fmt("%.0f Hz", n.hz);
   if (on(kPerfLow)) t.low = n.low > 0 ? Fmt("1%% low %.0f", n.low) : "1% low -";

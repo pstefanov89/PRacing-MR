@@ -1406,6 +1406,17 @@ int main(int argc, char** argv) {
       CHECK(v.limiter == PerfLimiter::kNone);
     }
 
+    // 27.12: един изпуснат кадър: оранжево за секунда, после пак зелено; броят за 30 s остава
+    PerfHistory one;
+    PerfNumbers on;
+    on.hz = 90;
+    for (int i = 0; i < 300; ++i) one.Push({i == 299 ? 22.222f : 11.111f, 4.0f, i == 299 ? 2 : 1});
+    FillPerfNumbers(one, &on);
+    CHECK(on.just_dropped == 1 && FpsTone(on.fps, on.hz, on.half_rate, on.just_dropped) == PerfTone::kWarn);
+    for (int i = 0; i < 95; ++i) one.Push({11.111f, 4.0f, 1});
+    FillPerfNumbers(one, &on);
+    CHECK(on.just_dropped == 0 && on.dropped == 1 && FpsTone(on.fps, on.hz, on.half_rate, on.just_dropped) == PerfTone::kGood);
+
     // 27.12: спайк на GPU, докато средното на Windows за секундата е още ниско: вижда се в числото, върха и графиката
     PerfHistory spike;
     for (int i = 0; i < 300; ++i) spike.Push({11.111f, 4.0f, 1}), spike.PushGpu(i < 290 ? 7.5f : i == 295 ? 24.0f : 15.0f);
@@ -1425,6 +1436,7 @@ int main(int argc, char** argv) {
 
     CHECK(FpsTone(89.5f, 90, false) == PerfTone::kGood && FpsTone(80, 90, false) == PerfTone::kWarn &&
           FpsTone(60, 90, false) == PerfTone::kBad && FpsTone(45, 90, true) == PerfTone::kWarn &&
+          FpsTone(90, 90, false, 1) == PerfTone::kWarn && FpsTone(60, 90, false, 9) == PerfTone::kBad &&
           FpsTone(0, 90, false) == PerfTone::kNormal && FpsTone(60, 0, false) == PerfTone::kNormal);
 
     // текстът
