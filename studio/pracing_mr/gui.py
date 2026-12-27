@@ -729,7 +729,9 @@ class MainWindow(QMainWindow):
         """27.12 (потребителят): отделно от Image & performance."""
         self.perf_card = PerfCard()
         self.perf_card.set_key(key_text(bindings.load(settings.bindings_path()), "perf_toggle"))
-        return page(column(self.perf_card))
+        look = theme.Card("How it looks")
+        look.body.addWidget(self.perf_card.preview, 1)
+        return page(column(self.perf_card), column(look), stretch=(5, 4))
 
     def _build_test_page(self) -> QWidget:
         card = theme.Card("Not built yet")

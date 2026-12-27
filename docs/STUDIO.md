@@ -127,7 +127,8 @@ PRacingXR“** най-горе в Studio: копира DLL-а в `%LOCALAPPDATA%
 | `gaze.ini` | Studio | слоят |
 | `layer.log` | слоят | Studio показва последния ред долу |
 
-Панелът с производителността (24.12, `perf.h`, `perf_watch.cpp`): отделен quad слой 512 px, рисува се от своя нишка
+Панелът с производителността (24.12, `perf.h`, `perf_watch.cpp`; прегледът в Studio е от същия код,
+`pracing_perf_preview` в DLL-а на слоя): отделен quad слой 512 px, рисува се от своя нишка
 четири пъти в секунда (на кадър само се подава). CPU времето е от куките на xrWaitFrame/xrBeginFrame/xrEndFrame без
 чакането в runtime-а и без нашия слой, но с работата на играта след пращането на кадъра (NextLevelFPS изглежда мери
 само до него: в `layer.log` е „until the frame is sent“); GPU времето е от отметки в опашката на играта, ограничено до това, което Windows отчита, че

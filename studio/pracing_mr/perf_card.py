@@ -9,6 +9,7 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QDoubleSpinBox, QFormLayout
                                QWidget)
 
 from . import perf, settings, theme
+from .perf_preview import PerfPreview
 
 
 class PerfCard(theme.Card):
@@ -85,6 +86,7 @@ class PerfCard(theme.Card):
         note = QLabel("GPU temperature, power and clock: NVIDIA cards only for now.")
         self.body.addWidget(theme.role(note, "hint"))
 
+        self.preview = PerfPreview()                # вдясно на страницата (gui._build_perf_page)
         self.save_timer = QTimer(self, singleShot=True, interval=150)   # не на всяко щракване
         self.save_timer.timeout.connect(self.save)
         self.sync_from_file()
@@ -129,6 +131,7 @@ class PerfCard(theme.Card):
         for name, c in self.checks.items():
             c.setChecked(name in p.show)
         self._loading = False
+        self.preview.set_perf(p)
 
     def on_view(self, i: int) -> None:
         if i < len(perf.VIEWS):
@@ -160,6 +163,7 @@ class PerfCard(theme.Card):
         p.over = self.over_combo.currentData()
         p.show = frozenset(n for n, c in self.checks.items() if c.isChecked())
         self.view_combo.setCurrentText(perf.view_name(p.show))
+        self.preview.set_perf(p)
         self.save_timer.start()
 
     def save(self) -> None:

@@ -1291,7 +1291,8 @@ int main(int argc, char** argv) {
     PerfNumbers idle = n;
     idle.game_gpu_share = 45;
     FillPerfNumbers(h, &idle);
-    NEAR(idle.gpu_ms, 450.0f / idle.fps, 1e-2);
+    // 27.12: делът е от последната секунда (вътре има един двоен кадър), а fps вече е от половин: 0.45 * 11.36 ms
+    NEAR(idle.gpu_ms, 5.11f, 0.03f);
     CHECK(idle.gpu_ms < 5.7f && idle.graph_gpu.back() < 5.7f);
     // пръстенът се е превъртял: само последните кадри, в правилния ред
     for (int i = 0; i < 5000; ++i) h.Push({10.0f, static_cast<float>(i), 1});
