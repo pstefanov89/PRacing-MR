@@ -55,7 +55,7 @@ class Engine:
         st = self.settings.steering
         with self._lock:
             self._devices = joystick.list_devices(self.api) if self.api is not None else []
-            dev = joystick.find_device(self._devices, st.device_name, st.device_id)
+            dev = joystick.find_wheel(self._devices, st.device_name, st.device_id)
             self._source = joystick.JoystickSource(dev, st.axis, self.api) if dev else None
             self.state.source = dev.name if dev else "none"
 

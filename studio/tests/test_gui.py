@@ -899,3 +899,39 @@ def test_newer_official_in_test_builds_page(window):
     assert "99.0.0" in window.whats_new_dialog.title.text() and window._update is None
     window.whats_new_dialog.close()
     dlg.close()
+
+
+def test_wheel_connected_later_appears_by_itself(window):
+    """27.12 (потребителят): „закачих фанатека след пуснато студио и искаше да дам рефреш за да го видя“."""
+    api, eng, combo = window.engine.api, window.engine, window.source_combo
+    t = [eng._retry_t]
+
+    def wait():
+        t[0] += Engine.RETRY_S + 0.1
+        eng.step(now=t[0])
+        window.slow_tick()
+    def off(i):  # noqa: E306
+        return api.positions.pop(i)
+    wheel, pedals = off(0), off(3)
+    window.cfg.steering.device_name = ""
+    window.refresh_devices()
+    assert "No wheel found" in combo.currentText() and combo.currentData() is None
+    api.positions[0] = wheel                                    # включен
+    wait()
+    assert combo.currentText().startswith("Simagic Alpha") and window.cfg.steering.device_name == "Simagic Alpha"
+    eng.step(now=t[0] + 0.01)
+    assert eng.state.connected
+    # изключен; на неговия номер идва друго устройство: не става волан
+    off(0)
+    eng.step(now=t[0] + 0.02)
+    api.positions[3] = pedals
+    window.cfg.steering.device_id = 3
+    wait()
+    assert combo.currentText() == "Simagic Alpha (not connected)" and not eng.state.connected
+    assert [combo.itemText(i) for i in range(combo.count())][0].startswith("Generic")
+    api.positions[0] = wheel                                    # и пак: сам, същият
+    wait()
+    assert combo.currentText().startswith("Simagic Alpha  [#1]") and window.cfg.steering.device_name == "Simagic Alpha"
+    n = combo.count()
+    window.slow_tick()
+    assert combo.count() == n

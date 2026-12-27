@@ -122,6 +122,23 @@ def find_device(devices: list[Device], name: str, device_id: int) -> Device | No
     return None
 
 
+def find_wheel(devices: list[Device], name: str, device_id: int) -> Device | None:
+    """Кое устройство върти волана. 27.12, тест с Fanatec: Windows показва три „FANATEC Wheel“, първото е без оси.
+    - избрано: само със същото име (номерът се сменя при презакачане). Преди се взимаше и чуждо устройство със същия
+      номер: педалите ставаха волан, а включената после база вече не се търсеше;
+    - без избрано: никое (Studio предлага first_wheel)."""
+    if not name:
+        return None
+    same = [d for d in devices if d.name == name]
+    turns = [d for d in same if d.num_axes > 0] or same      # всички без оси: каквото човекът е избрал
+    return next((d for d in turns if d.id == device_id), turns[0] if turns else None)
+
+
+def first_wheel(devices: list[Device]) -> Device | None:
+    """За нов потребител: първото с оси (обикновено е базата); само бутон бокс (без оси) не е волан."""
+    return next((d for d in devices if d.num_axes > 0), None)
+
+
 class JoystickSource:
     """Сурова стойност на една ос; None, ако устройството е откачено."""
 

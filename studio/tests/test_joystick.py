@@ -61,6 +61,21 @@ def test_find_device_same_name_uses_saved_id():
     assert joystick.find_device(devs, "FANATEC Wheel", 5).id == 0  # номерът се е сменил: първият с това име
 
 
+def test_find_wheel():
+    """27.12: така Windows показа Fanatec базата на потребителя: три еднакви имена, първото без оси."""
+    dev = joystick.Device
+    fan = [dev(1, "FANATEC Wheel", 3767, 32, 0, {}), dev(4, "FANATEC Wheel", 3767, 32, 6, {}),
+           dev(5, "FANATEC Wheel", 3767, 32, 6, {})]
+    box, pedals = dev(0, "Button box", 1, 1, 0, {}), dev(2, "Pedals", 1, 2, 3, {})
+    find, first = joystick.find_wheel, joystick.first_wheel
+    assert first([box, *fan]).id == 4 and find(fan, "", 4) is None                      # за пръв път: нито кутията, нито онзи без оси
+    assert find(fan, "FANATEC Wheel", 5).id == 5                 # избраният не се сменя
+    assert find(fan, "FANATEC Wheel", 1).id == 4 and find(fan, "FANATEC Wheel", 9).id == 4     # номерата са сменени
+    assert find([box, pedals], "FANATEC Wheel", 2) is None       # изключен: педалите със същия номер не са волан
+    assert first([box]) is None and first([]) is None
+    assert find([box, pedals], "Button box", 0).id == 0          # изрично избран
+
+
 def test_source_reads_axis_and_unplug():
     api = FakeApi()
     dev = joystick.list_devices(api)[0]

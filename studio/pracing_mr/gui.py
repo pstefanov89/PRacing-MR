@@ -1057,22 +1057,32 @@ class MainWindow(QMainWindow):
             self.source_combo.addItem(f"{d.name}  [#{d.id + 1}]", (d.id, d.name))
         st = self.cfg.steering
         idx = -1
-        dev = joystick.find_device(self.devices, st.device_name, st.device_id)
+        dev = joystick.find_wheel(self.devices, st.device_name, st.device_id) if st.device_name else \
+            joystick.first_wheel(self.devices)
         if dev:
             idx = self.devices.index(dev)
+            if not st.device_name:      # 16.12: без избрано се взема първото с оси (обикновено е базата)
+                st.device_id, st.device_name = dev.id, dev.name
         elif st.device_name:
             self.source_combo.addItem(f"{st.device_name} (not connected)", (st.device_id, st.device_name))
             idx = self.source_combo.count() - 1
-        elif self.devices:
-            # 16.12: без симулацията: без избрано устройство се взема първото (обикновено е базата)
-            idx = 0
-            st.device_id, st.device_name = self.devices[0].id, self.devices[0].name
         else:
-            self.source_combo.addItem("No wheel found (connect it and press Refresh)", None)
-            idx = 0
+            self.source_combo.addItem("No wheel found (connect it: it appears here by itself)", None)
+            idx = self.source_combo.count() - 1
         self.source_combo.setCurrentIndex(idx)
         self._loading = False
         self.engine.reconfigure()
+
+    def poll_devices(self) -> None:
+        """27.12 (потребителят): „закачих фанатека след пуснато студио и искаше да дам рефреш“. Докато волана го няма,
+        двигателят го търси сам (RETRY_S); тук само се показва намереното. Отворен списък не се пипа."""
+        found = [(d.id, d.name) for d in self.engine._devices]
+        if found == [(d.id, d.name) for d in self.devices] or self.source_combo.view().isVisible():
+            return
+        was = (self.cfg.steering.device_id, self.cfg.steering.device_name)
+        self.refresh_devices()
+        if was != (self.cfg.steering.device_id, self.cfg.steering.device_name):
+            self.changed()
 
     def on_source_changed(self, _i) -> None:
         if self._loading or self.source_combo.currentData() is None:
@@ -2031,6 +2041,7 @@ class MainWindow(QMainWindow):
 
     def slow_tick(self) -> None:
         self.show_update()
+        self.poll_devices()
         if not self.restart_banner.isHidden() and not settings.game_running():
             self.restart_banner.hide()  # играта е затворена: при следващото пускане всичко важи
             self._restart_items.clear()
