@@ -1378,6 +1378,11 @@ class MainWindow(QMainWindow):
         if self._build is not None:
             self.poll_preview(wait=True)
         files = model_history.default_files()
+        if files.obj.exists() and mid == (lib.find(files.obj) or IN_GAME):
+            # 27.12 (потребителят): „не мога да лоудна кръглия“: той е в играта, а се гледа друг. Същото като Revert
+            self.on_revert_model()
+            self._model_state("This is the model in the game.", theme.MUTED)
+            return True
         kept = None
         try:
             if mid in lib.own:      # предишният: копие в библиотеката, защото Save сменя самия файл

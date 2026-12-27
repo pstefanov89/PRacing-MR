@@ -267,7 +267,7 @@ def test_my_models_are_in_the_list_and_in_share(window, lib, tmp_path):  # noqa:
     window.cfg.model_live = ModelSettings(path=str(tmp_path / "gt_neo.obj"), margin_mm=0)
     d = window.on_library(lib, sync=False)
     assert set(d.local) == {IN_GAME, BEFORE} and d.current == d.selected_id() == IN_GAME
-    assert d.title.text() == "My wheel gt_neo" and not d.main_button.isEnabled()       # вече е в играта
+    assert d.title.text() == "My wheel gt_neo" and d.main_button.isEnabled()
     assert not d.share_button.isHidden() and not d.remove_button.isEnabled()             # в играта е: не се трие
     assert not d.list.item(0).icon().isNull() and not d.list.item(1).icon().isNull()
     assert not lib.stored()                                                            # само гледането не копира
@@ -372,9 +372,6 @@ def test_rename_note_and_delete(window, lib, tmp_path, monkeypatch):  # noqa: F8
     assert not d.menu().actions()[-1].isEnabled()
     d.on_remove()
     assert files.obj.exists()
-    d.load_requested.disconnect()
-    d.load_requested.connect(lambda _m: pytest.fail("already in the game"))
-    d.list.itemDoubleClicked.emit(d.list.currentItem())
     choose(BEFORE)
     monkeypatch.setattr(d, "confirm", lambda _t: False)
     d.on_remove()
@@ -506,3 +503,21 @@ def test_two_models_of_the_same_wheel(tmp_path):
         ["Simagic GT Neo", "301 mm"], ["Simagic GT Neo", "300 mm \u00b7 by Ivan"]]
     d.search.setText("neo ivan")
     assert d.list.count() == 1 and d.selected_id().endswith("a1")
+
+
+@pytest.mark.parametrize("stored", [False, True])
+def test_load_the_one_in_the_game_while_another_is_shown(window, lib, tmp_path, stored):  # noqa: F811
+    """27.12 (потребителят): кръглият е в играта, гледа се другият като преглед; Load на кръглия беше изключен."""
+    files = model_history.default_files()
+    for name, r in (("neo", 0.15), ("round", 0.13)):
+        window.choose_model(str(obj_file(tmp_path / f"{name}.obj", r)))
+        assert window.on_save_model()
+    if stored:
+        lib.keep(files.obj)
+    live = files.obj.read_bytes()
+    assert window.on_previous_model() == "preview" and "neo" in window.model_name.text()
+    d = window.on_library(lib, sync=False)
+    d.list.setCurrentRow([d.list.item(i).data(256) for i in range(d.list.count())].index(d.current))
+    d.list.itemDoubleClicked.emit(d.list.currentItem())
+    assert "round" in window.model_name.text() and not files.has_new() and not window.model_dirty()
+    assert files.obj.read_bytes() == live and len(lib.stored()) == stored

@@ -389,7 +389,7 @@ class LibraryDialog(QDialog):
         self.description.setText("\n\n".join(x for x in (e.description, f"Your note: {note}" if note else "") if x))
         local = e.id in self.local and not self.outdated(e.id)
         self.main_button.setText("Downloading..." if self._busy == e.id else "Load" if local else "Download")
-        self.main_button.setEnabled(not self._busy and not (local and e.id == self.current))
+        self.main_button.setEnabled(not self._busy)
         self.share_button.setVisible(e.mine)           # само моите: чуждите вече са споделени
         self.export_button.setVisible(e.id in self.local)
         self.edit_button.setVisible(e.id in self.local)
