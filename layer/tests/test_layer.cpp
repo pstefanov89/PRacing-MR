@@ -19,6 +19,7 @@
 #include "pracing/overlay_menu.h"
 #include "pracing/seat.h"
 #include "pracing/shm_layout.h"
+#include "pracing/vram.h"
 #include "pracing/legacy_files.h"
 #include "pracing/space_watch.h"
 #include "pracing/wheel_angle.h"
@@ -1154,6 +1155,29 @@ int main(int argc, char** argv) {
     CHECK(!ConvertLegacy("garbage\n", &ini) && !ConvertLegacy("pracing-layer 2\nmsaa 1\n", &ini) &&
           !ConvertLegacy("", &ini) && !ConvertLegacy("pracing-seat 1\n1 2 3\n", &ini));
     CHECK(!ConvertLegacy("[layer]\nmsaa = 1\n", &ini));  // вече .ini
+  }
+
+  // 21.12: видео паметта (vram.h): размер на текстура и редът, който Studio чете (sysinfo.py, _VRAM)
+  {
+    // целта на едно око в лога на потребителя: 3072x3264 R8G8B8A8 (28) = 40108032 байта
+    CHECK(TextureBytes(3072, 3264, 1, 1, 1, 28) == 40108032ull);
+    CHECK(TextureBytes(3072, 3264, 1, 4, 1, 28) == 4 * 40108032ull);         // MSAA 4x
+    CHECK(TextureBytes(100, 100, 1, 1, 1, 61) == 10000ull);                   // R8 (маската)
+    CHECK(TextureBytes(100, 100, 1, 1, 1, 45) == 40000ull);                   // D24S8
+    CHECK(TextureBytes(4, 4, 1, 1, 3, 87) == (16ull + 4 + 1) * 4);            // B8G8R8A8 с mip нива
+    CHECK(TextureBytes(4, 4, 2, 1, 0, 2) == 16ull * 2 * 16);                  // масив, R32G32B32A32
+    VramStats v;
+    v.gpu = 12084ull << 20;
+    v.peak_all = 11000ull << 20;
+    v.peak_game = 9500ull << 20;
+    v.layer = 245ull << 20;
+    v.samples = 12;
+    v.all_known = true;
+    CHECK(FormatVram(v) ==
+          "vram: gpu 12084 MB; peak in the car: all programs 11000 MB, game 9500 MB, PRacing 245 MB (12 samples)");
+    v.all_known = false;
+    CHECK(FormatVram(v) == "vram: gpu 12084 MB; peak in the car: game 9500 MB, PRacing 245 MB (12 samples)");
+    CHECK(Mb((1u << 20) - 1) == 1 && Mb(1) == 0);
   }
 
   if (failures == 0) std::puts("layer tests passed");

@@ -88,6 +88,8 @@ class D3D11Renderer {
   void EndGpuTimer();
   // Средно и максимум (ms) и брой измерени кадри от последното извикване; нулира.
   void TakeGpuStats(double* avg_ms, double* max_ms, int* frames);
+  // 21.12: колко видео памет държим (целите на очите от runtime-а, MSAA, маски, дълбочина, панел, каска, буфери)
+  uint64_t GpuBytes() const;
 
  private:
   template <class T>
