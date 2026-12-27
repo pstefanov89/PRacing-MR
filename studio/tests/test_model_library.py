@@ -433,6 +433,61 @@ def test_page_shows_the_name_and_files_open_from_the_list(window, tmp_path):  # 
     assert len(window.my_models().stored()) <= n + 1
 
 
+def test_opened_file_is_in_the_list_before_save(window, tmp_path, monkeypatch):  # noqa: F811
+    """27.12 (потребителят): „зареждам новия модел, но пак не се появява“: влизаше в списъка чак след Save to game."""
+    from pracing_mr.gui import BEFORE, IN_GAME, PREVIEW
+    files = model_history.default_files()
+    a, b, c = (obj_file(tmp_path / f"{n}.obj", r) for n, r in (("one", 0.14), ("two", 0.15), ("three", 0.16)))
+    ids = lambda: set(window.my_models().installed())       # noqa: E731
+    row = lambda d: d.list.currentItem().text().split("\n")  # noqa: E731
+    window.choose_model(str(a))
+    d = window.on_library(sync=False)                       # отворен, докато се строи: идва сам
+    assert not d.local and window.poll_preview(wait=True)
+    assert list(d.local) == [PREVIEW] and row(d) == ["My wheel one", "Preview, not saved"]
+    assert d.main_button.text() == "Loaded" and not d.main_button.isEnabled()
+    # името от Edit остава и след промяна на настройка, и след Save
+    d.ask = lambda *_a: {"brand": "McLaren", "model": "GT3", "note": ""}
+    d.on_edit()
+    d.close()
+    assert window.model_name.text() == "McLaren GT3"
+    window.margin_spin.setValue(5)
+    window.start_preview()
+    assert window.poll_preview(wait=True) and window.my_models().installed()[PREVIEW].title == "McLaren GT3"
+    assert window.on_save_model() and ids() == {IN_GAME} and window.model_name.text() == "McLaren GT3"
+    # същият волан с друга настройка не е втори модел
+    window.margin_spin.setValue(3)
+    window.start_preview()
+    assert window.poll_preview(wait=True) and ids() == {IN_GAME}
+    window.on_revert_model()
+    # друг файл: единият, после третият на негово място; докато се строи, старият не стои под новото име
+    window.choose_model(str(b))
+    assert window.poll_preview(wait=True) and ids() == {IN_GAME, PREVIEW}
+    window.choose_model(str(c))
+    assert window._build is not None and window.model_name.text() == "My wheel three" and ids() == {IN_GAME}
+    assert window.poll_preview(wait=True) and window.my_models().installed()[PREVIEW].title == "My wheel three"
+    # Share е за него; Delete го маха, файлът и моделът в играта остават
+    s = window.on_share_model(PREVIEW)
+    assert s is not None and s.which.text()
+    s.close()
+    before = files.obj.read_bytes()
+    d = window.on_library(sync=False)
+    assert d.selected_id() == PREVIEW
+    asked = []
+    monkeypatch.setattr(d, "confirm", lambda t: asked.append(t) or True)
+    d.on_remove()
+    d.close()
+    assert "stays where it is" in asked[0] and c.exists() and files.obj.read_bytes() == before
+    assert ids() == {IN_GAME} and not files.has_new() and window.model_name.text() == "McLaren GT3"
+    assert not window.model_dirty()
+    # Load на друг от списъка: прегледът отпада; Previous не става „втори преглед“
+    window.choose_model(str(b))
+    assert window.on_save_model() and window.on_previous_model() == "preview" and ids() == {IN_GAME, BEFORE}
+    window.choose_model(str(c))
+    assert window.poll_preview(wait=True) and ids() == {IN_GAME, BEFORE, PREVIEW}
+    assert window.load_library_model(window.my_models(), PREVIEW) and files.has_new()
+    assert window.load_library_model(window.my_models(), BEFORE) and PREVIEW not in ids()
+
+
 def test_a_thousand_shared_models_and_cancel(tmp_path):
     """27.12 (потребителят): „ако са 1000, ще има да зарежда“. Списъкът е един файл; снимки само за видимите; отказ."""
     import threading

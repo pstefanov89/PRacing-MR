@@ -272,12 +272,14 @@ class LibraryDialog(QDialog):
             return "New version: download again"
         if mid == self.current:
             return "In the game"
+        if self.lib.is_preview(mid):
+            return "Preview, not saved"
         if mid in self.lib.own:
             return "Before the one in the game"
         return "On this PC" if mid in self.local else "Not downloaded"
 
     def fill(self, *_a) -> None:
-        keep = self.selected_id() or self.current
+        keep = self.selected_id() or self.shown or self.current
         words = self.search.text().lower().split()
         brand = self.brand.currentText() if self.brand.currentIndex() > 0 else ""
         self.list.blockSignals(True)
@@ -465,8 +467,11 @@ class LibraryDialog(QDialog):
 
     def on_remove(self) -> None:
         e = self.local.get(self.selected_id())
-        if e is None or e.id == self.current or \
-                (e.mine and not self.confirm(f"{e.title} is only on this PC. Delete it for good?")):
+        if e is None or e.id == self.current:
+            return
+        ask = f"Remove {e.title} from the list? Your 3D file stays where it is." if self.lib.is_preview(e.id) else \
+            f"{e.title} is only on this PC. Delete it for good?"
+        if e.mine and not self.confirm(ask):
             return
         sha = ml.sha_of(self.lib.obj(e.id))
         self.lib.remove(e.id)

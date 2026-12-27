@@ -77,7 +77,7 @@ NO_POSE = "No position yet: start the game and the model is put in front of you;
 
 # (key, menu text, page title)
 # моделът в играта и предишният в списъка с модели (Library.add_own); не са id-та на папки
-IN_GAME, BEFORE = "in-the-game", "before-it"
+IN_GAME, BEFORE, PREVIEW = "in-the-game", "before-it", model_library.PREVIEW
 PAGES = (("cockpit", "Cockpit view", "Cockpit view"), ("view", "Image & performance", "Image & performance"),
          ("perf", "Performance panel", "Performance panel"),
          ("controls", "Controls", "Controls"), ("test", "Test drive", "Test drive"), ("about", "About", "About"))
@@ -1301,6 +1301,11 @@ class MainWindow(QMainWindow):
         from concurrent.futures import ThreadPoolExecutor
         self._pool = ThreadPoolExecutor(max_workers=1)
         self._build = None              # (future, настройките)
+        self._models_open = None        # (прозорецът Wheel models, библиотеката му), докато е отворен
+        self._preview_of = ("", "")     # 27.12: от кой файл е прегледът (ключ) и SHA-256 на самия преглед
+        if self.cfg.model.path and model_history.default_files().has_new():
+            self._preview_of = (self.cfg._model_key(self.cfg.model.path),
+                                model_library.sha_of(model_history.default_files().new_obj))
         self._new_file = ""             # 23.12: файл за пръв път: диаметърът се взима от него
         self._build_again = False
         self.preview_timer = QTimer(self, singleShot=True, interval=700)
@@ -1335,12 +1340,16 @@ class MainWindow(QMainWindow):
         dlg.removed.connect(self.forget_previous)
         dlg.file_requested.connect(self.choose_model)
         dlg.finished.connect(lambda _r: self.refresh_model_buttons())       # може да е преименуван
+        self._models_open = (dlg, lib)
+        dlg.finished.connect(lambda _r: setattr(self, "_models_open", None))
         dlg.open()
         return dlg
 
     def shown_model(self, lib) -> str:
         """Кой от списъка е зареден точно както е там; "" = никой или с променени настройки."""
         files = model_history.default_files()
+        if PREVIEW in lib.own:
+            return PREVIEW
         if not self.model_dirty():
             return lib.find(files.obj) or IN_GAME
         if self._build is not None or self.preview_timer.isActive() or not files.has_new() \
@@ -1352,6 +1361,14 @@ class MainWindow(QMainWindow):
     def forget_previous(self, sha: str) -> None:
         """Изтритият от списъка е и предишният в играта: иначе щеше да се появи пак."""
         files = model_history.default_files()
+        if sha == self._preview_of[1] and not files.has_new():      # изтрит е прегледът: обратно към този в играта
+            self._preview_of = ("", "")
+            if self.cfg.model_live is None:
+                self._model_into_widgets(settings.ModelSettings())
+                self.cfg.model = self.model_settings_from_widgets()
+            self.on_revert_model()
+            self.save_settings()
+            return
         if files.has_prev() and model_library.sha_of(files.prev_obj) != sha:
             return
         files.prev_obj.unlink(missing_ok=True)
@@ -1371,7 +1388,25 @@ class MainWindow(QMainWindow):
                     self.cfg._model_key(live.path) == self.cfg._model_key(prev.path):
                 continue        # същият волан с предишните си настройки: не е друг модел (Previous model го връща)
             lib.add_own(mid, path, self.file_name(m), render_photo)
+        # 27.12 (потребителят): „зареждам новия модел, но не се появява“: отвореният файл е в списъка и преди Save.
+        # Не и когато е волан от списъка с други настройки
+        key, path = self.cfg._model_key, self.cfg.model.path
+        if path and files.has_new() and self._preview_of[0] == key(path) and lib.root not in Path(path).parents and \
+                key(path) not in [key(m.path) for m in (live, prev) if m and m.path]:
+            lib.add_own(PREVIEW, files.new_obj, self.file_name(self.cfg.model), render_photo)
         return lib
+
+    def _preview_built(self, path: str) -> None:
+        """Прегледът е нов файл: името, дадено на предишния от същия волан, остава; отвореният списък го показва."""
+        was, new = self._preview_of, model_library.sha_of(model_history.default_files().new_obj)
+        self._preview_of = (self.cfg._model_key(path), new)
+        if was[0] == self._preview_of[0] and was[1] != new:
+            model_library.Library().carry_label(was[1], new)
+        if self._models_open:
+            dlg, lib = self._models_open
+            self.my_models(lib)
+            dlg.shown = self.shown_model(lib)
+            dlg.reload()
 
     @staticmethod
     def file_name(m) -> str:
@@ -1388,7 +1423,8 @@ class MainWindow(QMainWindow):
             e = lib.installed().get(p.parent.name)
             return e.title if e else "My wheel"
         key = self.cfg._model_key
-        for obj, m in ((files.obj, self.cfg.model_live), (files.prev_obj, self.cfg.model_prev)):
+        of_preview = self.cfg.model if files.has_new() and self._preview_of[0] == key(path) else None
+        for obj, m in ((files.new_obj, of_preview), (files.obj, self.cfg.model_live), (files.prev_obj, self.cfg.model_prev)):
             if m and m.path and key(m.path) == key(path):
                 d = lib.labels().get(model_library.sha_of(obj), {})
                 if d.get("brand") or d.get("model"):
@@ -1398,6 +1434,8 @@ class MainWindow(QMainWindow):
     def load_library_model(self, lib, mid: str) -> bool:
         """Моделът от библиотеката като преглед (Save го праща в играта). Готов е за слоя: без нов внос. Моделът в
         играта, ако го няма в списъка, първо се пази там като „My wheel“: предишният е само един."""
+        if mid == PREVIEW:      # той вече се вижда
+            return True
         self.preview_timer.stop()
         self._build_again = False
         if self._build is not None:
@@ -1466,7 +1504,8 @@ class MainWindow(QMainWindow):
             self._model_state("The model in the game is already shared. To share your own, choose it in Wheel models.",
                               theme.WARN)
             return None
-        m = self.cfg.model_live if mid == live else self.cfg.model_prev if mid == BEFORE else None
+        m = self.cfg.model_live if mid == live else self.cfg.model_prev if mid == BEFORE else \
+            self.cfg.model if mid == PREVIEW else None
         if m is None and lib.source(mid):
             m = settings.StudioSettings.from_dict({"model_live": lib.source(mid)}).model_live
         dlg = ShareDialog(self, self.obj_to_share(lib.obj(mid), m), __version__,
@@ -1682,6 +1721,7 @@ class MainWindow(QMainWindow):
             return False
         sized = self._take_size(m, res)
         self._fix_copies(m)
+        self._preview_built(m.path)
         self.load_mesh_preview()
         self.model_view.set_ghost(res.source)      # 11.12: файлът в сиво под модела
         self.mesh_info.setText(res.text())
@@ -1739,6 +1779,7 @@ class MainWindow(QMainWindow):
         self.model_view.set_ghost(res.source)      # 11.12: файлът в сиво под модела
         self.mesh_info.setText(res.text())
         self._fix_copies(m)
+        self._preview_built(m.path)
         return True
 
     def _model_state(self, text: str, color: str) -> None:

@@ -163,6 +163,9 @@ def _write(path: Path, data: bytes) -> None:
     os.replace(tmp, path)
 
 
+PREVIEW = "the-preview"     # 27.12: отворен файл, който още не е в играта (в Library.own)
+
+
 class Library:
     def __init__(self, root: Path | None = None, base: str = RAW, get=fetch):
         self.root = Path(root) if root else settings.data_dir() / "models"
@@ -284,6 +287,9 @@ class Library:
 
     def _write_labels(self, labels: dict) -> None:
         _write(self.root / "labels.json", json.dumps(labels, indent=2, ensure_ascii=False).encode("utf-8"))
+
+    def is_preview(self, mid: str) -> bool:
+        return mid == PREVIEW and mid in self.own
 
     def carry_label(self, old: str, new: str) -> None:
         """Същият волан, записан с други настройки (друг файл): името и бележката остават."""
