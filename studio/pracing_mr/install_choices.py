@@ -34,6 +34,10 @@ def apply(cfg, path: Path) -> bool:
     cfg.install_choices = ident
     tele = vals.get("telemetry", "")
     if tele in ("0", "1"):
+        if tele == "1" and cfg.telemetry is not True:
+            # отметнал го е сега, със сегашния списък на страницата; ако е било отметнато отпреди, Studio пита за новото
+            from .telemetry import CONSENT
+            cfg.telemetry_level = cfg.telemetry_asked = CONSENT
         cfg.telemetry = tele == "1"
         if cfg.telemetry and not cfg.install_id:
             from .telemetry import new_install_id

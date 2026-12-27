@@ -315,7 +315,8 @@ class MainWindow(QMainWindow):
                 kw = {"fetch": update_fetch} if update_fetch else {}
                 self.update_thread = updates.check_async(__version__, self._on_update, beta=self.cfg.beta, **kw)
             # 19.12: анонимните данни, ако е разрешено (веднъж на ден); датата се записва с настройките
-            self.telemetry_thread = telemetry.send_if_due(self.cfg, __version__, save=lambda: None)
+            self.telemetry_thread = telemetry.send_if_due(self.cfg, __version__, save=lambda: None,
+                                                           devices=self.devices)
 
     # ---------- рамката: меню, горна лента ----------
 
@@ -339,7 +340,7 @@ class MainWindow(QMainWindow):
             mark.setPixmap(logo)
         names = QVBoxLayout()
         names.setSpacing(0)
-        title = QLabel(f'PRacing <span style="color: {theme.BLUE}">MR</span>')
+        title = QLabel(f'PRacing <span style="color: {theme.ACCENT}">MR</span>')
         title.setObjectName("brand")
         sub = QLabel(f"Studio {__version__}")
         sub.setObjectName("brandSub")
@@ -743,7 +744,7 @@ class MainWindow(QMainWindow):
             logo.setPixmap(pm)
         names = QVBoxLayout()
         names.setSpacing(4)
-        title = QLabel(f'PRacing <span style="color: {theme.BLUE}">MR</span> Studio')
+        title = QLabel(f'PRacing <span style="color: {theme.ACCENT}">MR</span> Studio')
         title.setObjectName("aboutTitle")
         names.addWidget(title)
         names.addWidget(theme.role(QLabel(f"Version {__version__}"), "muted"))
@@ -795,7 +796,7 @@ class MainWindow(QMainWindow):
         trow.addWidget(what)
         trow.addStretch(1)
         hero.body.addLayout(trow)
-        hero.body.addWidget(theme.hint("Your PC, games and PRacing MR settings, once a day, without your name. "
+        hero.body.addWidget(theme.hint("Your PC, wheel base, games and PRacing MR settings, once a day, without your name. "
                                        "It shows what to test and improve."))
 
         app = theme.Card("What it does")
@@ -861,10 +862,11 @@ class MainWindow(QMainWindow):
 
     def ask_consent(self) -> ConsentDialog | None:
         """20.12: прозорец с въпроса за анонимните данни, докато човекът не отговори (лентата не се забелязваше)."""
-        if self.cfg.telemetry is not None:
+        more = telemetry.ask_again(self.cfg)
+        if self.cfg.telemetry is not None and not more:
             return None
-        dlg = ConsentDialog(self)
-        dlg.answered.connect(self.set_telemetry)
+        dlg = ConsentDialog(self, more)
+        dlg.answered.connect(self.answer_new_data if more else self.set_telemetry)
         dlg.preview_requested.connect(lambda: self.on_telemetry_preview(dlg))
         dlg.open()
         dlg.raise_()
@@ -874,6 +876,8 @@ class MainWindow(QMainWindow):
 
     def set_telemetry(self, on: bool) -> None:
         self.cfg.telemetry = bool(on)
+        if on:
+            self.cfg.telemetry_level = self.cfg.telemetry_asked = telemetry.CONSENT
         if on and not self.cfg.install_id:
             self.cfg.install_id = telemetry.new_install_id()
         self.telemetry_check.blockSignals(True)
@@ -881,7 +885,15 @@ class MainWindow(QMainWindow):
         self.telemetry_check.blockSignals(False)
         self.save_settings()
         if on and settings.FROZEN:
-            self.telemetry_thread = telemetry.send_if_due(self.cfg, __version__, save=lambda: None)
+            self.telemetry_thread = telemetry.send_if_due(self.cfg, __version__, save=lambda: None,
+                                                           devices=self.devices)
+
+    def answer_new_data(self, on: bool) -> None:
+        """24.12: отговорът за новите данни (базата, видео паметта); „не“ не спира старите."""
+        self.cfg.telemetry_asked = telemetry.CONSENT
+        if on:
+            self.cfg.telemetry_level = telemetry.CONSENT
+        self.save_settings()
 
     def on_update_check_toggled(self, on: bool) -> None:
         self.cfg.update_check = bool(on)
@@ -896,7 +908,9 @@ class MainWindow(QMainWindow):
             import copy
             cfg = copy.copy(cfg)
             cfg.install_id = "(a random number, made when you say yes)"
-        return telemetry.payload(cfg, __version__)
+        # който още не споделя или го питаме за новите данни, вижда всичко, което би се пращало след „да“
+        full = cfg.telemetry is not True or telemetry.ask_again(cfg)
+        return telemetry.payload(cfg, __version__, devices=self.devices, level=telemetry.CONSENT if full else None)
 
     def on_telemetry_preview(self, parent: QWidget | None = None) -> PreviewDialog:
         # parent: от прозореца с въпроса - над него (иначе модалният въпрос го държи отзад)
