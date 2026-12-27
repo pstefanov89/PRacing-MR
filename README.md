@@ -204,6 +204,7 @@ page, with a box for each choice; both can be changed any time in Studio, **Abou
 
 ## License
 
-Free and open source under the GNU GPL v3 ([LICENSE](LICENSE)).
+Free and open source under the GNU GPL v3 ([LICENSE](LICENSE)). The name and logo are not part of it:
+see [TRADEMARKS.md](TRADEMARKS.md).
 
 Made by Preslav at [PRacing Lab](https://www.pracinglab.com/).
