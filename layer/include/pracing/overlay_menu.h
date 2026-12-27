@@ -152,7 +152,7 @@ enum class OvRow {
   kShowHands, kHandLook, kHandMargin, kHandFinger,
   kPanelSide, kPanelHeight, kPanelDistance, kPanelSize, kPanelOpacity, kPanelTimeout,
   kFovOuter, kFovInner, kFovTop, kFovBottom, kFovResolution, kFovSave, kFovUndo,
-  kPerfOn, kPerfView, kPerfFixed, kPerfSide, kPerfUp, kPerfDistance, kPerfSize, kPerfOpacity, kPerfHere, kPerfOver, kPerfReset,
+  kPerfOn, kPerfView, kPerfFixed, kPerfSide, kPerfUp, kPerfDistance, kPerfTilt, kPerfTurn, kPerfSize, kPerfOpacity, kPerfHere, kPerfOver, kPerfReset,
   kPerfItem,  // последен: kPerfItem + i е ред i от PerfItems() (таб Stats list)
 };
 
@@ -198,7 +198,7 @@ class OverlayMenu {
               OvRow::kPanelSize, OvRow::kPanelOpacity, OvRow::kPanelTimeout};
     if (tab == kTabStats)
       return {OvRow::kTabs,   OvRow::kPerfOn,   OvRow::kPerfView,     OvRow::kPerfFixed, OvRow::kPerfSide,
-              OvRow::kPerfUp, OvRow::kPerfHere, OvRow::kPerfDistance, OvRow::kPerfSize,  OvRow::kPerfOpacity,
+              OvRow::kPerfUp, OvRow::kPerfHere, OvRow::kPerfDistance, OvRow::kPerfTilt, OvRow::kPerfTurn, OvRow::kPerfSize,  OvRow::kPerfOpacity,
               OvRow::kPerfOver, OvRow::kPerfReset};
     if (tab == kTabStatsList) {
       std::vector<OvRow> rows{OvRow::kTabs};
@@ -363,6 +363,8 @@ class OverlayMenu {
       case OvRow::kPerfSide:
       case OvRow::kPerfUp:
       case OvRow::kPerfDistance:
+      case OvRow::kPerfTilt:
+      case OvRow::kPerfTurn:
       case OvRow::kPerfSize:
       case OvRow::kPerfOver:
       case OvRow::kPerfOpacity: {
@@ -374,10 +376,12 @@ class OverlayMenu {
           case OvRow::kPerfView: p.show = NextPerfView(p.show, dir); break;
           case OvRow::kPerfFixed: p.head = !p.head; break;
           case OvRow::kPerfOver: p.over = (p.over + kPerfOverCount + dir) % kPerfOverCount; break;
-          case OvRow::kPerfSide: p.Side() += 1.0f * f * dir; break;
-          case OvRow::kPerfUp: p.Up() += 1.0f * f * dir; break;
-          case OvRow::kPerfDistance: p.distance_m += 0.05f * f * dir; break;
-          case OvRow::kPerfSize: p.width_deg += 1.0f * f * dir; break;
+          case OvRow::kPerfSide: p.Place().x += 0.01f * f * dir; break;
+          case OvRow::kPerfUp: p.Place().y += 0.01f * f * dir; break;
+          case OvRow::kPerfDistance: p.Place().z += 0.01f * f * dir; break;
+          case OvRow::kPerfTilt: p.Place().tilt_deg += 1.0f * f * dir; break;
+          case OvRow::kPerfTurn: p.Place().turn_deg += 1.0f * f * dir; break;
+          case OvRow::kPerfSize: p.size_m += 0.01f * f * dir; break;
           default: p.opacity += 0.05f * f * dir; break;
         }
         p = ClampPerf(p);
@@ -456,13 +460,15 @@ class OverlayMenu {
         case OvRow::kPerfOn: l = Line("Show performance", pc.on ? "On" : "Off"); break;
         case OvRow::kPerfView: l = Line("View (each row: tab Stats list)", PerfViewName(pc.show)); break;
         case OvRow::kPerfFixed: l = Line("Stays in", pc.head ? "My view (turns with me)" : "The cockpit"); break;
-        case OvRow::kPerfSide: l = Line("Left / right", Deg(pc.Side())); break;
-        case OvRow::kPerfUp: l = Line("Down / up", Deg(pc.Up())); break;
-        case OvRow::kPerfHere: l = Line("Put it where I look (cockpit)", "Place"), l.button = true; break;
+        case OvRow::kPerfSide: l = Line("Left / right", Cm(pc.Place().x)); break;
+        case OvRow::kPerfUp: l = Line("Down / up", Cm(pc.Place().y)); break;
+        case OvRow::kPerfHere: l = Line("Put it where I look", "Place"), l.button = true; break;
         case OvRow::kPerfOver: l = Line("1% low and dropped frames for", PerfOverName(pc.over)); break;
         case OvRow::kPerfReset: l = Line("1% low and dropped frames", "Reset"), l.button = pc.on; break;
-        case OvRow::kPerfDistance: l = Line("Distance", M2(pc.distance_m)); break;
-        case OvRow::kPerfSize: l = Line("Size", Deg(pc.width_deg) + " wide"); break;
+        case OvRow::kPerfDistance: l = Line("Closer / farther", Cm(pc.Place().z)); break;
+        case OvRow::kPerfTilt: l = Line("Tilt (0 = faces me)", Deg(pc.Place().tilt_deg)); break;
+        case OvRow::kPerfTurn: l = Line("Turn (0 = faces me)", Deg(pc.Place().turn_deg)); break;
+        case OvRow::kPerfSize: l = Line("Size", Cm(pc.size_m) + " wide"); break;
         case OvRow::kPerfOpacity: l = Line("Background", Pct0(pc.opacity)); break;
         case OvRow::kPerfItem: break;  // по-горе
       }
@@ -519,10 +525,10 @@ class OverlayMenu {
     std::snprintf(b, sizeof(b), "%.0f %%", f * 100.0f);
     return b;
   }
-  static std::string M2(float m) {
+  static std::string Cm(float m) {
     char b[32];
-    std::snprintf(b, sizeof(b), "%.2f m", m);
-    return b;
+    std::snprintf(b, sizeof(b), "%.1f cm", m * 100.0f + 0.0f);
+    return std::string(b) == "-0.0 cm" ? "0.0 cm" : b;
   }
   static std::string M(float m) {
     char b[32];

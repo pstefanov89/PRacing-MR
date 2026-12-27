@@ -1090,7 +1090,7 @@ int main(int argc, char** argv) {
     m.Apply(k_down, t);  // табовете; надясно: Stats, Stats list и чак тогава обратно на Wheel (24.12: два нови таба)
     m.Apply(k_right, t);
     PerfConfig perf;
-    CHECK(m.tab == OverlayMenu::kTabStats && m.Rows().size() == 12);
+    CHECK(m.tab == OverlayMenu::kTabStats && m.Rows().size() == 14);
     m.Apply(k_down, t);
     CHECK(m.Apply(k_right, t) == kOvNone);  // слоят не е дал настройките: нищо
     t.perf = &perf;
@@ -1103,21 +1103,27 @@ int main(int argc, char** argv) {
     m.Apply(k_down, t);  // Stays in: двете места са отделни
     m.Apply(k_down, t);
     m.Apply(k_right, t);
-    NEAR(perf.cockpit_side, 31.0f, 1e-4);
+    NEAR(perf.cockpit.x, 0.44f, 1e-5);
     m.Apply(k_up, t);
     CHECK(m.Apply(k_enter, t) == kOvPerf && perf.head && m.Lines(t)[3].value == "My view (turns with me)");
     m.Apply(k_down, t);
     m.Apply(k_left, t);
-    NEAR(perf.head_side, 11.0f, 1e-4);
-    NEAR(perf.cockpit_side, 31.0f, 1e-4);
+    NEAR(perf.front.x, 0.17f, 1e-5);
+    NEAR(perf.cockpit.x, 0.44f, 1e-5);
+    for (auto [at, v] : {std::pair{8, &perf.front.tilt_deg}, {9, &perf.front.turn_deg}}) {  // 27.12: наклон и завъртане
+      const int was_row = m.row;
+      m.row = at;
+      CHECK(m.Apply(k_right, t) == kOvPerf && *v == 1.0f && perf.cockpit.tilt_deg == 0);
+      m.row = was_row;
+    }
     m.Apply(k_down, t);
     m.Apply(k_down, t);
     CHECK(m.Lines(t)[6].button && m.Apply(k_enter, t) == kOvPerfHere);
-    m.row = 10;  // 27.12: за колко време; после отначало (при изключен панел няма какво)
-    CHECK(m.Lines(t)[10].value == "Last 30 s" && m.Apply(k_enter, t) == kOvPerf && m.Lines(t)[10].value == "Last 5 min");
+    m.row = 12;  // 27.12: за колко време; после отначало (при изключен панел няма какво)
+    CHECK(m.Lines(t)[12].value == "Last 30 s" && m.Apply(k_enter, t) == kOvPerf && m.Lines(t)[12].value == "Last 5 min");
     CHECK(m.Apply(k_right, t) == kOvPerf && perf.over == kPerfOverSession && m.Apply(k_right, t) == kOvPerf && perf.over == kPerfOver30s);
-    m.row = 11;
-    CHECK(m.Lines(t)[11].button && m.Apply(k_enter, t) == kOvPerfReset);
+    m.row = 13;
+    CHECK(m.Lines(t)[13].button && m.Apply(k_enter, t) == kOvPerfReset);
     perf.on = false;
     CHECK(m.Apply(k_enter, t) == kOvNone);
     perf.on = true;
@@ -1209,45 +1215,62 @@ int main(int argc, char** argv) {
     std::string p_text((std::istreambuf_iterator<char>(perf_file)), {});
     PerfConfig c;
     CHECK(ParsePerf(p_text, &c) && FormatPerf(c) == p_text);
-    CHECK(c.on && c.head && c.cockpit_side == -25.0f && c.head_up == -6.0f && c.width_deg == 22.0f && c.over == kPerfOver5min);
+    CHECK(c.on && c.head && c.cockpit.x == -0.45f && c.cockpit.tilt_deg == -12.5f && c.front.y == -0.08f && c.front.tilt_deg == 7 && c.size_m == 0.35f && c.over == kPerfOver5min);
     CHECK(!ParsePerf("[perf]\nover = 1h\n", &c));
     CHECK(c.show == (PerfBit(kPerfFps) | PerfBit(kPerfCpuCore) | PerfBit(kPerfGpuTemp) | PerfBit(kPerfVram) |
                      PerfBit(kPerfGraph)));
     PerfConfig d;
     CHECK(!d.on && !d.head && d.show == kPerfMedium);
-    CHECK(ParsePerf("[perf]\nshow = none\nwidth = 500\nnew_key = a b c\n", &d) && d.show == 0 &&
-          d.width_deg == kMaxPerfWidth);
+    CHECK(ParsePerf("[perf]\nshow = none\nsize = 500\ncockpit = 30.0 -15.0\nnew_key = a b c\n", &d) && d.show == 0 &&
+          d.size_m == kMaxPerfSize && d.cockpit.x == PerfConfig{}.cockpit.x);  // две числа: старите ъгли, пропускат се
     CHECK(FormatPerf(d).find("show = none\n") != std::string::npos);
     CHECK(ParsePerf("[perf]\nshow = fps from_the_future\n", &d) && d.show == PerfBit(kPerfFps));
     CHECK(!ParsePerf("[perf]\nfixed_to = moon\n", &d) && !ParsePerf("[perf]\nhead = 1\n", &d) &&
           !ParsePerf("[layer]\n", &d));
 
-    // мястото: 90° надясно на 1 м, лицето (+Z) към човека
+    // мястото: 1 м вдясно, лицето (+Z) към човека
     PerfConfig side;
-    side.cockpit_side = 90;
-    side.cockpit_up = 0;
-    side.distance_m = 1;
+    side.cockpit = {1, 0, 0};
     Pose lp = PerfLocalPose(side);
     Vec3 face = Rotate(lp.q, {0, 0, 1});
     NEAR(lp.p.x, 1.0f, 1e-5);
     NEAR(lp.p.z, 0.0f, 1e-5);
     NEAR(face.x, -1.0f, 1e-5);
-    side.cockpit_side = 0;
-    side.cockpit_up = 30;
-    CHECK(PerfLocalPose(side).p.y > 0.49f && PerfLocalPose(side).p.y < 0.51f);
+    // където и да е, без свой наклон гледа точно към човека и не е накривен
+    for (PerfPlace at : {PerfPlace{0.4f, -0.3f, 0.7f}, {-0.5f, 0.4f, 0.6f}, {0, 0.9f, 0.2f}, {0, 0, 1}}) {
+      side.cockpit = at;
+      lp = PerfLocalPose(side);
+      const float dist = std::sqrt(lp.p.x * lp.p.x + lp.p.y * lp.p.y + lp.p.z * lp.p.z);
+      face = Rotate(lp.q, {0, 0, 1});
+      NEAR(face.x, -lp.p.x / dist, 1e-5);
+      NEAR(face.y, -lp.p.y / dist, 1e-5);
+      NEAR(face.z, -lp.p.z / dist, 1e-5);
+      NEAR(Rotate(lp.q, {1, 0, 0}).y, 0, 1e-5);
+    }
+    side.cockpit = {0, 0, 1, 30, 0};   // обърнат надясно; после наклонен: горният край към човека
+    NEAR(Rotate(PerfLocalPose(side).q, {0, 0, 1}).x, -0.5f, 1e-5);
+    side.cockpit = {0, 0, 1, 0, 30};
+    NEAR(Rotate(PerfLocalPose(side).q, {0, 1, 0}).z, 0.5f, 1e-5);
     // „където гледам“: седалка, завъртяна на 40°, глава, наведена напред и гледаща надолу и надясно: панелът
-    // излиза на distance_m по погледа
+    // излиза на същото разстояние по погледа; наклонът му остава
     Pose sit{QuatAxisAngle({0, 1, 0}, 0.7f), {1, 1.2f, 2}};
     Pose gaze{QuatMul(sit.q, QuatMul(QuatAxisAngle({0, 1, 0}, -0.5f), QuatAxisAngle({1, 0, 0}, -0.3f))),
               {1.05f, 1.15f, 1.9f}};
     PerfConfig here;
-    here.head = true;
+    here.cockpit = {0, 0, 0.9f, 0, 12};
     PlacePerfWhereLooking(&here, sit, gaze);
-    CHECK(!here.head && here.cockpit_side > 0 && here.cockpit_up < 0);
+    CHECK(!here.head && here.cockpit.x > 0 && here.cockpit.y < 0 && here.cockpit.tilt_deg == 12);
     Vec3 got = ComposePose(sit, PerfLocalPose(here)).p, want = Add(gaze.p, Rotate(gaze.q, {0, 0, -0.9f}));
     NEAR(got.x, want.x, 1e-3);
     NEAR(got.y, want.y, 1e-3);
     NEAR(got.z, want.z, 1e-3);
+    // 27.12 (потребителят): закачен за погледа остава там, в средата му; мястото в кокпита не се пипа
+    here.head = true;
+    here.front = {0.3f, 0.4f, 1.2f};
+    const float was_x = here.cockpit.x;
+    PlacePerfWhereLooking(&here, sit, gaze);
+    CHECK(here.head && here.front.x == 0 && here.front.y == 0 && here.cockpit.x == was_x);
+    NEAR(here.front.z, 1.3f, 1e-5);
 
     // 90 Hz: 1000 кадъра по 11.1 ms, от тях 10 по 33.3 (по 2 изпуснати): 1% low = 30 fps
     PerfHistory h;

@@ -41,15 +41,20 @@ class PerfCard(theme.Card):
             s.valueChanged.connect(self.changed)
             return s
 
-        self.side_spin = spin(perf.COCKPIT_SIDE, 1, "°")
-        self.up_spin = spin(perf.COCKPIT_UP, 1, "°")
-        self.distance_spin = spin(perf.DISTANCE, 0.05, " m", 2)
-        self.width_spin = spin(perf.WIDTH, 1, "°")
+        cm = lambda limits: tuple(v * 100 for v in limits)  # noqa: E731
+        self.side_spin = spin(cm(perf.ASIDE), 1, " cm")
+        self.up_spin = spin(cm(perf.ASIDE), 1, " cm")
+        self.ahead_spin = spin(cm(perf.AHEAD), 1, " cm")
+        self.tilt_spin = spin(perf.ANGLE, 1, "°")
+        self.turn_spin = spin(perf.ANGLE, 1, "°")
+        self.size_spin = spin(cm(perf.SIZE), 1, " cm")
         self.opacity_spin = spin((0, 100), 5, " %", 0)
         f.addRow("Left (−) / right (+)", self.side_spin)
         f.addRow("Down (−) / up (+)", self.up_spin)
-        f.addRow("Distance", self.distance_spin)
-        f.addRow("Size", self.width_spin)
+        f.addRow("Closer / farther", self.ahead_spin)
+        f.addRow("Tilt (0 = faces me)", self.tilt_spin)
+        f.addRow("Turn (0 = faces me)", self.turn_spin)
+        f.addRow("Size", self.size_spin)
         f.addRow("Background", self.opacity_spin)
         self.over_combo = QComboBox()
         for key, text in perf.OVER:
@@ -112,14 +117,13 @@ class PerfCard(theme.Card):
         self.on_check.setChecked(p.on)
         self.view_combo.setCurrentText(perf.view_name(p.show))
         self.where_combo.setCurrentIndex(1 if p.head else 0)
-        side, up = (perf.HEAD_SIDE, perf.HEAD_UP) if p.head else (perf.COCKPIT_SIDE, perf.COCKPIT_UP)
-        self.side_spin.setRange(*side)
-        self.up_spin.setRange(*up)
-        at = p.head_at if p.head else p.cockpit
-        self.side_spin.setValue(at[0])
-        self.up_spin.setValue(at[1])
-        self.distance_spin.setValue(p.distance_m)
-        self.width_spin.setValue(p.width_deg)
+        at = p.front if p.head else p.cockpit
+        self.side_spin.setValue(at.x * 100)
+        self.up_spin.setValue(at.y * 100)
+        self.ahead_spin.setValue(at.z * 100)
+        self.tilt_spin.setValue(at.tilt)
+        self.turn_spin.setValue(at.turn)
+        self.size_spin.setValue(p.size_m * 100)
         self.opacity_spin.setValue(round(p.opacity * 100))
         self.over_combo.setCurrentIndex(self.over_combo.findData(p.over))
         for name, c in self.checks.items():
@@ -145,13 +149,13 @@ class PerfCard(theme.Card):
             return
         p = self.p
         p.on = self.on_check.isChecked()
-        at = (self.side_spin.value(), self.up_spin.value())
+        at = perf.Place(self.side_spin.value() / 100, self.up_spin.value() / 100, self.ahead_spin.value() / 100,
+                        self.turn_spin.value(), self.tilt_spin.value())
         if p.head:
-            p.head_at = at
+            p.front = at
         else:
             p.cockpit = at
-        p.distance_m = self.distance_spin.value()
-        p.width_deg = self.width_spin.value()
+        p.size_m = self.size_spin.value() / 100
         p.opacity = self.opacity_spin.value() / 100
         p.over = self.over_combo.currentData()
         p.show = frozenset(n for n, c in self.checks.items() if c.isChecked())

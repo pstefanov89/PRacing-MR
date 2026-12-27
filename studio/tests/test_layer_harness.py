@@ -1526,7 +1526,7 @@ def _frames(h, n, cpu_ms=2.0, period_ms=11.1111, skip=1, gpu=0) -> dict:
 def test_performance_panel_in_the_cockpit_and_on_the_head(tmp_path, d3d12):
     # Главата на стенда е в (0, 1.2, 0), завъртяна на 30° наляво: седалката (няма записана) е тя. Панелът в кокпита
     # на 0° и 1 м е точно пред нея, в стаята; закачен за главата е в пространството VIEW, пред погледа.
-    data = _perf_ini(tmp_path, "on = 1\ncockpit = 0 0\nhead = 0 0\ndistance = 1\nwidth = 20\nopacity = 0.5\n")
+    data = _perf_ini(tmp_path, "on = 1\ncockpit = 0 0 1\nhead = 0 0 1\nsize = 0.35\nopacity = 0.5\n")
     # с поза на волана: иначе той се слага пред главата и това място става седалката
     placement.save(placement.WheelPlacement(0.0, 1.2, Z, 0.0, 0.0), data / "wheel_pose.ini")
     h = Harness(tmp_path, **({"HARNESS_D3D12": "1"} if d3d12 else {}))
@@ -1535,7 +1535,7 @@ def test_performance_panel_in_the_cockpit_and_on_the_head(tmp_path, d3d12):
     s, c = math.sin(math.radians(30)), math.cos(math.radians(30))
     assert q["quad"] == "room"
     assert q["pos"] == pytest.approx((-s, 1.2, -c), abs=1e-3) and q["normal"] == pytest.approx((s, 0, c), abs=1e-3)
-    assert q["size"][0] == pytest.approx(2 * math.tan(math.radians(10)), abs=1e-3)
+    assert q["size"][0] == pytest.approx(0.35, abs=1e-3)
     # фонът: 0x16191E с alpha 0.5, умножен в линейно (runtime-ът смесва така); текстът е плътен
     r, g, b, a = (int(v) for v in h.cmd("quadpixel 4 4").split(","))
     assert a == 128 and 11 <= r <= 18 and r < g < b < 0x1E
@@ -1543,7 +1543,7 @@ def test_performance_panel_in_the_cockpit_and_on_the_head(tmp_path, d3d12):
     # голямото число (fps); 27.12: беше бяло, вече е зелено, оранжево или червено според херците
     assert max(p[3] for p in row) == 255 and max(max(p[:3]) for p in row) > 200
     # Studio сменя файла, докато играта върви
-    _perf_ini(tmp_path, "on = 1\nfixed_to = head\nhead = 0 0\ndistance = 1\nwidth = 20\nshow = fps\n")
+    _perf_ini(tmp_path, "on = 1\nfixed_to = head\nhead = 0 0 1\nsize = 0.35\nshow = fps\n")
     small = _frames(h, 120)
     assert small["quad"] == "view" and small["pos"] == pytest.approx((0, 0, -1), abs=1e-3)
     assert small["size"][1] < q["size"][1] / 2                                  # само един ред
@@ -1598,9 +1598,10 @@ def test_performance_panel_key_overlay_place_and_recenter(setup):
     _press(h, block, bit["overlay"])
     q = _frames(h, 5)
     s, c = math.sin(math.radians(30)), math.cos(math.radians(30))
-    assert q["pos"] == pytest.approx((-0.9 * s, 1.2, -0.9 * c), abs=5e-3)
+    d = math.sqrt(0.43 ** 2 + 0.23 ** 2 + 0.75 ** 2)         # мястото по подразбиране: разстоянието остава
+    assert q["pos"] == pytest.approx((-d * s, 1.2, -d * c), abs=5e-3)
     p = perf.load(data / "perf.ini")
-    assert p.cockpit == pytest.approx((0, 0), abs=0.1) and not p.head
+    assert (p.cockpit.x, p.cockpit.y, p.cockpit.z) == pytest.approx((0, 0, d), abs=5e-3) and not p.head
     # VD мести пространството с 0.1 м и 20°: новите координати на същото място в стаята
     assert h.cmd("recenter 0.1 0 0 20 1") == "ok"
     h.frame([])                                             # играта чете събитията тук

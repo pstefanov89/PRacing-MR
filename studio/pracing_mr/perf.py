@@ -43,23 +43,32 @@ FULL = frozenset(NAMES)
 VIEWS = (("Small", SMALL), ("Medium", MEDIUM), ("Full", FULL))
 
 OVER = (("30s", "the last 30 s"), ("5min", "the last 5 min"), ("session", "the whole session"))   # 27.12
-COCKPIT_SIDE = (-90.0, 90.0)
-COCKPIT_UP = (-60.0, 45.0)
-HEAD_SIDE = (-35.0, 35.0)
-HEAD_UP = (-30.0, 30.0)
-DISTANCE = (0.4, 3.0)
-WIDTH = (8.0, 45.0)
+ASIDE = (-1.5, 1.5)          # метри
+AHEAD = (0.0, 3.0)
+MIN_DISTANCE = 0.25
+ANGLE = (-90.0, 90.0)
+SIZE = (0.08, 1.5)
 OPACITY = (0.0, 1.0)
+
+
+@dataclass
+class Place:
+    """Метри от седалката или погледа (надясно, нагоре, напред) и градуси: завъртане надясно и наклон спрямо
+    „с лице към човека“."""
+    x: float
+    y: float
+    z: float
+    turn: float = 0.0
+    tilt: float = 0.0
 
 
 @dataclass
 class Perf:
     on: bool = False
     head: bool = False                                  # False = в кокпита
-    cockpit: tuple[float, float] = (30.0, -15.0)        # градуси надясно и нагоре от седалката
-    head_at: tuple[float, float] = (12.0, 10.0)         # градуси надясно и нагоре от погледа
-    distance_m: float = 0.9
-    width_deg: float = 16.0
+    cockpit: Place = field(default_factory=lambda: Place(0.43, -0.23, 0.75))
+    front: Place = field(default_factory=lambda: Place(0.18, 0.16, 0.87))
+    size_m: float = 0.25                                # ширината на пълния панел
     opacity: float = 0.8                                # на фона; текстът е плътен
     over: str = "30s"                                   # 1% low и изпуснатите: за колко време
     show: frozenset = field(default=MEDIUM)
@@ -73,18 +82,26 @@ def _clamp(v: float, limits: tuple[float, float]) -> float:
     return max(limits[0], min(limits[1], v))
 
 
+def _place(p: Place, front: bool) -> Place:
+    x, y = _clamp(p.x, ASIDE), _clamp(p.y, ASIDE)
+    z = _clamp(p.z, (MIN_DISTANCE if front else AHEAD[0], AHEAD[1]))
+    if x * x + y * y + z * z < MIN_DISTANCE ** 2:
+        z = MIN_DISTANCE
+    return Place(x, y, z, _clamp(p.turn, ANGLE), _clamp(p.tilt, ANGLE))
+
+
 def clamp(p: Perf) -> Perf:
-    return Perf(p.on, p.head, (_clamp(p.cockpit[0], COCKPIT_SIDE), _clamp(p.cockpit[1], COCKPIT_UP)),
-                (_clamp(p.head_at[0], HEAD_SIDE), _clamp(p.head_at[1], HEAD_UP)), _clamp(p.distance_m, DISTANCE),
-                _clamp(p.width_deg, WIDTH), _clamp(p.opacity, OPACITY), p.over, frozenset(p.show) & FULL)
+    return Perf(p.on, p.head, _place(p.cockpit, False), _place(p.front, True), _clamp(p.size_m, SIZE),
+                _clamp(p.opacity, OPACITY), p.over, frozenset(p.show) & FULL)
 
 
 def format_perf(p: Perf) -> str:
     show = " ".join(n for n in NAMES if n in p.show) or "none"
+    c, h = p.cockpit, p.front
     return ini_text(SECTION, f"on {int(p.on)}\nfixed_to {'head' if p.head else 'cockpit'}\n"
-                             f"cockpit {p.cockpit[0]:.1f} {p.cockpit[1]:.1f}\nhead {p.head_at[0]:.1f} {p.head_at[1]:.1f}\n"
-                             f"distance {p.distance_m:.2f}\nwidth {p.width_deg:.1f}\nopacity {p.opacity:.2f}\n"
-                             f"over {p.over}\nshow {show}\n")
+                             f"cockpit {c.x:.3f} {c.y:.3f} {c.z:.3f}\ncockpit_angle {c.turn:.1f} {c.tilt:.1f}\n"
+                             f"head {h.x:.3f} {h.y:.3f} {h.z:.3f}\nhead_angle {h.turn:.1f} {h.tilt:.1f}\n"
+                             f"size {p.size_m:.3f}\nopacity {p.opacity:.2f}\nover {p.over}\nshow {show}\n")
 
 
 def parse_perf(text: str) -> Perf:
@@ -109,20 +126,18 @@ def parse_perf(text: str) -> Perf:
             p.over = v[0]
         elif key == "show":
             p.show = frozenset(v) & FULL
-        elif key in ("cockpit", "head"):
+        elif key in ("cockpit", "head", "cockpit_angle", "head_angle"):
             if len(v) < 2:
-                raise ValueError(f"{key}: needs two numbers")
-            at = (number(v[0]), number(v[1]))
-            if key == "head":
-                p.head_at = at
-            else:
-                p.cockpit = at
+                raise ValueError(f"{key}: needs numbers")
+            at, place = [number(x) for x in v[:3]], p.front if key.startswith("head") else p.cockpit
+            if key.endswith("_angle"):
+                place.turn, place.tilt = at[:2]
+            elif len(at) == 3:      # две числа: ъглите от тестовите версии до 27.12, пропускат се
+                place.x, place.y, place.z = at
         elif key == "on":
             p.on = number(v[0]) != 0
-        elif key == "distance":
-            p.distance_m = number(v[0])
-        elif key == "width":
-            p.width_deg = number(v[0])
+        elif key == "size":
+            p.size_m = number(v[0])
         elif key == "opacity":
             p.opacity = number(v[0])
     return clamp(p)

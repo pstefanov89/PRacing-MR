@@ -800,25 +800,27 @@ def test_performance_card_writes_and_follows_the_file(window):
     assert c.view_combo.currentText() == "Custom"
     c.side_spin.setValue(-40)
     c.where_combo.setCurrentIndex(1)
-    assert c.side_spin.value() == 12 and c.side_spin.maximum() == perf.HEAD_SIDE[1]
+    assert c.side_spin.value() == 18                        # 27.12: сантиметри; мястото пред погледа е отделно
     c.side_spin.setValue(20)
+    c.tilt_spin.setValue(-15)
     c.save()
     p = perf.load(path)
-    assert p.on and p.head and p.cockpit[0] == -40 and p.head_at[0] == 20
+    assert p.on and p.head and p.cockpit.x == pytest.approx(-0.4) and p.front.x == pytest.approx(0.2)
+    assert p.front.tilt == -15 and p.cockpit.tilt == 0
     assert p.show == perf.FULL - {"gpu_power"} and p.over == "30s"
     c.over_combo.setCurrentIndex(2)                         # 27.12
     c.save()
     assert perf.load(path).over == "session"
 
-    p.head, p.on, p.cockpit = False, False, (15.0, 5.0)      # играта е записала
+    p.head, p.on, p.cockpit = False, False, perf.Place(0.15, 0.05, 0.8, 3.0)      # играта е записала
     perf.save(p, path)
     window.slow_tick()
-    assert not c.on_check.isChecked() and c.side_spin.value() == 15 and c.up_spin.value() == 5
+    assert not c.on_check.isChecked() and c.side_spin.value() == 15 and c.up_spin.value() == 5 and c.turn_spin.value() == 3
     assert not c.save_timer.isActive()                      # прочетеното не се записва обратно
-    c.width_spin.setValue(25)                               # чака запис; междувременно файлът е сменен
+    c.size_spin.setValue(35)                               # чака запис; междувременно файлът е сменен
     perf.save(perf.Perf(), path)
     window.slow_tick()
-    assert c.width_spin.value() == 25
+    assert c.size_spin.value() == 35
 
 
 @pytest.mark.parametrize("version,shown", [("0.21.0-pr.21.143", True), ("0.21.0", False), ("0.21.0-beta.1", False)])

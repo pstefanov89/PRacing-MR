@@ -1810,8 +1810,8 @@ bool PerfQuad(Session& s, XrTime time, XrCompositionLayerQuad* q) {
       PlacePerfWhereLooking(&s.perf, SeatPose(s.perf_seat), head);
       s.perf_here = false;
       SavePerf(s);
-      Log("performance panel placed where you look: %.1f deg right, %.1f deg up, %.2f m", s.perf.cockpit_side,
-          s.perf.cockpit_up, s.perf.distance_m);
+      Log("performance panel placed where you look (%s): %.2f m right, %.2f up, %.2f ahead", s.perf.head ? "head" : "cockpit",
+          s.perf.Place().x, s.perf.Place().y, s.perf.Place().z);
     }
   }
   const bool head_fixed = s.perf.head && s.view_space != XR_NULL_HANDLE;
@@ -1819,7 +1819,7 @@ bool PerfQuad(Session& s, XrTime time, XrCompositionLayerQuad* q) {
   Pose pose = PerfLocalPose(s.perf);
   if (!head_fixed) pose = ComposePose(SeatPose(s.perf_seat), pose);
   // ширината е за пълния панел; късият е по-тесен, буквите остават същите
-  const float w = PerfWidthM(s.perf) * static_cast<float>(s.perf_w) / static_cast<float>(kPerfImageWidth);
+  const float w = s.perf.size_m * static_cast<float>(s.perf_w) / static_cast<float>(kPerfImageWidth);
   *q = {XR_TYPE_COMPOSITION_LAYER_QUAD};
   q->layerFlags = XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;
   q->space = head_fixed ? s.view_space : s.space;
