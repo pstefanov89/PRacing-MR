@@ -48,8 +48,8 @@ Download and news: **[pracinglab.com/en/pracing-mr](https://pracinglab.com/en/pr
   red when it is far (at 90 Hz: 90-89, 88-86, 85 and less).
 - **Controls:** every action on a keyboard key or a button on your wheel or button box.
 
-Coming next: button box, shifter, keyboard and mouse that show up when your hand comes near, a window to your legs
-and pedals, and a test drive cockpit to set everything up without a game.
+Coming next: button box, shifter, keyboard and mouse that show up when your hand comes near, and a window to your
+legs and pedals.
 
 ## Getting started
 

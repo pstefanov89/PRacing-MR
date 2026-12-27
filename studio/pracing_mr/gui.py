@@ -1,9 +1,9 @@
-"""PRacingLab MR Studio: cockpit (wheel, hands...), view, controls, test drive (PySide6).
+"""PRacingLab MR Studio: cockpit (wheel, hands...), view, controls (PySide6).
 
 Стартиране: pracing-studio (или run_studio.bat). Докато студиото работи, ъгълът на волана отива към слоя в играта.
 10.12: нов вид (посока A „Pit Wall“: меню отляво, тъмно, theme.py) и текстовете на английски.
 11.12: четири страници вместо шест таба: Cockpit (обектите на рига; клик = панелът на обекта с Input, Model,
-Position, Visibility; cockpit.py), View (полето и качеството), Controls, Test drive (още няма).
+Position, Visibility; cockpit.py), View (полето и качеството), Controls.
 """
 from __future__ import annotations
 
@@ -80,7 +80,7 @@ NO_POSE = "No position yet: start the game and the model is put in front of you;
 IN_GAME, BEFORE, PREVIEW = "in-the-game", "before-it", model_library.PREVIEW
 PAGES = (("cockpit", "Cockpit view", "Cockpit view"), ("view", "Image & performance", "Image & performance"),
          ("perf", "Performance panel", "Performance panel"),
-         ("controls", "Controls", "Controls"), ("test", "Test drive", "Test drive"), ("about", "About", "About"))
+         ("controls", "Controls", "Controls"), ("about", "About", "About"))
 
 
 def front_polygons(mesh: wheel_mesh.Mesh) -> list[np.ndarray]:
@@ -258,7 +258,7 @@ class MainWindow(QMainWindow):
         self.fov_tab = FovTab(self)
         built = {"cockpit": self._build_cockpit_page(), "view": self._build_view_page(),
                  "perf": self._build_perf_page(),
-                 "controls": page(self.bindings_tab), "test": self._build_test_page(),
+                 "controls": page(self.bindings_tab),
                  "about": self._build_about_page()}
         self.pages: dict[str, QWidget] = {}
         for key, _menu, _title in PAGES:
@@ -738,13 +738,6 @@ class MainWindow(QMainWindow):
         look = theme.Card("How it looks")
         look.body.addWidget(self.perf_card.preview, 1)
         return page(column(self.perf_card), column(look), stretch=(5, 4))
-
-    def _build_test_page(self) -> QWidget:
-        card = theme.Card("Not built yet")
-        card.body.addWidget(theme.hint(
-            "Try your cockpit without a game: you sit in a virtual cockpit with your wheel, hands and the other "
-            "objects, and set everything up there. The same cockpit will be the picture on Image & performance."))
-        return page(column(card), column(), stretch=[3, 2])
 
     # ---------- страница "About" ----------
 

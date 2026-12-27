@@ -572,7 +572,7 @@ def test_cockpit_page_tiles_and_panels(window):
     from pracing_mr import gui
     # 11.12: и About (потребителят: проверка за обновление и за автора)
     # 27.12 (потребителят): панелът с производителността е на своя страница
-    assert [k for k, _m, _t in gui.PAGES] == ["cockpit", "view", "perf", "controls", "test", "about"]
+    assert [k for k, _m, _t in gui.PAGES] == ["cockpit", "view", "perf", "controls", "about"]   # 28.12: без Test drive (потребителят)
     assert window.pages["perf"].isAncestorOf(window.perf_card)
     c = window.cockpit
     assert c.selected == "wheel" and list(c.panels["wheel"].buttons) == ["Input", "Model", "Position", "Visibility"]
