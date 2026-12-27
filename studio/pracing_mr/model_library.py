@@ -354,6 +354,24 @@ class Library:
         self._describe(e)
         return e
 
+    def replace(self, mid: str, obj_path: Path, source: dict, photo: bytes = b"") -> None:
+        """Моят модел в списъка, направен наново от същия файл (с верния диаметър); марката и бележката остават.
+        Ако същият вече е и друг ред, остава само той."""
+        old = self.stored()[mid]
+        was = self._label_key(old)
+        other = self.find(obj_path)
+        self.carry_label(was, sha_of(obj_path))
+        if other and other != mid:
+            self.remove(mid)
+            return
+        mesh = wheel_mesh.read_obj(obj_path)
+        _write(self.obj(mid), Path(obj_path).read_bytes())
+        if photo:
+            _write(self.folder(mid) / "photo.jpg", photo)
+        _write(self.folder(mid) / "source.json", json.dumps(source).encode("utf-8"))
+        old.size_mm, old.triangles = front_size(mesh), len(mesh.faces)
+        self._describe(old)
+
     def source(self, mid: str) -> dict | None:
         try:
             d = json.loads((self.folder(mid) / "source.json").read_text(encoding="utf-8"))

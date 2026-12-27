@@ -267,7 +267,7 @@ def test_my_models_are_in_the_list_and_in_share(window, lib, tmp_path):  # noqa:
     window.cfg.model_live = ModelSettings(path=str(tmp_path / "gt_neo.obj"), margin_mm=0)
     d = window.on_library(lib, sync=False)
     assert set(d.local) == {IN_GAME, BEFORE} and d.current == d.selected_id() == IN_GAME
-    assert d.title.text() == "My wheel gt_neo" and d.main_button.isEnabled()
+    assert d.title.text() == "My wheel gt_neo"
     assert not d.share_button.isHidden() and not d.remove_button.isEnabled()             # в играта е: не се трие
     assert not d.list.item(0).icon().isNull() and not d.list.item(1).icon().isNull()
     assert not lib.stored()                                                            # само гледането не копира
@@ -517,7 +517,19 @@ def test_load_the_one_in_the_game_while_another_is_shown(window, lib, tmp_path, 
     live = files.obj.read_bytes()
     assert window.on_previous_model() == "preview" and "neo" in window.model_name.text()
     d = window.on_library(lib, sync=False)
+    assert d.shown not in ("", d.current)                       # зареден е предишният: за него Load е изключен
+    d.list.setCurrentRow([d.list.item(i).data(256) for i in range(d.list.count())].index(d.shown))
+    assert d.main_button.text() == "Loaded" and not d.main_button.isEnabled()
     d.list.setCurrentRow([d.list.item(i).data(256) for i in range(d.list.count())].index(d.current))
+    assert d.main_button.text() == "Load" and d.main_button.isEnabled()
     d.list.itemDoubleClicked.emit(d.list.currentItem())
     assert "round" in window.model_name.text() and not files.has_new() and not window.model_dirty()
     assert files.obj.read_bytes() == live and len(lib.stored()) == stored
+    d = window.on_library(lib, sync=False)
+    assert d.selected_id() == d.shown == d.current and d.main_button.text() == "Loaded"
+    d.close()
+    window.margin_spin.setValue(window.margin_spin.value() + 1)     # има промяна: Load я маха
+    d = window.on_library(lib, sync=False)
+    assert d.shown == "" and d.main_button.isEnabled()
+    d.on_main()
+    assert not window.model_dirty()

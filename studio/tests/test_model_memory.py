@@ -143,6 +143,43 @@ def test_wrong_diameter_is_offered_however_it_is_loaded(window, tmp_path, way): 
     assert window.file_size_button.isHidden()
 
 
+@pytest.mark.parametrize("save, twice", [(True, False), (False, False), (True, True)])
+def test_fixed_diameter_is_fixed_in_the_list_too(window, tmp_path, save, twice):  # noqa: F811
+    """27.12 (потребителят): след бутона следващият Load от списъка пак казваше, че размерът е грешен."""
+    from dataclasses import asdict
+    from pracing_mr import model_library
+    neo, other = wheel_file(tmp_path / "neo.obj", 301), wheel_file(tmp_path / "other.obj", 270)
+    files, lib = model_history.default_files(), model_library.Library()
+    if twice:                                   # както при потребителя: верният вече е в списъка до сбъркания
+        choose(window, neo)
+        assert window.on_save_model()
+        lib.keep(files.obj, source=asdict(window.cfg.model_live))
+    choose(window, neo) if not twice else None
+    window.size_spin.setValue(330)
+    assert window.on_save_model()
+    wrong = lib.keep(files.obj, source=asdict(window.cfg.model_live))
+    lib.set_label(lib.installed()[wrong.id], brand="Simagic", model="Neo GT", note="n")
+    choose(window, other)
+    assert window.on_save_model()
+    assert window.load_library_model(lib, wrong.id)
+    window.poll_file_size(wait=True)
+    assert not window.file_size_button.isHidden()
+    window.on_file_size()
+    if save:
+        assert window.on_save_model()
+    else:
+        window.start_preview()
+        while window._build is not None:
+            window.poll_preview(wait=True)
+    mine = [e for e in lib.installed().values() if e.title == "Simagic Neo GT"]
+    assert len(mine) == 1 and mine[0].note == "n" and mine[0].size_mm == pytest.approx(305, abs=2.5)   # + ореолът 2 мм
+    assert not [e for e in lib.stored().values() if e.size_mm > 320]
+    window.on_revert_model()
+    window.load_library_model(lib, mine[0].id)
+    window.poll_file_size(wait=True)
+    assert window.file_size_button.isHidden()
+
+
 def test_previous_model_without_revert_first(window, tmp_path):  # noqa: F811
     """27.12 (потребителят): след промяна на оста „Previous model“ изчезваше до Revert."""
     a, b = wheel_file(tmp_path / "a.obj", 300), wheel_file(tmp_path / "b.obj", 270)

@@ -1318,7 +1318,7 @@ class MainWindow(QMainWindow):
 
     def on_library(self, library=None, sync: bool = True) -> LibraryDialog:
         lib = self.my_models(library)
-        dlg = LibraryDialog(self, lib, lib.find(model_history.default_files().obj) or IN_GAME, sync)
+        dlg = LibraryDialog(self, lib, lib.find(model_history.default_files().obj) or IN_GAME, sync, self.shown_model(lib))
         dlg.setAttribute(Qt.WA_DeleteOnClose)
         dlg.load_requested.connect(lambda mid: self.load_library_model(lib, mid))
         dlg.share_requested.connect(lambda mid: self.on_share_model(mid, lib))
@@ -1327,6 +1327,17 @@ class MainWindow(QMainWindow):
         dlg.finished.connect(lambda _r: self.refresh_model_buttons())       # може да е преименуван
         dlg.open()
         return dlg
+
+    def shown_model(self, lib) -> str:
+        """Кой от списъка е зареден точно както е там; "" = никой или с променени настройки."""
+        files = model_history.default_files()
+        if not self.model_dirty():
+            return lib.find(files.obj) or IN_GAME
+        if self._build is not None or self.preview_timer.isActive() or not files.has_new() \
+                or self.model_settings_from_widgets() != self.cfg.model:
+            return ""
+        same = files.has_prev() and files.new_obj.read_bytes() == files.prev_obj.read_bytes()
+        return lib.find(files.new_obj) or (BEFORE if same else "")
 
     def forget_previous(self, sha: str) -> None:
         """Изтритият от списъка е и предишният в играта: иначе щеше да се появи пак."""
@@ -1344,7 +1355,11 @@ class MainWindow(QMainWindow):
         lib = library or model_library.Library()
         lib.own.clear()
         files = model_history.default_files()
-        for mid, path, m in ((IN_GAME, files.obj, self.cfg.model_live), (BEFORE, files.prev_obj, self.cfg.model_prev)):
+        live, prev = self.cfg.model_live, self.cfg.model_prev
+        for mid, path, m in ((IN_GAME, files.obj, live), (BEFORE, files.prev_obj, prev)):
+            if mid == BEFORE and live and prev and live.path and prev.path and \
+                    self.cfg._model_key(live.path) == self.cfg._model_key(prev.path):
+                continue        # същият волан с предишните си настройки: не е друг модел (Previous model го връща)
             lib.add_own(mid, path, self.file_name(m), render_photo)
         return lib
 
@@ -1531,6 +1546,24 @@ class MainWindow(QMainWindow):
         self.size_spin.setValue(size)
         self._fixed_size = path
 
+    def _fix_copies(self, m: settings.ModelSettings) -> None:
+        """27.12 (потребителят): „оправя го, на следващия Load пак същото“: в списъка оставаше копието със сбъркания
+        диаметър. След бутона и то се прави от новия преглед."""
+        path, size = self._real_size
+        if not path or self._fixed_size != path or m.path != path or abs(m.size_mm - size) > 0.06:
+            return
+        lib, new, photo = model_library.Library(), model_history.default_files().new_obj, b""
+        for mid, e in lib.stored().items():
+            src = settings.StudioSettings.from_dict({"model_live": lib.source(mid)}).model_live if e.mine else None
+            if src and src.path and self.cfg._model_key(src.path) == self.cfg._model_key(path) \
+                    and abs(src.size_mm - size) > 0.02 * size:
+                try:
+                    photo = photo or render_photo(new)
+                    lib.replace(mid, new, asdict(m), photo)
+                    self.cfg.model_memory.pop(self.cfg._model_key(str(lib.obj(mid))), None)     # помнеше стария размер
+                except (OSError, ValueError, IndexError, model_library.LibraryError):
+                    pass        # остава старото; прегледът е верен
+
     _fixed_size = ""
 
     def model_settings_from_widgets(self) -> settings.ModelSettings:
@@ -1629,6 +1662,7 @@ class MainWindow(QMainWindow):
             self.refresh_model_buttons()
             return False
         sized = self._take_size(m, res)
+        self._fix_copies(m)
         self.load_mesh_preview()
         self.model_view.set_ghost(res.source)      # 11.12: файлът в сиво под модела
         self.mesh_info.setText(res.text())
@@ -1685,6 +1719,7 @@ class MainWindow(QMainWindow):
         self.load_mesh_preview()
         self.model_view.set_ghost(res.source)      # 11.12: файлът в сиво под модела
         self.mesh_info.setText(res.text())
+        self._fix_copies(m)
         return True
 
     def _model_state(self, text: str, color: str) -> None:
