@@ -888,3 +888,14 @@ def test_model_section_loads_the_3d_libraries_once(window, monkeypatch):
     window.cockpit.open("wheel", "Input")
     window.cockpit.open("wheel", "Model")
     assert calls == [1]
+
+
+def test_newer_official_in_test_builds_page(window):
+    """27.12 (потребителят): от Test builds към същото прозорче „какво е ново“ като от Check for updates."""
+    from pracing_mr import updates
+    rel = updates.Release("99.0.0", "https://example.com", notes=(("99.0.0", ("Something new",)),))
+    dlg = window.on_test_builds(fetch=lambda: [])
+    dlg.notes_requested.emit(rel)
+    assert "99.0.0" in window.whats_new_dialog.title.text() and window._update is None
+    window.whats_new_dialog.close()
+    dlg.close()

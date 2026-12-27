@@ -519,9 +519,9 @@ class MainWindow(QMainWindow):
 
     def on_update_clicked(self) -> UpdateDialog | None:
         """20.12 (потребителят): първо какво е ново и въпрос, не направо сваляне или сайта."""
-        r = self._update
-        if r is None:
-            return None
+        return self.show_whats_new(self._update) if self._update is not None else None
+
+    def show_whats_new(self, r) -> UpdateDialog:
         dlg = UpdateDialog(self, r, __version__, bool(r.installer_url) and self._can_self_update())
         dlg.update_requested.connect(lambda: self.update_now(r))
         dlg.show()
@@ -531,6 +531,7 @@ class MainWindow(QMainWindow):
     def on_test_builds(self, fetch=None) -> TestBuildsDialog:
         dlg = TestBuildsDialog(self, __version__, self._can_self_update(), fetch)
         dlg.install_requested.connect(self.update_now)
+        dlg.notes_requested.connect(self.show_whats_new)
         dlg.show()
         self.test_builds_dialog = dlg
         return dlg
