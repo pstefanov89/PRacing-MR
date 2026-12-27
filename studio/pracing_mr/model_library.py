@@ -71,6 +71,8 @@ class Kind:
 WHEEL = Kind("wheel", "models", "models", "Wheel models", "wheel", "GT Neo", "My wheel", BRANDS)
 SHIFTER = Kind("shifter", "shifters", "shifters", "Shifter models", "shifter", "TH8A", "My shifter",
                ("Fanatec", "Logitech", "MOZA", "Simagic", "SIMSONN", "SHH", "Thrustmaster", "DIY"))
+BUTTONBOX = Kind("buttonbox", "buttonboxes", "buttonboxes", "Button box models", "button box", "CB1", "My button box",
+                 ("DSD", "Fanatec", "GSI", "Logitech", "MOZA", "PXN", "Simagic", "Sim-Lab", "Thrustmaster", "DIY"))
 
 
 @dataclass
@@ -297,7 +299,7 @@ def front_size(mesh: wheel_mesh.Mesh) -> float:
 
 
 def size_of(mesh: wheel_mesh.Mesh, kind: Kind) -> float:
-    """Диаметърът на волана; височината на лоста."""
+    """Диаметърът на волана; височината на лоста и бутон бокса."""
     if kind is WHEEL:
         return front_size(mesh)
     return round(float(np.ptp(mesh.vertices[:, 1])) * 1000, 1)

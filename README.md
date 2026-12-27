@@ -36,12 +36,14 @@ Download and news: **[pracinglab.com/en/pracing-mr](https://pracinglab.com/en/pr
 - **Shifter:** your H-pattern shifter stays in view next to the wheel. Turn it on in **Cockpit view → Shifter** and set
   its size there, or load a 3D model: your own or a shared one. Its place is set in the overlay. It is linked to the
   wheel, and its lever leans with your gear. In the overlay you choose if moving the wheel moves the whole cockpit.
+- **Button box:** in view next to the wheel too, and moves with it. There is a ready model of the PXN CB1; for any other
+  one give its sizes, load a 3D file or take a model that other people shared. It has its own tab in the overlay.
 - **Image and performance:** crop the game's field of view to save GPU (in Studio or in the overlay's View tab); in games with dynamic foveated rendering, move the sharp zone
   a bit down, where you really look while driving (nobody looks dead ahead; the headset has no eye
   tracking, so the game gets a fixed gaze, not a moving one); set antialiasing for the wheel and hands.
 - **Controls:** every action on a keyboard key or a button on your wheel or button box.
 
-Coming next: button box, keyboard and mouse that show up when your hand comes near, a window to your legs
+Coming next: keyboard and mouse that show up when your hand comes near, a window to your legs
 and pedals, and a test drive cockpit to set everything up without a game.
 
 ## Getting started

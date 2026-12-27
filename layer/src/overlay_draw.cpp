@@ -82,9 +82,15 @@ bool DrawOverlayPanel(const OverlayMenu& menu, const std::vector<OverlayLine>& l
   const bool tabs_focus = !lines.empty() && lines[0].selected;
   int x = kPad;
   const int ty = kPad;
-  for (int t = 0; t < menu.Tabs(); ++t) {
+  int tab_pad = 40, names_w = 0;  // 27.12: с всички предмети табовете са повече: по-събрани, вместо отрязани
+  const std::vector<int> tabs = menu.Tabs();
+  for (int t : tabs) names_w += TextWidth(dc, f_tab, Wide(OverlayMenu::TabName(t)));
+  const int n_tabs = static_cast<int>(tabs.size()), room = w - 2 * kPad - names_w - 8 * n_tabs;
+  tab_pad = std::clamp(room / n_tabs, 10, tab_pad);
+  const bool brand = room - tab_pad * n_tabs > TextWidth(dc, f_brand, L"PRacing MR") + 10;
+  for (int t : tabs) {
     std::wstring name = Wide(OverlayMenu::TabName(t));
-    int tw = TextWidth(dc, f_tab, name) + 40;
+    int tw = TextWidth(dc, f_tab, name) + tab_pad;
     RECT r{x, ty, x + tw, ty + kTabH};
     if (t == menu.tab) {
       Fill(dc, r, kRaised);
@@ -93,7 +99,7 @@ bool DrawOverlayPanel(const OverlayMenu& menu, const std::vector<OverlayLine>& l
     Text(dc, f_tab, name, r, t == menu.tab ? kText : kMuted, DT_CENTER);
     x += tw + 8;
   }
-  Text(dc, f_brand, L"PRacing MR", {x, ty, w - kPad, ty + kTabH}, kMuted, DT_RIGHT);
+  if (brand) Text(dc, f_brand, L"PRacing MR", {x, ty, w - kPad, ty + kTabH}, kMuted, DT_RIGHT);
   if (tabs_focus) {
     Fill(dc, {kPad - 8, ty - 8, kPad - 2, ty + kTabH + 8}, kAccent);
   }

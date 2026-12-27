@@ -1574,3 +1574,45 @@ def test_shifter_is_moved_in_the_overlay(setup):
     assert p is not None and p.x == pytest.approx(0.36 + 0.010, abs=1e-5) and p.y == pytest.approx(-0.14)
     assert placement.load(data / "wheel_pose.ini").x == pytest.approx(0.0)
     assert h.quit() == 0
+
+
+def test_button_box_linked_to_the_wheel_has_its_own_key_and_tab(setup):
+    # 27.12: бутон боксът: неподвижен модел спрямо волана, свой клавиш и свой (последен) таб; лостът не се влияе
+    from pracing_mr import bindings, buttonbox, shifter
+    h, data = setup
+    bit = {n: 1 << bindings.NAMES.index(n) for n in bindings.NAMES}
+    both = 1 << shm.OBJ_SHIFTER | 1 << shm.OBJ_BUTTONBOX
+    size = shifter.ShifterSize(width=60, depth=60, height=60, base=0, lever=130, knob=36, margin=0)
+    shifter.save(shifter.ShifterPlace(0.15, -0.10, 0.0), data / "shifter.ini")
+    shifter.write_models(size, data)
+    (data / "button_box.ini").write_text(buttonbox.format_place(buttonbox.BoxPlace(-0.15, -0.05, 0.0)), encoding="ascii")
+    mesh = buttonbox.ready_mesh(buttonbox.BOX, buttonbox.BoxSize(80, 60, 30, 10), 0.0)
+    buttonbox.write_obj(mesh, data / buttonbox.PART)
+    box, beside, lever = (-0.15, 1.15, Z), (-0.05, 1.15, Z), (0.15, 1.07, Z)
+    block = h.studio
+    write_angle(block, 0.0, mask=both)
+    h.sleep(1100)
+    assert h.frame([box, beside, lever])["colors"] == [KEY, CLEAR, KEY]
+    write_angle(block, 0.0, mask=1 << shm.OBJ_SHIFTER)                      # само лостът
+    assert h.frame([box, lever])["colors"] == [CLEAR, KEY]
+    for want in (CLEAR, KEY):                                              # клавишът му не скрива лоста
+        write_angle(block, 0.0, mask=both, actions=bit["buttonbox_toggle"])
+        h.frame([])
+        write_angle(block, 0.0, mask=both)
+        assert h.frame([box, lever])["colors"] == [want, KEY]
+    # воланът е преместен 0.1 надясно: идва с него
+    placement.save(placement.WheelPlacement(0.1, 1.2, Z, 0.0, 0.0), data / "wheel_pose.ini")
+    h.sleep(700)
+    write_angle(block, 0.0, mask=both)
+    assert h.frame([beside, (-0.15, 1.15, Z)])["colors"] == [KEY, CLEAR]
+    # в overlay-а: последният таб, две стъпки надясно; пише само button_box.ini
+    before = (data / "shifter.ini").read_bytes()
+    for name in ("overlay", "menu_up", "menu_left", "menu_down", "menu_down", "menu_right", "menu_right"):
+        for actions in (bit[name], 0):
+            write_angle(block, 0.0, mask=both | 1, actions=actions)
+            h.frame([])
+    p = buttonbox.load(data / "button_box.ini")
+    assert p is not None and p.x == pytest.approx(-0.15 + 0.010, abs=1e-5) and p.y == pytest.approx(-0.05)
+    assert (data / "shifter.ini").read_bytes() == before
+    assert placement.load(data / "wheel_pose.ini").x == pytest.approx(0.1)
+    assert h.quit() == 0

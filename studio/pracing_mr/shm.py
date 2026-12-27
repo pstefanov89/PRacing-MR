@@ -30,6 +30,7 @@ SHM_NAME = "PRacingMR.Shared.v1"
 OBJ_WHEEL = 0
 OBJ_HANDS = 1
 OBJ_SHIFTER = 2  # 26.12
+OBJ_BUTTONBOX = 3  # 27.12
 
 
 def pack(seq: int, flags: int, timestamp_us: int, angle_deg: float,

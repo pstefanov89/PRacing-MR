@@ -27,6 +27,7 @@ ACTIONS = [
     ("recenter", "Recenter: wheel back to your seat", "ctrl+alt+Space"),
     # 26.12: скоростният лост; новите са само накрая (редът е номерът на бита)
     ("shifter_toggle", "Show / hide the shifter", "ctrl+alt+G"),
+    ("buttonbox_toggle", "Show / hide the button box", "ctrl+alt+B"),      # 27.12
 ]
 NAMES = [a[0] for a in ACTIONS]
 # 16.12: стрелките на overlay-а не се показват в Controls (потребителят: само шум); клавишите им остават

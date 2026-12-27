@@ -630,10 +630,10 @@ int main(int argc, char** argv) {
     // 16.12: махнатите действия (reload, border) в стар файл се пропускат като непознати
     CHECK(ParseBindings("[bindings]\nfuture_action = ctrl+Q\nreload = none\nborder = alt+B\npause = none\n", &keep_b));
     CHECK(keep_b.keys[kActPause].key == 0 && keep_b.keys[kActWheelToggle].key == 'M');  // липсващите: подразб.
-    // Recenter: Ctrl+Alt+Space. 26.12: последното вече е shifter_toggle; новите са само накрая, за да не се
+    // Recenter: Ctrl+Alt+Space. 26.12: последното вече е shifter_toggle (27.12: buttonbox_toggle); новите са само накрая, за да не се
     // разместят битовете на старите в ShmBlock::actions
     CHECK(std::string(ActionTable()[kActRecenter].name) == "recenter");
-    CHECK(std::string(ActionTable()[kActionCount - 1].name) == "shifter_toggle" && def.keys[kActShifterToggle].key == 'G');
+    CHECK(std::string(ActionTable()[kActionCount - 1].name) == "buttonbox_toggle" && def.keys[kActButtonBoxToggle].key == 'B' && def.keys[kActShifterToggle].key == 'G');
     CHECK(def.keys[kActRecenter].key == vk::kSpace && def.keys[kActRecenter].ctrl && def.keys[kActRecenter].alt);
   }
 
@@ -1163,19 +1163,19 @@ int main(int argc, char** argv) {
     s.p = {0.3f, -0.1f, 0.05f};
     WheelPlacement w;
     w.p = {1, 1.2f, -0.5f};
-    Pose p = ShifterPose(w, s);
+    Pose p = RigPose(w, s);
     NEAR(p.p.x, 1.3f, 1e-5);
     NEAR(p.p.y, 1.1f, 1e-5);
     NEAR(p.p.z, -0.45f, 1e-5);
     // каквото и да мести волана (рецентриране, нулиране на стаята), лостът остава на същото място спрямо него
     const Pose shift{QuatAxisAngle({0, 1, 0}, 0.7f), {0.4f, -0.02f, 0.9f}};
-    const Vec3 moved = ShifterPose(ShiftPlacement(shift, w), s).p, want = Add(Rotate(shift.q, p.p), shift.p);
+    const Vec3 moved = RigPose(ShiftPlacement(shift, w), s).p, want = Add(Rotate(shift.q, p.p), shift.p);
     NEAR(moved.x, want.x, 1e-4);
     NEAR(moved.y, want.y, 1e-4);
     NEAR(moved.z, want.z, 1e-4);
     // наклонът на волана не накланя лоста
     w.pitch_deg = 25;
-    NEAR(Rotate(ShifterPose(w, s).q, {0, 1, 0}).y, 1.0f, 1e-5);
+    NEAR(Rotate(RigPose(w, s).q, {0, 1, 0}).y, 1.0f, 1e-5);
 
     // предавките при плочата (y = 0): 1 и 2 в един канал, една срещу друга; задната в крайния канал
     auto at_plate = [&](int gear, int last) {
@@ -1209,7 +1209,7 @@ int main(int argc, char** argv) {
                               "reverse = right\ntravel_mm = 18.0\n");
     s.yaw_deg = 12.5f, s.pitch_deg = -3, s.scale = 1.1f, s.travel_m = 0.015f;
     CHECK(ParseShifter(FormatShifter(s), &from) && FormatShifter(from) == FormatShifter(s) && !from.reverse_right);
-    CHECK(ParseShifter("[shifter]\nyaw = 5\nnew_key = a b\nscale = 9\n", &from) && from.yaw_deg == 5 && from.scale == kMaxShifterScale);
+    CHECK(ParseShifter("[shifter]\nyaw = 5\nnew_key = a b\nscale = 9\n", &from) && from.yaw_deg == 5 && from.scale == kMaxRigScale);
     const std::string kept = FormatShifter(from);
     for (const char* broken : {"", "[shifter]\nposition = 1 2\n", "[shifter]\nreverse = up\n", "[shifter]\nyaw = nan\n", "[wheel_pose]\nyaw = 1\n"})
       CHECK(!ParseShifter(broken, &from) && FormatShifter(from) == kept);
@@ -1230,7 +1230,7 @@ int main(int argc, char** argv) {
     m.Apply(go_left, t);
     CHECK(m.tab == OverlayMenu::kTabPanel);
     m.Apply(go_right, t);
-    m.SetShifter(true);
+    m.SetObjects(true, false);
     t.shifter = &s, t.shifter_visible = &shifter_vis;
     m.Apply(go_left, t);
     CHECK(m.tab == OverlayMenu::kTabShifter && m.Lines(t)[0].label == "Shifter" && m.Rows().size() == 10);
@@ -1253,12 +1253,12 @@ int main(int argc, char** argv) {
         CHECK(m.Apply(go_enter, t) == kOvPanel && panel.move_all == all);
       }
       for (OvRow row : {OvRow::kSide, OvRow::kHeight, OvRow::kDistance, OvRow::kTurn, OvRow::kTilt}) {
-        const Pose was = ShifterPose(w, s);
+        const Pose was = RigPose(w, s);
         const ShifterSettings rel = s;
         const std::vector<OvRow> rows = m.Rows();
         m.row = static_cast<int>(std::find(rows.begin(), rows.end(), row) - rows.begin());
         CHECK(m.Apply(go_right, t) == (all ? kOvPose : kOvPose | kOvShifter));
-        const Pose now = ShifterPose(w, s);
+        const Pose now = RigPose(w, s);
         const Vec3 d = Sub(now.p, was.p), f0 = Rotate(was.q, {0, 0, 1}), f1 = Rotate(now.q, {0, 0, 1});
         const float moved_mm = std::sqrt(d.x * d.x + d.y * d.y + d.z * d.z) * 1000;
         if (all) CHECK(s.p.x == rel.p.x && s.yaw_deg == rel.yaw_deg && (row == OvRow::kTilt || moved_mm > 1));
@@ -1269,8 +1269,42 @@ int main(int argc, char** argv) {
     CHECK(ParsePanelPlace(FormatPanelPlace(panel), &again) && !again.move_all);
     CHECK(ParsePanelPlace("[overlay]\nx = 0\n", &again) && again.move_all);  // стар файл
     m.tab = OverlayMenu::kTabShifter;
-    m.SetShifter(false);
+    m.SetObjects(false, false);
     CHECK(m.tab == OverlayMenu::kTabWheel && m.Rows()[2] == OvRow::kSide);
+
+    // 27.12: бутон боксът: свой файл (същите байтове като Python, test_buttonbox.py) и свой таб; лостът не се пипа
+    ButtonBoxPlace bx;
+    CHECK(FormatButtonBox(bx) == "[button_box]\nposition = -0.34000 -0.06000 0.00000\nyaw = 0.000\npitch = 0.000\nscale = 1.0000\n");
+    CHECK(ParseButtonBox("[button_box]\nyaw = 5\nnew_key = a b\nscale = 9\n", &bx) && bx.yaw_deg == 5 && bx.scale == 2.0f && bx.p.x == -0.34f);
+    for (const char* broken : {"", "[button_box]\nposition = 1 2\n", "[button_box]\nyaw = nan\n", "[shifter]\nyaw = 1\n"})
+      CHECK(!ParseButtonBox(broken, &bx) && bx.yaw_deg == 5);
+    bx = ButtonBoxPlace{};
+    bool box_vis = true;
+    t.shifter = nullptr, t.button_box = &bx, t.button_box_visible = &box_vis;
+    m.SetObjects(false, true);  // само бокс, без лост: табът му е след Panel
+    CHECK(m.Tabs().size() == 5 && m.Rows()[2] == OvRow::kMoveAll);
+    m.row = 0;
+    m.Apply(go_left, t);
+    CHECK(m.tab == OverlayMenu::kTabButtonBox && m.Lines(t)[0].label == "Button box" && m.Rows().size() == 9);
+    CHECK(m.Lines(t)[1].label == "Show the button box");
+    m.row = 1;
+    CHECK(m.Apply(go_enter, t) == kOvShown && !box_vis);
+    m.row = 2;
+    CHECK(m.Apply(go_right, t) == kOvButtonBox);
+    NEAR(bx.p.x, -0.335f, 1e-6);
+    m.row = 8;
+    CHECK(m.Apply(go_enter, t) == kOvButtonBox && bx.p.x == -0.34f);
+    // с двата предмета „само воланът“ оставя и двата в стаята
+    t.shifter = &s;
+    m.SetObjects(true, true);
+    m.tab = OverlayMenu::kTabWheel, m.row = 3;
+    const Vec3 lever_was = RigPose(w, s).p, box_was = RigPose(w, bx).p;
+    CHECK(m.Apply(go_right, t) == (kOvPose | kOvShifter | kOvButtonBox));
+    NEAR(RigPose(w, s).p.x, lever_was.x, 1e-5);
+    NEAR(RigPose(w, bx).p.x, box_was.x, 1e-5);
+    m.tab = OverlayMenu::kTabButtonBox;
+    m.SetObjects(true, false);
+    CHECK(m.tab == OverlayMenu::kTabWheel);
   }
 
   if (failures == 0) std::puts("layer tests passed");

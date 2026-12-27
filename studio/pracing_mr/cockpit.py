@@ -1,6 +1,6 @@
 """The Cockpit page (11.12): the rig as objects on a map, and the panel of the chosen object.
 
-Each object (wheel, hands, shifter, and later button box, pedals, keyboard and mouse) is a tile on the map with an
+Each object (wheel, hands, shifter, button box, and later pedals, keyboard and mouse) is a tile on the map with an
 on/off switch and a short status. A click opens its panel on the right with sections (Input, Model, Position,
 Visibility...). Objects that are not built yet are shown dimmed as "Coming soon", without a switch.
 """
@@ -28,9 +28,7 @@ class RigObject:
 OBJECTS = (
     RigObject("wheel", "Wheel", True),
     RigObject("hands", "Hands", True, compact=True),
-    RigObject("buttonbox", "Button box", False,
-              "Its own 3D model, linked to the wheel, so it moves with it when you recenter. Usually on the other "
-              "side of the wheel from the shifter.", compact=True),
+    RigObject("buttonbox", "Button box", True, compact=True),    # 27.12: buttonbox_panel.py
     RigObject("shifter", "Shifter", True, compact=True),     # 26.12: H-лост (shifter_panel.py)
     # 11.12 (потребителят): не само педалите, а и ти със седалката: играта маха тялото, когато ръцете и воланът са
     # скрити, и надолу няма крака

@@ -29,6 +29,7 @@ from .update_dialog import UpdateDialog
 from .consent_dialog import ConsentDialog
 from .model_library_dialog import LibraryDialog, ShareDialog, render_photo
 from .bindings_tab import BindingsTab
+from .buttonbox_panel import ButtonBoxPanel
 from .cockpit import CockpitPage, ObjectPanel, OBJECTS, section, soon_panel
 from .engine import Engine
 from .fov_tab import FovTab
@@ -669,8 +670,10 @@ class MainWindow(QMainWindow):
                       ("Position", self._build_pose_tab()), ("Visibility", self._build_wheel_visibility())]),
                   "hands": ObjectPanel(OBJECTS[1], self._build_hands_tab())}
         self.shifter_panel = ShifterPanel(self, field)
+        self.buttonbox_panel = ButtonBoxPanel(self, field)
+        rig = {"shifter": self.shifter_panel, "buttonbox": self.buttonbox_panel}
         for obj in OBJECTS[2:]:
-            panels[obj.key] = ObjectPanel(obj, self.shifter_panel.sections) if obj.key == "shifter" else soon_panel(obj)
+            panels[obj.key] = ObjectPanel(obj, rig[obj.key].sections) if obj.key in rig else soon_panel(obj)
         # 26.12: първият модел след пускане чакаше библиотеките ~9 s. Чак при „Model“: заемат ~110 MB
         self._model_libs = None
         panels["wheel"].stack.currentChanged.connect(self._preload_model_libs)
@@ -678,7 +681,8 @@ class MainWindow(QMainWindow):
         tiles = self.cockpit.tiles
         # превключвателят на плочката = „Show ... in the game“ (двупосочно; toggled идва само при промяна)
         for check, tile in ((self.visible_check, tiles["wheel"]), (self.hands_check, tiles["hands"]),
-                            (self.shifter_panel.visible_check, tiles["shifter"])):
+                            (self.shifter_panel.visible_check, tiles["shifter"]),
+                            (self.buttonbox_panel.visible_check, tiles["buttonbox"])):
             tile.switch.setChecked(check.isChecked())
             tile.switch.toggled.connect(check.setChecked)
             check.toggled.connect(tile.switch.setChecked)
@@ -708,6 +712,7 @@ class MainWindow(QMainWindow):
                                                  else "silhouette"))
 
         t["shifter"].set_status(self.shifter_panel.status())
+        t["buttonbox"].set_status(self.buttonbox_panel.status())
 
     def _build_wheel_visibility(self) -> QWidget:
         game = theme.Card("In the game")
@@ -1050,6 +1055,7 @@ class MainWindow(QMainWindow):
         self.source_combo.setCurrentIndex(idx)
         self._loading = False
         self.shifter_panel.fill_devices(self.devices)
+        self.buttonbox_panel.fill_devices(self.devices)
         self.engine.reconfigure()
 
     def on_source_changed(self, _i) -> None:
@@ -1723,6 +1729,7 @@ class MainWindow(QMainWindow):
             self.recenter_hint_label.setText(recenter_hint(keys))
         if hasattr(self, "shifter_panel"):
             self.shifter_panel.refresh_keys()
+            self.buttonbox_panel.refresh_keys()
 
     def reload_pose(self) -> None:
         path = settings.wheel_pose_path()
@@ -1804,6 +1811,7 @@ class MainWindow(QMainWindow):
         if self.fov_tab.file_stamp() != getattr(self.fov_tab, "_fov_stamp", None):
             self.fov_tab.sync_from_file()  # 17.12: полето е записано от overlay-а в играта
         self.shifter_panel.slow_tick()
+        self.buttonbox_panel.slow_tick()
         if self._hands_file_mtime() != self._hands_mtime:
             self._load_hands_widgets()  # слоят е сменил ръцете (клавиши в играта)
 

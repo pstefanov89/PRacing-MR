@@ -51,6 +51,10 @@ def shifter_path() -> Path:
     return data_dir() / "shifter.ini"
 
 
+def button_box_path() -> Path:
+    return data_dir() / "button_box.ini"
+
+
 def hands_path() -> Path:
     return data_dir() / "hands.ini"
 
@@ -159,6 +163,18 @@ class ShifterSettings:
 
 
 @dataclass
+class ButtonBoxSettings:
+    """27.12: бутон боксът; мястото му спрямо волана е в button_box.ini (мести го overlay-ът)."""
+    visible: bool = False
+    model: str = ""             # buttonbox.CB1 / BOX; "" = още не е избиран: CB1, ако такъв е включен в компютъра
+    roll_deg: int = 0           # монтиран настрани: 90, -90, 180
+    size: dict = field(default_factory=dict)
+    path: str = ""              # готов 3D модел, както при лоста
+    ready: bool = False
+    import_opts: dict = field(default_factory=dict)
+
+
+@dataclass
 class StudioSettings:
     steering: SteeringSettings = field(default_factory=SteeringSettings)
     model: ModelSettings = field(default_factory=ModelSettings)
@@ -170,6 +186,7 @@ class StudioSettings:
     wheel_visible: bool = True
     hands_visible: bool = True
     shifter: ShifterSettings = field(default_factory=ShifterSettings)
+    buttonbox: ButtonBoxSettings = field(default_factory=ButtonBoxSettings)
     # действие (bindings.NAMES) -> {"device": име, "device_id": номер, "button": от 1}; клавишите са в bindings.ini
     buttons: dict = field(default_factory=dict)
     # полето на играта (fov_profiles.FovSettings като речник); до 10.12 се казваше "helmet" (с каската)
@@ -245,6 +262,7 @@ class StudioSettings:
                    wheel_visible=bool(d.get("wheel_visible", True)),
                    hands_visible=bool(d.get("hands_visible", True)),
                    shifter=pick(ShifterSettings, d.get("shifter") if isinstance(d.get("shifter"), dict) else None),
+                   buttonbox=pick(ButtonBoxSettings, d.get("buttonbox") if isinstance(d.get("buttonbox"), dict) else None),
                    buttons=dict(d.get("buttons") or {}) if isinstance(d.get("buttons"), dict) else {},
                    fov=dict(fov) if isinstance(fov, dict) else {},
                    beta=d.get("beta") is True,

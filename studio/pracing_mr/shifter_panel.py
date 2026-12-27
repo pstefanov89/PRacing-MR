@@ -7,14 +7,12 @@ from __future__ import annotations
 import math
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QTimer
-from PySide6.QtWidgets import (QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog, QGridLayout, QHBoxLayout, QLabel, QSpinBox,
-                               QWidget)
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QDoubleSpinBox, QGridLayout, QHBoxLayout, QLabel, QSpinBox, QWidget)
 
-from . import __version__, bindings, joystick, model_import, model_library, settings, shifter, shifter_model, theme
+from . import bindings, joystick, model_library, settings, shifter, shifter_model, theme
 from .cockpit import section
 from .mesh_view import MeshView3D
-from .model_library_dialog import Jobs, LibraryDialog, ShareDialog, render_photo
+from .rig_panel import RigPanel
 from .wheel_mesh import Mesh, read_obj
 
 SIZES = (("width", "Box: left to right"), ("depth", "Box: front to back"), ("height", "Box height"),
@@ -25,17 +23,13 @@ FILE_SIZES = (("height_mm", "Whole shifter: bottom to the top of the knob", 80, 
 UPS = (("z", "Z up"), ("y", "Y up"), ("x", "X up"), ("-z", "Z down"), ("-y", "Y down"), ("-x", "X down"))
 
 
-class ShifterPanel:
+class ShifterPanel(RigPanel):
     """Builds the sections and keeps them in step with StudioSettings.shifter and shifter.ini."""
 
+    KIND, WHOLE = model_library.SHIFTER, "shifter_model.obj"
+
     def __init__(self, window, field):
-        self.win, self.field = window, field
-        self._loading = False
-        self._stamp = None
-        self.jobs = Jobs(window)
-        self._building = self._again = False
-        self.write_timer = QTimer(window, singleShot=True, interval=300)
-        self.write_timer.timeout.connect(self.write_model)
+        super().__init__(window, field)
         self.sections: list[tuple[str, QWidget]] = [
             ("Input", self._input()), ("Model", self._model()), ("Position", self._position()),
             ("Visibility", self._visibility())]
@@ -193,13 +187,6 @@ class ShifterPanel:
                                  f"{abs(p.z) * 1000:.0f} mm {'closer' if p.z > 0 else 'farther'}. "
                                  f"Turn {-p.yaw_deg + 0.0:.1f}°, tilt {p.pitch_deg:.1f}°, size {p.scale * 100:.1f} %")
 
-    @staticmethod
-    def stamp():
-        try:
-            return settings.shifter_path().stat().st_mtime_ns
-        except OSError:
-            return None
-
     def refresh_keys(self) -> None:
         keys = bindings.load(settings.bindings_path())
         self.hint_label.setText(f"In the game: put the wheel in place first. Then open the overlay ({keys['overlay']}), "
@@ -226,10 +213,6 @@ class ShifterPanel:
         text = f"Gear now: {shifter.gear_text(self.win.engine.state.gear)}" if self.cfg.device_name else "Gear now: –"
         if text != self.gear_label.text():
             self.gear_label.setText(text)
-
-    def slow_tick(self) -> None:
-        if self.stamp() != self._stamp:
-            self.load_place()          # moved in the overlay
 
     def status(self) -> str:
         if not self.cfg.visible:
@@ -271,14 +254,6 @@ class ShifterPanel:
         shifter.save(p, settings.shifter_path())
         self.load_place()
 
-    def on_visible(self, on: bool) -> None:
-        if self._loading:
-            return
-        self.cfg.visible = on
-        if on:
-            self.write_model()
-        self.win.changed()
-
     # ---------- the model ----------
 
     @property
@@ -315,101 +290,27 @@ class ShifterPanel:
         except (OSError, ValueError, IndexError):
             pass
 
-    def on_file(self, path: str | None = None) -> None:
-        if path is None:
-            path, _ = QFileDialog.getOpenFileName(self.win, "3D model of the shifter", "", "3D models (" +
-                                                  " ".join(f"*{e}" for e in model_import.EXTENSIONS) + ")")
-        if path:
-            self.keep_mine()
-            self.cfg.path, self.cfg.ready = str(path), False
-            self.write_model()
-            self.win.changed()
+    @staticmethod
+    def place_path() -> Path:
+        return settings.shifter_path()
 
-    def on_import(self, *_) -> None:
-        if not self._loading:
-            self.cfg.import_opts = {"up": self.up_combo.currentData(), **{k: s.value() for k, s in self.file_spins.items()}}
-            self.write_timer.start()
-            self.win.changed()
+    def import_values(self) -> dict:
+        return {"up": self.up_combo.currentData(), **{k: s.value() for k, s in self.file_spins.items()}}
 
-    def on_simple(self) -> None:
-        self.keep_mine()
-        self.cfg.path, self.cfg.ready = "", False
-        self.write_model()
-        self.win.changed()
+    def simple_mesh(self) -> Mesh:
+        size = self.size
+        size.margin = 0.0
+        return shifter.both_meshes(size)
 
-    def library(self) -> model_library.Library:
-        return model_library.Library(kind=model_library.SHIFTER)
+    def write_simple(self) -> None:
+        shifter.write_models(self.size, settings.data_dir())
 
-    def keep_mine(self, lib=None) -> None:
-        """Another model never loses your own file: it goes to the list as "My shifter"."""
-        whole = settings.data_dir() / "shifter_model.obj"
-        if self.cfg.path and not self.cfg.ready and whole.exists() and not self._building:
-            try:
-                (lib or self.library()).keep(whole, render_photo(whole))
-            except (OSError, ValueError, IndexError, model_library.LibraryError):
-                pass
+    def builder(self):
+        path, opts, margin = self.cfg.path, self.import_options(), self.size.margin
+        if self.cfg.ready:
+            return lambda: shifter_model.from_ready(path, margin)
+        return lambda: shifter_model.import_file(path, opts, margin)
 
-    def on_library(self, library=None, sync: bool = True) -> LibraryDialog:
-        lib = library or self.library()
-        whole = settings.data_dir() / "shifter_model.obj"
-        dlg = LibraryDialog(self.win, lib, lib.find(whole) if self.cfg.path else "", sync)
-        dlg.setAttribute(Qt.WA_DeleteOnClose)
-        dlg.load_requested.connect(lambda mid: self.load_shared(lib, mid))
-        dlg.open()
-        return dlg
-
-    def load_shared(self, lib, mid: str) -> None:
-        self.keep_mine(lib)
-        self.cfg.path, self.cfg.ready = str(lib.obj(mid)), True
-        self.write_model()
-        self.win.changed()
-
-    def on_share(self) -> ShareDialog | None:
-        whole = settings.data_dir() / "shifter_model.obj"
-        if self._building:
-            self.show_model("Wait until the model is ready.", True)
-            return None
-        if not self.cfg.path:          # the simple box can be shared too: its sizes, without the margin
-            size = self.size
-            size.margin = 0.0
-            shifter_model.wheel_mesh.write_obj(shifter.both_meshes(size), whole)
-        if not whole.exists():
-            self.show_model("No model to share yet: turn the shifter on first.", True)
-            return None
-        dlg = ShareDialog(self.win, whole, __version__, kind=model_library.SHIFTER)
-        dlg.setAttribute(Qt.WA_DeleteOnClose)
-        dlg.open()
-        return dlg
-
-    def write_model(self) -> None:
-        """Only for people who use a shifter: without the files the layer has nothing to draw. A 3D file takes a second or
-        two, in the background; a change meanwhile builds it again. If it fails, the game keeps the last good one."""
-        c = self.cfg
-        if not c.path:
-            if c.visible:
-                shifter.write_models(self.size, settings.data_dir())
-            self.show_model()
-            return
-        if self._building:
-            self._again = True
-            return
-        self._building = True
-        self.show_model("Loading the model...")
-        path, ready, opts, margin = c.path, c.ready, self.import_options(), self.size.margin
-        self.jobs.run(lambda: shifter_model.from_ready(path, margin) if ready
-                      else shifter_model.import_file(path, opts, margin), self._built)
-
-    def _built(self, meshes, error) -> None:
-        self._building = False
-        if self._again:
-            self._again = False
-            self.write_model()
-            return
-        if not self.cfg.path:                  # back to the simple box meanwhile
-            return
-        if not error:
-            try:
-                shifter_model.write(meshes, settings.data_dir())
-            except OSError as e:
-                error = str(e)
-        self.show_model(f"The model cannot be loaded: {error}" if error else "", bool(error))
+    @staticmethod
+    def write_meshes(meshes) -> None:
+        shifter_model.write(meshes, settings.data_dir())

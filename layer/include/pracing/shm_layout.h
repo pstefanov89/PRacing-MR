@@ -27,6 +27,7 @@ inline std::wstring ShmName() {
 constexpr unsigned kObjWheel = 0;
 constexpr unsigned kObjHands = 1;
 constexpr unsigned kObjShifter = 2;  // 26.12
+constexpr unsigned kObjButtonBox = 3;  // 27.12
 
 #pragma pack(push, 1)
 struct ShmBlock {

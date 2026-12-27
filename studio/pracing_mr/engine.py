@@ -90,7 +90,8 @@ class Engine:
                 s.angle_deg = self.calibration().to_degrees(raw)
             mask = ((1 << shm.OBJ_WHEEL) if self.settings.wheel_visible else 0) | \
                    ((1 << shm.OBJ_HANDS) if self.settings.hands_visible else 0) | \
-                   ((1 << shm.OBJ_SHIFTER) if self.settings.shifter.visible else 0)
+                   ((1 << shm.OBJ_SHIFTER) if self.settings.shifter.visible else 0) | \
+                   ((1 << shm.OBJ_BUTTONBOX) if self.settings.buttonbox.visible else 0)
             s.gear = self.read_gear()
             s.actions = self.read_actions()
             if self._game_t is None or now - self._game_t >= self.GAME_POLL_S:

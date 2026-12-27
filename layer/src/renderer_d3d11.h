@@ -26,8 +26,8 @@ class D3D11Renderer {
     }
   }
   bool SetGeometry(const std::vector<Vec3>& triangles);
-  // 26.12: други твърди предмети в цвета на ключа (скоростният лост: 0 кутията, 1 лостът). Празен списък = няма го.
-  static constexpr int kObjects = 2;
+  // 26.12: други твърди предмети в цвета на ключа (скоростният лост: 0 кутията, 1 лостът; 2 бутон боксът). Празен списък = няма го.
+  static constexpr int kObjects = 3;
   bool SetObjectGeometry(int object, const std::vector<Vec3>& triangles);
   bool HasObject(int object) const { return object_vb_[object] != nullptr; }
   // За следващия Render (по едно око); nullptr = без него.

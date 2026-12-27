@@ -298,7 +298,7 @@ def test_bindings_tab_keys_and_buttons(window):
     # 16.12: стрелките на overlay-а не са в списъка (клавишите им остават), махнатите действия ги няма
     assert set(tab.key_buttons) == set(bindings.NAMES) - bindings.HIDDEN
     assert list(tab.key_buttons) == ["wheel_toggle", "overlay", "hands_toggle", "pause", "recenter",
-                                     "shifter_toggle"]   # 26.12: + скоростният лост
+                                     "shifter_toggle", "buttonbox_toggle"]   # 26.12: + скоростният лост, 27.12: + бутон боксът
     assert not settings.bindings_path().exists()  # само отварянето не пише
     # клавиш: пише bindings.ini, който слоят чете
     tab.set_key("pause", "F9")
