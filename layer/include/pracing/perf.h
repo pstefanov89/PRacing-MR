@@ -554,6 +554,7 @@ struct PerfUnit {  // колоната на CPU или GPU
 struct PerfText {
   std::string fps, hz, low;             // „88“, „90 Hz“, „1% low 71“
   PerfTone fps_tone = PerfTone::kNormal;
+  PerfLimiter limiter = PerfLimiter::kNone;  // кой пише в note (за цвета му)
   std::string note;                     // „GPU limit“, „Encoding limit“; нищо, ако играта държи херците или не знаем
   std::vector<PerfUnit> units;
   std::vector<PerfCell> cells;
@@ -605,6 +606,7 @@ inline PerfText MakePerfText(const PerfConfig& c, const PerfNumbers& n) {
     if (n.half_rate && spare) {
       t.note = "half rate";
     } else if ((n.half_rate || FpsTone(n.fps, n.hz, false) != PerfTone::kGood) && n.limiter > PerfLimiter::kNone) {
+      t.limiter = n.limiter;
       t.note = n.limiter == PerfLimiter::kCpu   ? "CPU limit"
                : n.limiter == PerfLimiter::kGpu ? "GPU limit"
                                                 : "Encoding limit";

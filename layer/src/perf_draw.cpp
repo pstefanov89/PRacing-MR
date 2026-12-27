@@ -95,7 +95,7 @@ bool DrawPerfPanel(const PerfText& t, const PerfNumbers& n, float opacity, PerfI
     if (!measure) return false;
     auto width = [&](HFONT f, const std::string& s) { return s.empty() ? 0 : TextWidth(measure.dc(), f, Wide(s)); };
     const int left = t.fps.empty() ? width(f_small, t.hz)
-                                   : width(f_big, t.fps) + 8 + (std::max)(width(f_row, "fps"), width(f_small, t.hz));
+                                   : width(f_big, t.fps) + (t.hz.empty() ? 0 : 8 + (std::max)(width(f_row, "fps"), width(f_small, t.hz)));
     const int right = (std::max)(width(f_val, t.low), width(f_val, t.note));
     w = std::clamp(2 * kPad + left + (right ? 22 + right : 0), 96, kPerfImageWidth);
   }
@@ -115,11 +115,14 @@ bool DrawPerfPanel(const PerfText& t, const PerfNumbers& n, float opacity, PerfI
       const std::wstring big = Wide(t.fps);
       Text(dc, f_big, big, {x, y - 6, w, y + kHeadH - 6}, tone(t.fps_tone), DT_LEFT);
       x += TextWidth(dc, f_big, big) + 8;
-      Text(dc, f_row, L"fps", {x, y + 22, w, y + 22 + kLineH}, kMuted, DT_LEFT);
+      // 27.12 (потребителят): без херците над него „fps“ стои само, а цветното число е ясно и така
+      if (!t.hz.empty()) Text(dc, f_row, L"fps", {x, y + 22, w, y + 22 + kLineH}, kMuted, DT_LEFT);
     }
     Text(dc, f_small, Wide(t.hz), {x, y + 2, w, y + 22}, kMuted, DT_LEFT);
     Text(dc, f_val, Wide(t.low), {kPad, y, w - kPad, y + kLineH}, kText, DT_RIGHT);
-    Text(dc, f_val, Wide(t.note), {kPad, y + 22, w - kPad, y + 22 + kLineH}, kText, DT_RIGHT);
+    // 27.12 (потребителят): кой бави е в цвета на CPU и GPU по-долу и в графиката
+    const COLORREF limit = t.limiter == PerfLimiter::kCpu ? kCpuColor : t.limiter == PerfLimiter::kGpu ? kGpuColor : kText;
+    Text(dc, f_val, Wide(t.note), {kPad, y + 22, w - kPad, y + 22 + kLineH}, limit, DT_RIGHT);
     y += kHeadH;
   }
   for (size_t i = 0; i < t.units.size(); ++i) {

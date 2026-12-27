@@ -1471,7 +1471,8 @@ int main(int argc, char** argv) {
     x.cpu_load = 31, x.cpu_core = 88, x.cpu_ghz = 4.93f, x.vram_used_gb = 9.1f, x.vram_total_gb = 12;
     x.width = 2064, x.height = 2208, x.dropped = 3;
     PerfText t = MakePerfText(all, x);
-    CHECK(t.fps == "72" && t.fps_tone == PerfTone::kBad && t.hz == "90 Hz" && t.low == "1% low 58" && t.note == "GPU limit" && t.graph);
+    CHECK(t.fps == "72" && t.fps_tone == PerfTone::kBad && t.hz == "90 Hz" && t.low == "1% low 58" && t.note == "GPU limit" &&
+          t.limiter == PerfLimiter::kGpu && t.graph);
     CHECK(t.units.size() == 2 && t.units[0].time == "6.2 ms" && t.units[0].left == "44 % free");
     CHECK(t.units[0].details == (std::vector<std::string>{"all 31 % \u00B7 top core 88 %", "4.9 GHz"}));
     CHECK(t.units[1].time == "13.9 ms" && t.units[1].left == "-25 %" &&
@@ -1481,13 +1482,13 @@ int main(int argc, char** argv) {
     x.half_rate = true;  // 45 fps: GPU не смогва -> не твърдим, че се генерират кадри; със запас: вероятно да
     CHECK(MakePerfText(all, x).note == "GPU limit");
     x.gpu_ms = 9, x.limiter = PerfLimiter::kNone;
-    CHECK(MakePerfText(all, x).note == "half rate");
+    CHECK(MakePerfText(all, x).note == "half rate" && MakePerfText(all, x).limiter == PerfLimiter::kNone);
     x.half_rate = false;
     // 27.12: пише се само под херците: и CPU над кадъра не пречи, ако играта ги държи (две нишки)
     x.fps = 90, x.limiter = PerfLimiter::kCpu;
     CHECK(MakePerfText(all, x).note.empty());
     x.fps = 87;  // преди 80: по новите граници то е червено, а долу се иска оранжево
-    CHECK(MakePerfText(all, x).note == "CPU limit");
+    CHECK(MakePerfText(all, x).note == "CPU limit" && MakePerfText(all, x).limiter == PerfLimiter::kCpu);
     x.limiter = PerfLimiter::kEncoder;
     CHECK(MakePerfText(all, x).note == "Encoding limit");
     x.limiter = PerfLimiter::kNone;  // под херците, но не знаем защо (напр. мрежата): нищо

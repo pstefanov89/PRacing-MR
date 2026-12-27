@@ -69,6 +69,23 @@ def test_place_in_the_picture():
     assert w.quad() is not None
 
 
+@needs_layer
+def test_views_keep_their_real_sizes():
+    # 27.12 (потребителят): Medium изглеждаше по-голям от Full. Еднаква ширина в играта = еднаква и тук
+    QApplication.instance() or QApplication([])
+    w = perf_preview.PerfPreview()
+    for size in ((380, 560), (500, 700), (900, 1200)):
+        w.resize(*size)
+        r, px = {}, {}
+        for name, show in perf.VIEWS:
+            w.set_perf(perf.Perf(show=show))
+            r[name], px[name] = w.panel_rect(), w.image
+        assert r["Medium"].width() == pytest.approx(r["Full"].width())
+        assert r["Small"].height() < r["Medium"].height() < r["Full"].height()
+        assert len({round(r[n].width() / px[n].width(), 6) for n in r}) == 1     # буквите са еднакво големи
+        assert r["Full"].top() >= 0 and r["Full"].bottom() <= w.view_rect().top() - 40
+
+
 def test_no_layer_is_not_an_error(monkeypatch, tmp_path):
     QApplication.instance() or QApplication([])
     monkeypatch.setattr(layer_install, "build_dir", lambda: tmp_path)

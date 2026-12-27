@@ -80,17 +80,29 @@ class PerfPreview(QWidget):
         self.setMinimumSize(380, 560)
         self.p = perf.Perf()
         self.image: QImage | None = None
+        self.full_h = 0             # височината на Full
 
     def set_perf(self, p: perf.Perf) -> None:
         self.p = p
         rgba = draw_panel(p)
         self.image = None if rgba is None else over_back(rgba)
+        if rgba is not None and not self.full_h:
+            full = draw_panel(perf.Perf(show=perf.FULL))
+            self.full_h = 0 if full is None else full.shape[0]
         self.update()
 
     def view_rect(self) -> QRectF:
         w = self.width()
         h = min(w * math.tan(math.radians(HALF_H)) / math.tan(math.radians(HALF_W)), self.height() * 0.5)
         return QRectF(0, self.height() - h, w, h)
+
+    def panel_rect(self) -> QRectF:
+        """Панелът горе. 27.12 (потребителят: „медиума е по-голям от цялото“): един мащаб за всички изгледи, този, при
+        който се събира Full; преди всеки се вместваше сам и високият Full излизаше по-дребен."""
+        room = QRectF(0, 0, self.width(), self.view_rect().top() - 40)
+        s = min((room.width() - 24) / FULL_W, (room.height() - 24) / max(self.full_h, self.image.height()), 1.0)
+        w, h = self.image.width() * s, self.image.height() * s
+        return QRectF(room.center().x() - w / 2, room.center().y() - h / 2, w, h)
 
     def quad(self) -> QPolygonF | None:
         """Къде е панелът в долната картинка; None = зад човека или извън нея."""
@@ -117,9 +129,7 @@ class PerfPreview(QWidget):
         # панелът, четлив
         room = QRectF(0, 0, self.width(), r.top() - 40)
         g.fillRect(room, QColor(*BACK))
-        s = min((room.width() - 24) / self.image.width(), (room.height() - 24) / self.image.height(), 1.0)
-        w, h = self.image.width() * s, self.image.height() * s
-        g.drawImage(QRectF(room.center().x() - w / 2, room.center().y() - h / 2, w, h), self.image)
+        g.drawImage(self.panel_rect(), self.image)
         # къде стои
         g.setPen(QColor(theme.MUTED))
         where = "follows your head" if self.p.head else "stays in the cockpit"

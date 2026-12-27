@@ -1555,6 +1555,32 @@ def test_performance_panel_in_the_cockpit_and_on_the_head(tmp_path, d3d12):
     assert "performance panel off" in log and "cannot" not in log and "rejected" not in log
 
 
+def test_small_performance_panel_says_who_limits_in_its_color(tmp_path):
+    # 27.12 (потребителят): кой бави е в цвета на CPU или GPU от графиката, а Small е само числото, без „fps“ и херци
+    data = _perf_ini(tmp_path, "on = 1\nsize = 0.35\nopacity = 1\nshow = fps limit\n")
+    placement.save(placement.WheelPlacement(0.0, 1.2, Z, 0.0, 0.0), data / "wheel_pose.ini")
+    h = Harness(tmp_path)
+    h.cmd("appviews")
+    q = _frames(h, 100, cpu_ms=14.5)
+    assert q["quad"] == "room"
+
+    def colors(x0, x1):
+        out = set()
+        for y in range(10, 62, 2):
+            for x in range(x0, x1):
+                v = h.cmd(f"quadpixel {x} {y}")
+                if not v.startswith("error"):
+                    out.add(tuple(int(c) for c in v.split(","))[:3])
+        return out
+    number, note = colors(14, 60), colors(100, 170)
+    # стендът пада на половин честота и според машината бави CPU (син) или GPU (оранжев): важното е, че не е бяло.
+    # Кой цвят за кого е: limiter в test_layer.cpp
+    assert {(0x1F, 0xA2, 0xF0), (0xFF, 0x7A, 0x2E)} & note
+    grey = {c for c in number | note | colors(60, 100) if max(c) - min(c) < 24 and min(c) > 0x60}
+    assert not grey                                                      # сивото „fps“ го няма
+    assert h.quit() == 0
+
+
 def test_performance_numbers_in_the_log(tmp_path):
     # Редът „performance:“ на 900 кадъра: играта на стенда работи 6 ms на кадър при 90 Hz. На натоварена машина (CI)
     # кадри може да се изпуснат: проверява се смисълът, не точните fps.
