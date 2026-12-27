@@ -407,7 +407,12 @@ inline PerfLimiter FindOutsideLimiter(float gpu_load, float encoder_load) {
   return encoder_load >= 90 ? PerfLimiter::kEncoder : PerfLimiter::kNone;
 }
 
-constexpr float kPerfHolds = 0.97f;  // толкова от херците = държи ги
+// 27.12, числата на потребителя за 90 Hz: 90-89 държи ги, 88-86 малко под тях, 85 и надолу далеч. За другите херци
+// границата е същият дял (1/18): 72: 68, 80: 76, 96: 91, 100: 94, 120: 113, 144: 136. Сравняват се закръглените числа,
+// колкото се виждат на панела.
+inline int PerfMissing(float fps, float hz) { return static_cast<int>(std::lround(hz) - std::lround(fps)); }
+inline bool PerfHolds(float fps, float hz) { return PerfMissing(fps, hz) <= 1; }
+inline bool PerfFar(float fps, float hz) { return PerfMissing(fps, hz) >= std::lround(hz / 18.0f); }
 
 // Колко % от времето за кадър остават; отрицателно = не стига
 inline float PerfLeft(float ms, float budget_ms) { return budget_ms > 0 ? 100.0f * (1.0f - ms / budget_ms) : 0; }
@@ -482,7 +487,7 @@ inline void FillPerfNumbers(const PerfHistory& h, PerfNumbers* n) {
     n->gpu_ms *= busy;
   }
   n->limiter = FindLimiter(n->cpu_ms, n->gpu_ms, n->budget_ms, n->gpu_load);
-  if (n->limiter == PerfLimiter::kNone && !n->half_rate && n->fps > 0 && n->fps < kPerfHolds * n->hz)
+  if (n->limiter == PerfLimiter::kNone && !n->half_rate && n->fps > 0 && !PerfHolds(n->fps, n->hz))
     n->limiter = FindOutsideLimiter(n->gpu_load, n->encoder_load);
 
   n->graph_cpu.clear();
@@ -562,12 +567,14 @@ struct PerfText {
   bool Header() const { return !fps.empty() || !hz.empty() || !low.empty() || !note.empty(); }
 };
 
-// Зелено: държи херците; оранжево: малко под тях, играта върви на половината или току-що е изпуснат кадър (27.12,
-// потребителят: стътърът се усеща, а средното си стои 90); червено: далеч.
+// Зелено: държи херците; оранжево: малко под тях или току-що е изпуснат кадър (27.12, потребителят: стътърът се усеща,
+// а средното си стои 90); червено: далеч. На половин честота се сравнява с половината: 45 при 90 Hz е зелено (решение
+// на потребителя, 27.12; ще се гледа пак след тестове).
 inline PerfTone FpsTone(float fps, float hz, bool half_rate, int just_dropped = 0) {
   if (fps <= 0 || hz <= 0) return PerfTone::kNormal;
-  if (half_rate) return PerfTone::kWarn;
-  return fps >= kPerfHolds * hz && !just_dropped ? PerfTone::kGood : fps >= 0.85f * hz ? PerfTone::kWarn : PerfTone::kBad;
+  if (half_rate) hz /= 2;
+  if (PerfFar(fps, hz)) return PerfTone::kBad;
+  return PerfHolds(fps, hz) && !just_dropped ? PerfTone::kGood : PerfTone::kWarn;
 }
 
 namespace perf_detail {
@@ -602,7 +609,7 @@ inline PerfText MakePerfText(const PerfConfig& c, const PerfNumbers& n) {
     const bool spare = n.cpu_ms > 0 && n.cpu_ms < n.budget_ms && n.gpu_ms < n.budget_ms;
     if (n.half_rate && spare) {
       t.note = "half rate";
-    } else if (FpsTone(n.fps, n.hz, n.half_rate) != PerfTone::kGood && n.limiter > PerfLimiter::kNone) {
+    } else if ((n.half_rate || FpsTone(n.fps, n.hz, false) != PerfTone::kGood) && n.limiter > PerfLimiter::kNone) {
       t.note = n.limiter == PerfLimiter::kCpu   ? "CPU limit"
                : n.limiter == PerfLimiter::kGpu ? "GPU limit"
                                                 : "Encoding limit";

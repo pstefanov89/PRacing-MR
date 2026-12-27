@@ -1402,7 +1402,7 @@ int main(int argc, char** argv) {
       v.hz = 90, v.gpu_load = gpu, v.encoder_load = enc;
       FillPerfNumbers(vr, &v);
       CHECK(v.limiter == who);
-      v.hz = 72;  // същите кадри, но очилата са на 72 Hz: никой не бави
+      v.hz = 70;  // същите кадри (69.9 fps) и толкова херци: никой не бави. Преди 72: по новите граници 70 от 72 е оранжево
       FillPerfNumbers(vr, &v);
       CHECK(v.limiter == PerfLimiter::kNone);
     }
@@ -1435,8 +1435,20 @@ int main(int argc, char** argv) {
     FillPerfNumbers(starved, &st);
     NEAR(st.gpu_ms, 8.0f, 0.1f);
 
-    CHECK(FpsTone(89.5f, 90, false) == PerfTone::kGood && FpsTone(80, 90, false) == PerfTone::kWarn &&
-          FpsTone(60, 90, false) == PerfTone::kBad && FpsTone(45, 90, true) == PerfTone::kWarn &&
+    // 27.12, новите граници на потребителя (преди: 97 % и 85 %, половин честота оранжева): последното зелено, последното
+    // оранжево и първото червено за всички херци
+    for (auto [rate, green, orange, red] : {std::tuple{72, 71, 69, 68}, {80, 79, 77, 76}, {90, 89, 86, 85}, {96, 95, 92, 91},
+                                       {100, 99, 95, 94}, {120, 119, 114, 113}, {144, 143, 137, 136}}) {
+      const float r = static_cast<float>(rate);
+      auto tone = [&](int fps) { return FpsTone(static_cast<float>(fps), r, false); };
+      CHECK(tone(rate) == PerfTone::kGood && tone(green) == PerfTone::kGood && tone(green - 1) == PerfTone::kWarn);
+      CHECK(tone(orange) == PerfTone::kWarn && tone(red) == PerfTone::kBad && red == orange - 1);
+      CHECK(FpsTone(r / 2, r, true) == PerfTone::kGood && FpsTone(r / 2, r, true, 1) == PerfTone::kWarn &&
+            FpsTone(r / 2, r, false) == PerfTone::kBad && FpsTone(r / 3, r, true) == PerfTone::kBad);
+    }
+    // цветът е за числото, което се вижда: 88.6 се пише 89, а 89.98 Hz са 90
+    CHECK(FpsTone(88.6f, 90, false) == PerfTone::kGood && FpsTone(88.4f, 90, false) == PerfTone::kWarn &&
+          FpsTone(89, 89.98f, false) == PerfTone::kGood &&
           FpsTone(90, 90, false, 1) == PerfTone::kWarn && FpsTone(60, 90, false, 9) == PerfTone::kBad &&
           FpsTone(0, 90, false) == PerfTone::kNormal && FpsTone(60, 0, false) == PerfTone::kNormal);
 
@@ -1464,7 +1476,7 @@ int main(int argc, char** argv) {
     // 27.12: пише се само под херците: и CPU над кадъра не пречи, ако играта ги държи (две нишки)
     x.fps = 90, x.limiter = PerfLimiter::kCpu;
     CHECK(MakePerfText(all, x).note.empty());
-    x.fps = 80;
+    x.fps = 87;  // преди 80: по новите граници то е червено, а долу се иска оранжево
     CHECK(MakePerfText(all, x).note == "CPU limit");
     x.limiter = PerfLimiter::kEncoder;
     CHECK(MakePerfText(all, x).note == "Encoding limit");

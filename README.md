@@ -40,7 +40,8 @@ Download and news: **[pracinglab.com/en/pracing-mr](https://pracinglab.com/en/pr
   when you turn away, or turns with your head. Set it in Studio (**Performance panel**, with a live
   preview) or in the overlay's **Stats**
   tab, which can also put it where you look and reset 1% low and dropped frames (for the last 30 s, 5 min or the whole session). When Virtual Desktop or SteamVR generate frames they do not tell the game:
-  the panel shows "half rate".
+  the panel shows "half rate". The fps number is green when the game holds the headset's rate, orange a little below it
+  or right after a dropped frame, red when it is far (at 90 Hz: 90-89, 88-86, 85 and less).
 - **Controls:** every action on a keyboard key or a button on your wheel or button box.
 
 Coming next: button box, shifter, keyboard and mouse that show up when your hand comes near, a window to your legs
