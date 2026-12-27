@@ -1410,6 +1410,8 @@ class MainWindow(QMainWindow):
             self._model_into_widgets(known[0])
             self.start_preview()
         self.save_settings()
+        d = lib.source(mid) if mid.startswith("my-") else None
+        self.check_file_size(settings.StudioSettings.from_dict({"model_live": d}).model_live if d else None)
         if kept:
             self._model_state("Preview: NOT in the game yet. Save to game, or Revert. Your own model is kept in Wheel "
                               f"models as {kept.title}.", theme.WARN)
@@ -1473,23 +1475,32 @@ class MainWindow(QMainWindow):
         self._new_file = "" if known else path
         self.file_size_button.hide()
         self._size_check = None
-        if known:
-            opt = known[0].options()
-            self._size_check = (self._pool.submit(
-                lambda: model_import.guess_size(*self.importer.load(path), opt)), path)
-            self.size_poll.start()
         self._model_into_widgets(known[0] if known else settings.ModelSettings(path=path))
         self.cfg.model = self.model_settings_from_widgets()
         self.changed()
+        if known:
+            self.check_file_size(known[0])
         self.start_preview()        # нов файл: веднага
         if self._build is not None:
             self.model_view.set_busy("Loading the new model...")
+
+    def check_file_size(self, m) -> None:
+        """Диаметърът в изходния файл на заредения модел (m: от какво е направен) във фона -> poll_file_size.
+        27.12 (потребителят): Neo GT пак беше 330 мм, защото дойде с Previous model, а проверката беше само за файл."""
+        self.file_size_button.hide()
+        self._size_check = None
+        if m is None or not Path(m.path).is_file():
+            return
+        path, opt = m.path, m.options()
+        self._size_check = (self._pool.submit(lambda: model_import.guess_size(*self.importer.load(path), opt)), path,
+                            self.model_path_edit.text().strip())
+        self.size_poll.start()
 
     def poll_file_size(self, wait: bool = False) -> None:
         if self._size_check is None:
             self.size_poll.stop()
             return
-        fut, path = self._size_check
+        fut, path, shown = self._size_check
         if not wait and not fut.done():
             return
         self.size_poll.stop()
@@ -1499,7 +1510,7 @@ class MainWindow(QMainWindow):
         except Exception:  # noqa: BLE001 - грешката във файла я показва прегледът
             return
         now = self.size_spin.value()
-        if size and self.model_path_edit.text().strip() == path and abs(size - now) > 0.02 * size:
+        if size and self.model_path_edit.text().strip() == shown and abs(size - now) > 0.02 * size:
             self._real_size = (path, size)
             self.file_size_button.setText(f"The file is {size:g} mm wide, not {now:g}: use {size:g} mm")
             self.file_size_button.show()
@@ -1507,10 +1518,13 @@ class MainWindow(QMainWindow):
     def on_file_size(self) -> None:
         """Model size от overlay-а е нагласяван за сбъркания диаметър: и той се връща на 100 %."""
         path, size = self._real_size
+        if self.model_path_edit.text().strip() != path:     # от списъка е зареден готовият модел: строи се от файла му
+            self.choose_model(path)
         self.file_size_button.hide()
-        if self.model_path_edit.text().strip() == path:
-            self.size_spin.setValue(size)
-            self._fixed_size = path
+        self._size_check = None
+        self._new_file = ""
+        self.size_spin.setValue(size)
+        self._fixed_size = path
 
     _fixed_size = ""
 
@@ -1821,6 +1835,7 @@ class MainWindow(QMainWindow):
             self.cfg.model = self.model_settings_from_widgets()     # закръглени: Save не го строи наново
             self.save_settings()
             self.load_mesh_preview()
+            self.check_file_size(m)
         self._model_state("Preview: the previous model. NOT in the game yet: Save to game, or Revert.", theme.WARN)
         return "preview"
 

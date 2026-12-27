@@ -117,6 +117,32 @@ def test_old_wrong_diameter_is_offered_from_the_file(window, tmp_path, in_game):
     assert window.size_spin.value() == pytest.approx(301, abs=0.5) and window.file_size_button.isHidden()
 
 
+@pytest.mark.parametrize("way", ["previous", "list"])
+def test_wrong_diameter_is_offered_however_it_is_loaded(window, tmp_path, way):  # noqa: F811
+    pose = settings.wheel_pose_path()
+    placement.save(placement.WheelPlacement(0.1, 1.0, -0.4), pose)
+    neo, other = wheel_file(tmp_path / "neo.obj", 301), wheel_file(tmp_path / "other.obj", 270)
+    choose(window, neo)
+    window.size_spin.setValue(330)
+    assert window.on_save_model()
+    placement.save(placement.WheelPlacement(0.1, 1.0, -0.4, scale=0.93), pose)
+    choose(window, other)
+    assert window.on_save_model()
+    if way == "previous":
+        assert window.on_previous_model() == "preview"
+    else:
+        assert window.load_library_model(window.my_models(), "before-it")
+    window.poll_file_size(wait=True)
+    assert not window.file_size_button.isHidden() and "301" in window.file_size_button.text()
+    window.on_file_size()
+    assert window.size_spin.value() == pytest.approx(301, abs=0.5) and window.file_size_button.isHidden()
+    assert window.on_save_model() and placement.load(pose).scale == 1.0
+    width = np.ptp(wheel_mesh.read_obj(model_history.default_files().obj).vertices[:, 0]) * 1000
+    assert width == pytest.approx(301 + 2 * window.margin_spin.value(), abs=2.5)
+    window.poll_file_size(wait=True)
+    assert window.file_size_button.isHidden()
+
+
 def test_previous_model_without_revert_first(window, tmp_path):  # noqa: F811
     """27.12 (потребителят): след промяна на оста „Previous model“ изчезваше до Revert."""
     a, b = wheel_file(tmp_path / "a.obj", 300), wheel_file(tmp_path / "b.obj", 270)
