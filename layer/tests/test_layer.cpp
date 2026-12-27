@@ -1310,6 +1310,8 @@ int main(int argc, char** argv) {
     // 27.12: отворът към краката (legs.h)
     LegsOpening legs;
     LegsOpening back_again;
+    CHECK(FormatLegs(legs) == "[legs]\nposition = 0.00000 -0.20000 -0.10000\nyaw = 0.000\npitch = 0.000\nscale = 1.0000\n"
+                              "width = 0.5600\nsides = 0.2200\nback = 0.8500\n");  // като в test_legs.py
     legs.p = {0.01f, -0.25f, -0.05f}, legs.width_m = 0.5f;
     CHECK(ParseLegs(FormatLegs(legs), &back_again) && back_again.p.y == -0.25f && back_again.width_m == 0.5f);
     CHECK(ParseLegs("[legs]\nwidth = 9\nnew_key = a b\n", &back_again) && back_again.width_m == kMaxLegsWidth &&

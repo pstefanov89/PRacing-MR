@@ -1,30 +1,27 @@
 """The Legs & pedals object of the Cockpit page (27.12): an opening to the real room, shaped like the footwell of a car.
-The layer makes it (layer/include/pracing/legs.h) and the overlay sets it; here it is turned on and explained.
+The layer makes it (layer/include/pracing/legs.h). It is set here or in the overlay (tab Legs): the same legs.ini.
 """
 from __future__ import annotations
 
-from PySide6.QtWidgets import QCheckBox, QLabel, QWidget
+from PySide6.QtWidgets import QCheckBox, QDoubleSpinBox, QGridLayout, QWidget
 
-from . import bindings, settings, theme
+from . import bindings, legs, settings, theme
 from .cockpit import section
-from .ini import ini_lines
 
 
-def describe(text: str) -> str:
-    """legs.ini in words; the layer reads it itself, so what cannot be read is only not described."""
-    try:
-        v = {k: [float(x) for x in rest] for k, *rest in (line.split() for line in ini_lines(text, "legs").splitlines() if line)
-             if k in ("position", "width", "sides", "back")}
-        _x, y, z = v["position"]
-        return (f"Dashboard edge: {abs(y) * 1000:.0f} mm {'above' if y > 0 else 'below'} the wheel, "
-                f"{abs(z) * 1000:.0f} mm {'closer' if z > 0 else 'farther'}. Opening: {v['width'][0] * 1000:.0f} mm wide")
-    except (ValueError, KeyError, IndexError):
-        return "The start shape"
+# field of legs.LegsOpening, caption, sign (+1: more = bigger), mm from / to: the same rows as the overlay's tab Legs
+ROWS = (("y", "Dashboard edge: above the wheel (minus = below)", 1, -600, 300),
+        ("z", "Dashboard edge: farther than the wheel (minus = closer)", -1, -500, 600),
+        ("width", "Opening: width", 1, 200, 1200),
+        ("x", "Opening: right of the wheel (minus = left)", 1, -500, 500),
+        ("sides", "Sides: below the dashboard edge", 1, 50, 600),
+        ("back", "Reaches towards you, from the edge", 1, 250, 1200))
 
 
 class LegsPanel:
-    def __init__(self, window):
-        self.win = window
+    def __init__(self, window, field):
+        self.win, self.field = window, field
+        self._loading = False
         self._stamp = None
         self.sections: list[tuple[str, QWidget]] = [("Position", self._position()), ("Visibility", self._visibility())]
         self.visible_check.setChecked(window.cfg.legs_visible)
@@ -34,9 +31,15 @@ class LegsPanel:
 
     def _position(self) -> QWidget:
         card = theme.Card("Shape")
-        self.place_label = QLabel()
-        self.place_label.setWordWrap(True)
-        card.body.addWidget(self.place_label)
+        grid = QGridLayout()
+        grid.setHorizontalSpacing(14)
+        self.spins: dict[str, QDoubleSpinBox] = {}
+        for i, (key, caption, _sign, lo, hi) in enumerate(ROWS):
+            spin = QDoubleSpinBox(minimum=lo, maximum=hi, singleStep=5.0, decimals=1, suffix=" mm")
+            spin.valueChanged.connect(lambda _v, k=key: self.on_place(k))
+            self.spins[key] = spin
+            grid.addWidget(self.field(caption, spin), i // 2, i % 2)
+        card.body.addLayout(grid)
         self.hint_label = theme.hint("")
         card.body.addWidget(self.hint_label)
         self.reset_button = theme.button("Back to the start shape")
@@ -60,8 +63,9 @@ class LegsPanel:
         self.hint_label.setText(
             "Look down and you see yourself instead of an empty seat. The dashboard of the car hides the pedals as in a "
             "real one: lower your head and more of them comes into view.\n"
-            f"In the game: put the wheel in place first. Then open the overlay ({keys['overlay']}), tab Legs, and move the "
-            "dashboard edge until it meets the bottom of the car's dashboard.")
+            "Put the wheel in place first: the opening is linked to it. Then move the dashboard edge until it meets the bottom "
+            f"of the car's dashboard. A change is seen in the game at once; there it is in the overlay ({keys['overlay']}), tab "
+            "Legs.")
         self.compare_label.setText(
             f"Compare ({keys['legs_compare']}, or tab Legs) shows stripes of your room and of the game side by side. Change "
             "the seat height in the game until the edge of its seat runs straight through the stripes into yours. It is "
@@ -77,12 +81,26 @@ class LegsPanel:
 
     def load_place(self) -> None:
         self._stamp = self._read()
-        try:
-            text = settings.legs_path().read_text(encoding="ascii")
-        except (OSError, ValueError):
-            text = ""
-        self.place_label.setText(describe(text))
+        place = legs.load(settings.legs_path()) or legs.LegsOpening()
+        self._loading = True
+        for key, _caption, sign, _lo, _hi in ROWS:
+            self.spins[key].setValue(sign * getattr(place, key) * 1000.0)
+        self._loading = False
         self.reset_button.setEnabled(self._stamp is not None)
+
+    def on_place(self, key: str) -> None:
+        if self._loading:
+            return
+        # only what was changed here: the rest stays exactly as in the file (the overlay may have just moved it)
+        place = legs.load(settings.legs_path()) or legs.LegsOpening()
+        sign = next(r[2] for r in ROWS if r[0] == key)
+        setattr(place, key, sign * self.spins[key].value() / 1000.0)
+        try:
+            legs.save(place, settings.legs_path())
+        except OSError:         # the layer is reading it right now: the next change writes it
+            return
+        self._stamp = self._read()
+        self.reset_button.setEnabled(True)
 
     def slow_tick(self) -> None:
         if self._read() != self._stamp:

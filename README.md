@@ -40,7 +40,7 @@ Download and news: **[pracinglab.com/en/pracing-mr](https://pracinglab.com/en/pr
   one give its sizes, load a 3D file or take a model that other people shared. It has its own tab in the overlay.
 - **Legs and pedals:** look down and you see yourself, not an empty seat. The opening is shaped like the footwell of a
   car: the game's dashboard hides the pedals as in a real one, and more of them shows when you lower your head. Turn it
-  on in **Cockpit view → Legs & pedals** and line it up in the overlay's **Legs** tab. **Compare** shows stripes of your
+  on in **Cockpit view → Legs & pedals** and line it up there or in the overlay's **Legs** tab. **Compare** shows stripes of your
   room and of the game, so you can set the seat height in the game to match your real seat.
 - **Image and performance:** crop the game's field of view to save GPU (in Studio or in the overlay's View tab); in games with dynamic foveated rendering, move the sharp zone
   a bit down, where you really look while driving (nobody looks dead ahead; the headset has no eye

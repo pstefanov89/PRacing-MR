@@ -672,7 +672,7 @@ class MainWindow(QMainWindow):
                   "hands": ObjectPanel(OBJECTS[1], self._build_hands_tab())}
         self.shifter_panel = ShifterPanel(self, field)
         self.buttonbox_panel = ButtonBoxPanel(self, field)
-        self.legs_panel = LegsPanel(self)
+        self.legs_panel = LegsPanel(self, field)
         rig = {"shifter": self.shifter_panel, "buttonbox": self.buttonbox_panel, "legs": self.legs_panel}
         for obj in OBJECTS[2:]:
             panels[obj.key] = ObjectPanel(obj, rig[obj.key].sections) if obj.key in rig else soon_panel(obj)
