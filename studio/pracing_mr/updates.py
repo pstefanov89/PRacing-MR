@@ -29,7 +29,7 @@ TIMEOUT_S = 5.0
 DOWNLOAD_PREFIX = f"https://github.com/{REPO}/releases/download/"
 # packaging/studio.iss: с него инсталаторът пуска Studio след тихото обновяване
 RESTART_PARAM = "/PRACINGRESTART=1"
-MAX_NOTES = 12   # редове на версия в прозореца (останалото: „Full release notes“)
+MAX_NOTES = 30   # редове на версия в прозореца (превърта се). 27.12: беше 12, билд върху два други PR-а има 14
 
 
 class UpdateError(Exception):
