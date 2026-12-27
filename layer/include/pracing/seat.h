@@ -49,6 +49,22 @@ inline WheelPlacement RecenterPlacement(const SeatFrame& before, const SeatFrame
 // Седалката след изместване на пространството (тя е място в стаята, както воланът).
 inline SeatFrame ShiftSeat(const Pose& shift, const SeatFrame& s) { return SeatFromHead(ComposePose(shift, SeatPose(s))); }
 
+// Изместването на пространството от скока на главата (преди -> след), само по хоризонтала: нулирането не накланя
+// стаята. 28.12: с пълното завъртане наклонът на главата влизаше във волана (-7.4° стана -12.6° след един скок) и
+// мястото му спрямо седалката се разваляше; така воланът, седалката и записаното се местят като едно цяло.
+inline Pose LevelShift(const Pose& head_before, const Pose& head_after) {
+  return SeatShift(SeatFromHead(head_before), SeatFromHead(head_after));
+}
+
+// 28.12: седалката, с която се записва мястото (Save). Старата, ако главата е още при нея (рецентрирал е и после е
+// нагласил); иначе тя е от друго сядане и главата сега е по-вярна.
+inline SeatFrame SeatForSave(const SeatFrame& seat, bool valid, const Pose& head) {
+  float dp = 0, dr = 0;
+  const SeatFrame here = SeatFromHead(head);
+  PoseDelta(SeatPose(here), SeatPose(seat), &dp, &dr);
+  return valid && dp <= 0.10f && dr <= 10.0f ? seat : here;
+}
+
 inline std::string FormatSeat(const SeatFrame& s) {
   char buf[96];
   std::snprintf(buf, sizeof(buf), "position %.5f %.5f %.5f\nyaw %.3f\n", s.p.x, s.p.y, s.p.z, s.yaw_deg);

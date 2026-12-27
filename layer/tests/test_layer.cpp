@@ -1503,6 +1503,31 @@ int main(int argc, char** argv) {
     CHECK(!t.Header() && t.units.empty() && t.cells.empty() && !t.graph);
   }
 
+  // 28.12: скокът на пространството без наклона на главата (вж. LevelShift) и седалката за Save
+  {
+    WheelPlacement w{{0.11f, 0.958f, -0.32f}, -10.3f, -7.4f};
+    // главата гледа надолу, стаята скача: 1.18 м нагоре и 15° настрани, а в същия кадър главата кимва с 6°
+    const Pose turn{QuatAxisAngle({0, 1, 0}, 15 * kDegToRad), {0.3f, 1.18f, 0.2f}};
+    const Pose before{QuatAxisAngle({1, 0, 0}, -20 * kDegToRad), {0.0f, 0.05f, 0.0f}};
+    const Pose nod{QuatAxisAngle({1, 0, 0}, -26 * kDegToRad), before.p};
+    const Pose after = ComposePose(turn, nod);
+    const Pose level = LevelShift(before, after);
+    WheelPlacement moved = ShiftPlacement(level, w);
+    CHECK(std::fabs(moved.pitch_deg - w.pitch_deg) < 0.02f && std::fabs(moved.yaw_deg - (w.yaw_deg + 15)) < 0.05f);
+    CHECK(std::fabs(ShiftPlacement(SpaceShift(before, after), w).pitch_deg - w.pitch_deg) > 3);  // така беше
+    // седалката и воланът заедно: спрямо човека нищо не се мени
+    const SeatFrame seat = SeatFromHead(before);
+    WheelPlacement home = RecenterPlacement(ShiftSeat(level, seat), seat, moved);
+    CHECK(std::fabs(home.p.x - w.p.x) < 1e-4f && std::fabs(home.p.y - w.p.y) < 1e-4f && std::fabs(home.p.z - w.p.z) < 1e-4f);
+    // Save: близо до седалката остава тя, далеч (друго сядане) - главата сега
+    Pose near_seat = before, far_seat = before;
+    near_seat.p.x += 0.05f;
+    far_seat.p.x += 0.3f;
+    CHECK(SeatForSave(seat, true, near_seat).p.x == seat.p.x);
+    CHECK(std::fabs(SeatForSave(seat, true, far_seat).p.x - far_seat.p.x) < 1e-6f);
+    CHECK(std::fabs(SeatForSave(seat, false, near_seat).p.x - near_seat.p.x) < 1e-6f);
+  }
+
   // 21.12: видео паметта (vram.h): размер на текстура и редът, който Studio чете (sysinfo.py, _VRAM)
   {
     // целта на едно око в лога на потребителя: 3072x3264 R8G8B8A8 (28) = 40108032 байта

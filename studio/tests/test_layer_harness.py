@@ -1266,12 +1266,16 @@ def test_hands_can_be_given_to_the_game(tmp_path):
     assert "the game gets them (hide_hands 0)" in (data / "layer.log").read_text(encoding="utf-8")
 
 
+SETTLE_MS = 3100   # 28.12: до 3 s от първата картина скокът е от зареждането (kSpaceSettle) и не се следва
+
+
 def test_wheel_stays_in_the_room_when_vd_resets_the_space(setup):
     # 09.12 (AC): свалени и сложени очила -> VD нулира, STAGE се мести с 238 мм (без поза в събитието), воланът
     # оставаше на старите координати. 11.12-15.12 нарочно не следвахме нулирането (воланът в кокпита); 15.12
     # потребителят: „махаме ресета от Meta бутона“ -> воланът пак остава в стаята, кокпитът се подравнява с бутона.
     h, data = setup
     h.frame([])
+    h.sleep(SETTLE_MS)
     assert h.cmd("recenter 0.1 -0.238 0 30 1") == "ok"
     h.frame([])
     h.frame([])
@@ -1288,6 +1292,7 @@ def test_space_jump_before_the_event_counts_too(setup):
     # в лога на AC скокът е 10 ms преди събитието
     h, data = setup
     h.frame([])
+    h.sleep(SETTLE_MS)
     h.cmd("recenter 0 -0.2 0 0 0")
     h.frame([])                                   # скокът: чака събитие
     assert placement.load(data / "wheel_pose.ini").y == pytest.approx(1.2)
@@ -1321,11 +1326,75 @@ def test_space_reset_moves_the_saved_pose_too(setup):
     (data / "wheel_pose_saved.ini").write_text(placement.format_placement(
         placement.WheelPlacement(x=0.3, y=1.1, z=-0.5)), encoding="utf-8")
     h.frame([])
+    h.sleep(SETTLE_MS)
     h.cmd("recenter 0 -0.2 0 0 1")
     h.frame([])
     assert h.quit() == 0
     saved = placement.load(data / "wheel_pose_saved.ini")
     assert (saved.x, saved.y, saved.z) == pytest.approx((0.3, 0.9, -0.5), abs=1e-3)
+
+
+def test_jump_while_the_game_loads_moves_nothing(setup):
+    # 28.12 (AC, лога на потребителя): с първата картина STAGE скочи с 1.26 м със събитие за нулиране; воланът отиде
+    # на 2.14 м височина и записаното място (Save) се развали. Скокът при старта не мести нищо.
+    h, data = setup
+    saved = placement.format_placement(placement.WheelPlacement(x=0.3, y=1.1, z=-0.5))
+    (data / "wheel_pose_saved.ini").write_text(saved, encoding="utf-8")
+    h.frame([])
+    h.cmd("recenter 0.3 1.2 0.2 15 1")
+    for _ in range(3):
+        h.frame([])
+    assert h.quit() == 0
+    p = placement.load(data / "wheel_pose.ini")
+    assert (p.x, p.y, p.z, p.yaw_deg) == pytest.approx((0.0, 1.2, Z, 0.0))
+    assert (data / "wheel_pose_saved.ini").read_text(encoding="utf-8") == saved
+    log = (data / "layer.log").read_text(encoding="utf-8")
+    assert "space reset while the game starts: the wheel stays" in log and "wheel follows" not in log
+
+
+def test_saved_position_survives_resets_with_one_recenter(setup):
+    # 28.12 (потребителят): „save съм веднъж правилно разположение, после ние трябва да го следваме“. Save, после
+    # пространството се мести и със събитие, и без; един Recenter от същото място връща волана точно спрямо човека,
+    # Load също, а файловете на Save не са пипани. Наклонът на волана (pitch) също остава.
+    from pracing_mr import bindings
+    h, data = setup
+    bit = {n: 1 << bindings.NAMES.index(n) for n in ("overlay", "menu_down", "menu_select", "recenter")}
+    placement.save(placement.WheelPlacement(0.0, 1.2, Z, 0.0, -12.0), data / "wheel_pose.ini")
+    block = h.studio
+    try:
+        write_angle(block, 0.0, mask=1)
+        h.sleep(1100)
+        h.frame([])
+        _press(h, block, bit["overlay"])
+        for _ in range(7):                       # -> Save this position
+            _press(h, block, bit["menu_down"])
+        _press(h, block, bit["menu_select"])
+        files = [(data / n).read_bytes() for n in ("wheel_pose_saved.ini", "seat_saved.ini")]
+        h.sleep(SETTLE_MS)
+        write_angle(block, 0.0, mask=1)
+        assert h.cmd("recenter 0.4 -0.3 0.1 0 1") == "ok"      # Meta: следва се
+        h.frame([])
+        h.frame([])
+        h.sleep(1600)                            # след прозореца на събитието (after_s)
+        write_angle(block, 0.0, mask=1)
+        assert h.cmd("recenter 0.1 0.5 0 30 0") == "ok"        # разместване без събитие: не се следва
+        h.frame([])
+        _press(h, block, bit["recenter"])
+        p = placement.load(data / "wheel_pose.ini")
+        _press(h, block, bit["menu_down"])       # -> Last saved position
+        _press(h, block, bit["menu_select"])
+        again = placement.load(data / "wheel_pose.ini")
+    finally:
+        block.close()
+    assert h.quit() == 0
+    # старото място, изместено с първото и после завъртяно на 30° и изместено с второто
+    c, s_ = math.cos(math.radians(30)), math.sin(math.radians(30))
+    x, z = 0.4, Z + 0.1
+    want = (x * c + z * s_ + 0.1, 1.2 - 0.3 + 0.5, -x * s_ + z * c)
+    for w in (p, again):
+        assert (w.x, w.y, w.z) == pytest.approx(want, abs=2e-3)
+        assert (w.yaw_deg, w.pitch_deg) == pytest.approx((30.0, -12.0), abs=0.1)
+    assert files == [(data / n).read_bytes() for n in ("wheel_pose_saved.ini", "seat_saved.ini")]
 
 
 def test_head_jump_without_space_event_does_not_move_the_wheel(setup):
@@ -1390,6 +1459,8 @@ def test_headset_recenter_event_does_not_recenter_to_the_seat(setup):
         write_angle(block, 0.0, mask=1)
         h.sleep(1100)
         _press(h, block, 1 << bindings.NAMES.index("recenter"))   # седалката е запомнена
+        h.sleep(SETTLE_MS)
+        write_angle(block, 0.0, mask=1)
         assert h.cmd("recenter 0.1 -0.238 0 30 1") == "ok"
         h.frame([])
         h.frame([])
@@ -1628,6 +1699,9 @@ def test_performance_panel_key_overlay_place_and_recenter(setup):
     assert q["pos"] == pytest.approx((-d * s, 1.2, -d * c), abs=5e-3)
     p = perf.load(data / "perf.ini")
     assert (p.cockpit.x, p.cockpit.y, p.cockpit.z) == pytest.approx((0, 0, d), abs=5e-3) and not p.head
+    # след зареждането (kSpaceSettle)
+    h.sleep(SETTLE_MS)
+    write_angle(block, 0.0, mask=1)
     # VD мести пространството с 0.1 м и 20°: новите координати на същото място в стаята
     assert h.cmd("recenter 0.1 0 0 20 1") == "ok"
     h.frame([])                                             # играта чете събитията тук

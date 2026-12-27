@@ -72,7 +72,9 @@ and pedals, and a test drive cockpit to set everything up without a game.
    **Reset** to put the wheel in front of you, then move it onto the real one: **Ctrl+Up/Down** picks a row,
    **Ctrl+Left/Right** changes it (with Shift: finer steps), **Ctrl+Enter** presses a button. **Save** the position
    when it fits. You can also fine-tune it from **Cockpit view → Wheel → Position** in Studio.
-7. Later, sit the same way and press **Recenter** (**Ctrl+Alt+Space**) whenever the cockpit and the wheel are off.
+7. You do this once. Later, if the wheel is off, sit the same way, look straight ahead and press **Recenter**
+   (**Ctrl+Alt+Space**): the wheel comes back to where you saved it. Best is to give Recenter the same key or wheel
+   button that resets VR in your game (Studio, **Controls**), so both move together.
 
 Studio must be running while you drive: it sends the wheel angle to the game.
 

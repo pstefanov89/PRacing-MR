@@ -68,10 +68,10 @@ def overlay_hint(keys: dict) -> str:
 
 
 def recenter_hint(keys: dict) -> str:
-    return (f"Put the model on your wheel with the overlay in the game ({key_text(keys, 'overlay')}). After that, "
-            "recenter the headset (hold the Meta button) from your driving position, the same as for the game: the "
-            "wheel moves with the cockpit and stays in place, also after the headset was taken off. "
-            f"Recenter (wheel back to your seat): {key_text(keys, 'recenter')}.")
+    return (f"Put the model on your wheel with the overlay in the game ({key_text(keys, 'overlay')}) and Save. "
+            "If the wheel is ever off, sit as you drive, look straight ahead and press Recenter "
+            f"({key_text(keys, 'recenter')}): it comes back to where you saved it. Tip: use the same key or wheel button "
+            "that resets VR in your game, so the cockpit and the wheel move together.")
 SMOOTH_MAX_MM = 4.0   # 11.12: 100 % изглаждане; над ~3-4 мм крайният модел не се променя (опростяването на 3 мм)
 NO_POSE = "No position yet: start the game and the model is put in front of you; then adjust it in the overlay."
 

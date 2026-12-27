@@ -770,7 +770,8 @@ def test_key_hints_follow_the_controls(tmp_path, monkeypatch):
     try:
         text = win.overlay_hint_label.text()
         assert "Ctrl+F8 opens the overlay, Ctrl+arrows choose" in text and "F12" not in text
-        assert "(Ctrl+F8)" in win.recenter_hint_label.text() and "Ctrl+N." in win.recenter_hint_label.text()
+    # 28.12: клавишът вече е в средата на изречението, в скоби (новият текст за Recenter)
+        assert "(Ctrl+F8)" in win.recenter_hint_label.text() and "(Ctrl+N)" in win.recenter_hint_label.text()
         win.bindings_tab.set_key("overlay", "alt+F9")
         assert "Alt+F9 opens the overlay" in win.overlay_hint_label.text()
         win.bindings_tab.set_key("menu_left", "PageUp")  # стрелките вече не са еднакви: изброени

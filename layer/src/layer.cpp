@@ -244,6 +244,7 @@ struct Session {
   SeatFrame seat;                 // 10.12: главата при последното рецентриране (seat.h)
   bool seat_valid = false;
   bool recenter_requested = false;
+  bool save_seat_requested = false;  // Save: чака поза на главата
   // 21.12: видео паметта (vram_watch.h): всички програми, играта, нашият слой; ред в лога на 5 min и в края
   VramWatch vram;
   double vram_layer_at = 0, vram_log_at = 0;
@@ -259,6 +260,7 @@ struct Session {
   SpaceWatch head_watch, stage_watch;
   RecenterFollow recenter;        // воланът остава на мястото си в стаята при нулиране (FollowSpaceShift)
   uint64_t space_events_seen = 0;
+  double first_image_at = -1;     // първата картина от играта (NowSeconds), вж. kSpaceSettle
   bool display_checked = false;  // полето на очите е сравнено с display_fov.ini в тази сесия
   FovState fov_state{};           // последното записано във fov_state.ini
   bool fov_state_written = false;
@@ -440,6 +442,18 @@ void SaveSeat(Session& s) {
   f << FormatSeat(s.seat);
 }
 
+// 28.12: седалката към записаното място (Save): с нея записаното е спрямо човека, не спрямо стаята. Само Save (и
+// първото рецентриране след Save без седалка) пише този файл.
+void SaveSavedSeat(const SeatFrame& seat) {
+  std::ofstream f(DataPath("seat_saved.ini"), std::ios::binary | std::ios::trunc);
+  f << FormatSeat(seat);
+}
+
+bool ReadSavedSeat(SeatFrame* out) {
+  std::string text;
+  return ReadFile(DataPath("seat_saved.ini"), &text) && ParseSeat(text, out);
+}
+
 void LoadSeat(Session& s) {
   std::string text;
   s.seat_valid = ReadFile(DataPath("seat.ini"), &text) && ParseSeat(text, &s.seat);
@@ -468,6 +482,8 @@ void Recenter(Session& s, const Pose& head, const char* why) {
         s.wheel.p.z, s.wheel.yaw_deg, s.wheel.pitch_deg);
   } else {
     Log("recenter (%s): seat saved (no earlier seat, wheel stays)", why);
+    SeatFrame saved_seat;
+    if (s.has_saved_pose && !ReadSavedSeat(&saved_seat)) SaveSavedSeat(now_seat);
   }
   s.seat = now_seat;
   s.seat_valid = true;
@@ -1168,13 +1184,15 @@ void HandleHotkeys(Session& s, double now) {
         std::ofstream f(DataPath("wheel_pose_saved.ini"), std::ios::binary | std::ios::trunc);
         f << FormatPlacement(s.wheel);
         s.has_saved_pose = static_cast<bool>(f);
+        s.save_seat_requested = true;  // с главата от този кадър
         Log("wheel pose saved: (%.3f, %.3f, %.3f), yaw %.1f, pitch %.1f, size %.3f", s.wheel.p.x, s.wheel.p.y,
             s.wheel.p.z, s.wheel.yaw_deg, s.wheel.pitch_deg, s.wheel.scale);
       }
       if (ch & kOvLoad) {
         WheelPlacement saved;
         if (ReadSavedPose(&saved)) {
-          s.wheel = saved;
+          SeatFrame saved_seat;  // записаното е спрямо седалката тогава: при сегашната (след рецентриране, нулиране)
+          s.wheel = s.seat_valid && ReadSavedSeat(&saved_seat) ? RecenterPlacement(saved_seat, s.seat, saved) : saved;
           s.placed = true;
           s.probe = true;
           SavePlacement(s);
@@ -1386,6 +1404,17 @@ bool RenderLayer(Session& s, XrTime time, bool wheel_on, bool hands_on, const Xr
     if (LocateHead(s, time, &now_head)) {   // без валидна глава: опит в следващия кадър
       Recenter(s, now_head, "action");
       s.recenter_requested = false;
+    }
+  }
+  if (s.save_seat_requested) {
+    Pose now_head;
+    if (LocateHead(s, time, &now_head)) {
+      s.seat = SeatForSave(s.seat, s.seat_valid, now_head);
+      s.seat_valid = true;
+      SaveSeat(s);
+      SaveSavedSeat(s.seat);
+      s.save_seat_requested = false;
+      Log("seat for the saved position: (%.3f, %.3f, %.3f), yaw %.1f", s.seat.p.x, s.seat.p.y, s.seat.p.z, s.seat.yaw_deg);
     }
   }
   // 21.12: видео паметта (мери се в нишката на VramWatch; тук само в колата ли е и колко държим ние)
@@ -1609,8 +1638,16 @@ XrResult XRAPI_CALL Hook_xrDestroySession(XrSession session) {
 // свалени и сложени очила във VD). Воланът, седалката и записаната поза се местят със същото изместване, за да
 // останат на местата си в стаята (върху истинския волан); кокпитът на играта отива, където VD го сложи, и се
 // подравнява с бутона от волана (Recenter). 11.12-15.12 воланът оставаше в кокпита (тогава веднъж застана настрани).
+// 28.12 (AC): докато играта зарежда, STAGE още не е намерено (началото е при главата) и с първата картина скача на
+// истинското място (1.26 м) със същото събитие като нулиране. Записаното е в истинското STAGE: този скок не се следва.
+constexpr double kSpaceSettle = 3.0;  // секунди от първата картина на играта
+
 void FollowSpaceShift(Session& s, const Pose& shift) {
   if (EnvFlag("PRACING_NO_RECENTER_FOLLOW")) return;
+  if (s.first_image_at < 0 || NowSeconds() - s.first_image_at < kSpaceSettle) {
+    Log("space reset while the game starts: the wheel stays");
+    return;
+  }
   float dp = 0, dr = 0;
   PoseDelta(shift, Pose{{0, 0, 0, 1}, {0, 0, 0}}, &dp, &dr);
   if (dp < 0.005f && dr < 0.5f) return;
@@ -1622,7 +1659,9 @@ void FollowSpaceShift(Session& s, const Pose& shift) {
   }
   if (s.perf_seat_valid) s.perf_seat = ShiftSeat(shift, s.perf_seat);
   WheelPlacement saved;
-  if (ReadSavedPose(&saved)) {  // по файла: може да е записан и от друго пускане
+  SeatFrame saved_seat;
+  // със седалка записаното не се пипа (28.12); без нея (Save отпреди 28.12) е в координатите на стаята
+  if (!ReadSavedSeat(&saved_seat) && ReadSavedPose(&saved)) {
     std::ofstream f(DataPath("wheel_pose_saved.ini"), std::ios::binary | std::ios::trunc);
     f << FormatPlacement(ShiftPlacement(shift, saved));
   }
@@ -1650,7 +1689,7 @@ void WatchSpaces(Session& s, XrTime time) {
       Log("space jump: %s moved %.0f mm, %.1f deg in one frame (now %.3f %.3f %.3f)", name, dp * 1000, dr,
           loc.pose.position.x, loc.pose.position.y, loc.pose.position.z);
       if (&w != &s.head_watch) return;
-      Pose shift, jump = SpaceShift(w.prev, w.last);
+      Pose shift, jump = LevelShift(w.prev, w.last);
       if (s.recenter.OnJump(NowSeconds(), jump, &shift)) FollowSpaceShift(s, shift);
       else if (!s.recenter.Plausible(jump)) Log("space jump ignored: wrong head pose (over %.0f m)",
                                                               s.recenter.max_shift_m);
@@ -1861,6 +1900,7 @@ XrResult EndFrame(XrSession session, const XrFrameEndInfo* info, double entered)
 
   double now = NowSeconds();
   MeasureFrame(*s, info, entered);
+  if (s->first_image_at < 0 && info->layerCount > 0) s->first_image_at = NowSeconds();
   WatchSpaces(*s, info->displayTime);
   HandleHotkeys(*s, now);
   UpdateGestures(*s, info->displayTime);
