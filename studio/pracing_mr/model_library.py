@@ -167,6 +167,7 @@ class Library:
         self.root = Path(root) if root else settings.data_dir() / "models"
         self.base, self.get = base, get
         self.cache = self.root / "_cache"
+        self.own: dict[str, tuple[Entry, Path, Path | None]] = {}      # 27.12: моделът в играта и предишният (add_own)
 
     # --- списъкът ---
     def cached(self) -> list[Entry]:
@@ -185,8 +186,34 @@ class Library:
         _write(self.cache / "index.json", data)
         return found
 
+    def add_own(self, mid: str, obj_path: Path, name: str, render=None) -> bool:
+        """27.12 (потребителят: „имам модели при мен, но не се появяват“): файл извън библиотеката, който и той е мой
+        модел. Показва се в списъка, без да се копира; False = няма го или вече е там."""
+        obj_path = Path(obj_path)
+        try:
+            data = obj_path.read_bytes()
+            if self.find(obj_path) or any(p.read_bytes() == data for _e, p, _f in self.own.values()):
+                return False
+            mesh = wheel_mesh.read_obj(obj_path)
+            e = Entry(mid, "My wheel", clean(name, LIMITS["model"]), size_mm=front_size(mesh), triangles=len(mesh.faces),
+                      date=dt.date.fromtimestamp(obj_path.stat().st_mtime).isoformat())
+            photo = self.cache / f"own-{hashlib.sha256(data).hexdigest()}.jpg"
+            if render and not photo.exists():
+                jpeg = render(obj_path)
+                if jpeg:
+                    for old in self.cache.glob("own-*.jpg"):       # само на сегашните два
+                        if old not in {f for _e, _p, f in self.own.values()}:
+                            old.unlink(missing_ok=True)
+                    _write(photo, jpeg)
+        except (OSError, ValueError, IndexError):
+            return False
+        self.own[mid] = (e, obj_path, photo if photo.exists() else None)
+        return True
+
     def photo(self, e: Entry, online: bool = True) -> Path | None:
         """Снимката: от мрежата (кеш по SHA-256) или на моя модел. None = няма (още)."""
+        if e.id in self.own:
+            return self.own[e.id][2]
         if e.mine:
             p = self.folder(e.id) / "photo.jpg"
             return p if p.exists() else None
@@ -212,9 +239,13 @@ class Library:
         return self.root / mid
 
     def obj(self, mid: str) -> Path:
-        return self.folder(mid) / "wheel.obj"
+        return self.own[mid][1] if mid in self.own else self.folder(mid) / "wheel.obj"
 
     def installed(self) -> dict[str, Entry]:
+        return {**{mid: e for mid, (e, _p, _f) in self.own.items()}, **self.stored()}
+
+    def stored(self) -> dict[str, Entry]:
+        """Само това, което е в папката на библиотеката."""
         out = {}
         for p in sorted(self.root.glob("*/model.json")):
             try:
@@ -247,26 +278,37 @@ class Library:
             want = Path(obj_path).read_bytes()
         except OSError:
             return ""
-        for mid in self.installed():
-            p = self.obj(mid)
+        for mid in self.stored():
+            p = self.folder(mid) / "wheel.obj"
             if p.stat().st_size == len(want) and p.read_bytes() == want:
                 return mid
         return ""
 
-    def keep(self, obj_path: Path, photo: bytes = b"") -> Entry | None:
-        """Моделът в играта като „My wheel“ в списъка, ако го няма там: зареждането на друг да не го изгуби."""
+    def keep(self, obj_path: Path, photo: bytes = b"", source: dict | None = None,
+             name: str = "") -> Entry | None:
+        """Моделът в играта като „My wheel“ в списъка, ако го няма там: зареждането на друг да не го изгуби.
+        source: файлът и настройките, от които е направен (само тук): споделя се без личния ореол."""
         obj_path = Path(obj_path)
         if not obj_path.exists() or self.find(obj_path):
             return None
         mesh = wheel_mesh.read_obj(obj_path)
         day = dt.date.today().isoformat()
-        e = Entry(f"my-{uuid.uuid4().hex[:8]}", "My wheel", day, size_mm=front_size(mesh), triangles=len(mesh.faces),
+        e = Entry(f"my-{uuid.uuid4().hex[:8]}", "My wheel", clean(name, LIMITS["model"]) or day, size_mm=front_size(mesh), triangles=len(mesh.faces),
                   date=day)
         _write(self.obj(e.id), obj_path.read_bytes())
         if photo:
             _write(self.folder(e.id) / "photo.jpg", photo)
+        if source:
+            _write(self.folder(e.id) / "source.json", json.dumps(source).encode("utf-8"))
         self._describe(e)
         return e
+
+    def source(self, mid: str) -> dict | None:
+        try:
+            d = json.loads((self.folder(mid) / "source.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError, LibraryError, RecursionError):
+            return None
+        return d if isinstance(d, dict) else None
 
 
 def front_size(mesh: wheel_mesh.Mesh) -> float:

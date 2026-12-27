@@ -254,3 +254,68 @@ def test_share_dialog(tmp_path):
     d.jobs.wait()
     assert (sent[0]["author"], sent[0]["email"]) == ("Ivan", "ivan@example.com")
     assert sent[0]["brand"] == "Simagic" and "thank you" in d.status.text() and d.send_button.isHidden()
+
+
+def test_my_models_are_in_the_list_and_in_share(window, lib, tmp_path):  # noqa: F811
+    """27.12 (потребителят): имаше волан в играта и предишен, а списъкът беше празен."""
+    from pracing_mr.gui import BEFORE, IN_GAME
+    from pracing_mr.settings import ModelSettings
+    files = model_history.default_files()
+    obj_file(files.obj, 0.13)
+    obj_file(files.prev_obj, 0.16)
+    before = files.prev_obj.read_bytes()
+    window.cfg.model_live = ModelSettings(path=str(tmp_path / "gt_neo.obj"), margin_mm=0)
+    d = window.on_library(lib, sync=False)
+    assert set(d.local) == {IN_GAME, BEFORE} and d.current == d.selected_id() == IN_GAME
+    assert d.title.text() == "My wheel gt_neo" and not d.main_button.isEnabled()       # вече е в играта
+    assert not d.share_button.isHidden() and d.remove_button.isHidden()                # не е копие: няма какво да се трие
+    assert not d.list.item(0).icon().isNull() and not d.list.item(1).icon().isNull()
+    assert not lib.stored()                                                            # само гледането не копира
+    # Share от списъка: предишният; в прозореца се сменя, с неговата картинка
+    d.list.setCurrentRow([d.list.item(i).data(256) for i in range(2)].index(BEFORE))
+    asked = []
+    d.share_requested.connect(asked.append)
+    d.on_share()
+    assert asked == [BEFORE]
+    s = window.on_share_model(BEFORE, lib)
+    assert s.which.count() == 2 and s.which.currentData() == BEFORE and "before the one" in s.which.currentText()
+    assert s.obj_path.read_bytes() == before
+    first = s.jpeg
+    s.on_photo(str(lib.photo(lib.own[IN_GAME][0])))
+    assert s._own_photo
+    s.which.setCurrentIndex(s.which.findData(IN_GAME))
+    assert s.obj_path.read_bytes() == files.obj.read_bytes() and s.jpeg != first and not s._own_photo
+    s.close()
+    # Load на предишния: влиза в библиотеката, защото Save сменя файла му; и този от играта се пази
+    assert window.load_library_model(lib, BEFORE) and window.on_save_model()
+    assert files.obj.read_bytes() == before
+    window.my_models(lib)
+    assert len(lib.stored()) == 2 and not lib.own                                      # всеки по веднъж
+
+
+def test_downloaded_model_is_not_offered_again(window, lib):  # noqa: F811
+    e = lib.sync()[0]
+    lib.download(e)
+    files = model_history.default_files()
+    files.obj.parent.mkdir(parents=True, exist_ok=True)
+    files.obj.write_bytes(lib.obj(e.id).read_bytes())
+    assert window.on_share_model(library=lib) is None and "already shared" in window.model_state.text()
+    d = window.on_library(lib, sync=False)
+    assert d.current == e.id and d.share_button.isHidden() and not d.remove_button.isHidden()
+    d.close()
+
+
+def test_kept_model_is_shared_without_the_margin(window, lib, tmp_path):  # noqa: F811
+    from dataclasses import asdict, replace
+    source = obj_file(tmp_path / "mine.obj")
+    files = model_history.default_files()
+    m = replace(window.cfg.model, path=str(source), size_mm=324.0, margin_mm=6.0, auto_orient=False)
+    window._pool.submit(window.importer.run, m.path, m.options(), files.obj).result()
+    kept = lib.keep(files.obj, source=asdict(m))
+    s = window.on_share_model(kept.id, lib)
+    size = [np.ptp(wheel_mesh.read_obj(p).vertices[:, 0]) * 1000 for p in (files.obj, s.obj_path)]
+    assert size[0] - size[1] == pytest.approx(12, abs=2.5)
+    s.close()
+    obj_file(source, 0.11)                      # на същия път вече е друг волан: праща се този, който се вижда
+    out = window.obj_to_share(files.obj, replace(m, size_mm=250.0))
+    assert out == files.obj

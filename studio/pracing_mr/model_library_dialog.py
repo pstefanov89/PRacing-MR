@@ -115,6 +115,7 @@ def render_photo(obj_path) -> bytes:
 
 class LibraryDialog(QDialog):
     load_requested = Signal(str)     # id: кой модел от компютъра да се зареди
+    share_requested = Signal(str)    # 27.12: кой мой модел да се сподели
 
     def __init__(self, parent, library: ml.Library, current: str = "", sync: bool = True):
         super().__init__(parent)
@@ -168,10 +169,14 @@ class LibraryDialog(QDialog):
         self.remove_button = theme.button("Remove from this PC", "ghost")
         self.remove_button.setAutoDefault(False)
         self.remove_button.clicked.connect(self.on_remove)
+        self.share_button = theme.button("Share...")
+        self.share_button.setAutoDefault(False)
+        self.share_button.clicked.connect(self.on_share)
         for w in (self.photo, self.title, self.facts, self.description):
             s.addWidget(w)
         s.addStretch(1)
         s.addWidget(self.main_button)
+        s.addWidget(self.share_button)
         s.addWidget(self.remove_button)
         mid.addWidget(side, 4)
         lay.addLayout(mid, 1)
@@ -222,6 +227,8 @@ class LibraryDialog(QDialog):
             return "New version: download again"
         if mid == self.current:
             return "In the game"
+        if mid in self.lib.own:
+            return "Before the one in the game"
         return "On this PC" if mid in self.local else "Not downloaded"
 
     def fill(self, *_a) -> None:
@@ -284,7 +291,7 @@ class LibraryDialog(QDialog):
     # --- избраният ---
     def show_entry(self) -> None:
         e = self.entries.get(self.selected_id())
-        for w in (self.main_button, self.remove_button, self.title, self.facts, self.description):
+        for w in (self.main_button, self.share_button, self.remove_button, self.title, self.facts, self.description):
             w.setVisible(e is not None)
         if e is None:
             self.photo.setText("Nothing found." if self.entries else "No models yet.")
@@ -302,7 +309,9 @@ class LibraryDialog(QDialog):
         local = e.id in self.local and not self.outdated(e.id)
         self.main_button.setText("Downloading..." if self._busy == e.id else "Load" if local else "Download")
         self.main_button.setEnabled(not self._busy and not (local and e.id == self.current))
-        self.remove_button.setEnabled(e.id in self.local and not self._busy)
+        self.share_button.setVisible(e.mine)           # само моите: чуждите вече са споделени
+        self.remove_button.setVisible(e.id in self.local and e.id not in self.lib.own)
+        self.remove_button.setEnabled(not self._busy)
 
     def on_main(self) -> None:
         mid = self.selected_id()
@@ -317,6 +326,12 @@ class LibraryDialog(QDialog):
         self.status.setText(f"Downloading {e.title}...")
         self.show_entry()
         self.jobs.run(lambda: self.lib.download(e), lambda _v, err: self._downloaded(e, err))
+
+    def on_share(self) -> None:
+        mid = self.selected_id()
+        if mid:
+            self.accept()
+            self.share_requested.emit(mid)
 
     def _downloaded(self, e: ml.Entry, error) -> None:
         self._busy = ""
@@ -340,8 +355,11 @@ class LibraryDialog(QDialog):
 class ShareDialog(QDialog):
     """Марка, модел, описание, снимка -> сайтът -> преглед -> всички го виждат."""
 
-    def __init__(self, parent, obj_path, version: str, send=ml.share):
+    def __init__(self, parent, obj_path, version: str, send=ml.share, models=(), chosen: str = "", prepare=None):
+        """models: (id, име) на моите модели; prepare(id) -> файлът за споделяне (без ореола) на избрания."""
         super().__init__(parent)
+        self._prepare = prepare
+        self._own_photo = False
         self.obj_path, self.version, self._send = obj_path, version, send
         self.jpeg = b""
         self.setWindowTitle("Share your wheel model")
@@ -350,6 +368,13 @@ class ShareDialog(QDialog):
         self.jobs = Jobs(self)
         lay = QVBoxLayout(self)
         lay.setSpacing(10)
+        self.which = QComboBox()
+        for mid, name in models:
+            self.which.addItem(name, mid)
+        self.which.setCurrentIndex(max(0, self.which.findData(chosen)))
+        self.which.currentIndexChanged.connect(self.on_which)
+        self.which.setVisible(len(models) > 1)
+        lay.addWidget(self.which)
         self.picture = QLabel(alignment=Qt.AlignCenter)
         self.picture.setMinimumHeight(240)
         lay.addWidget(self.picture, 1)
@@ -418,12 +443,22 @@ class ShareDialog(QDialog):
         self.picture.setPixmap(pm.scaled(520, 240, Qt.KeepAspectRatio, Qt.SmoothTransformation))
         return True
 
+    def on_which(self, *_a) -> None:
+        """Друг мой модел: и картинката е неговата (снимката на предишния волан не е за него)."""
+        self.obj_path = self._prepare(self.which.currentData())
+        if self._own_photo:
+            self._own_photo = False
+            self.photo_hint.setText("This is a picture of the model. Choose a photo of this wheel.")
+        self.status.setText("")
+        self.set_photo(render_photo(self.obj_path))
+
     def on_photo(self, path: str | None = None) -> None:
         if path is None:
             path, _ = QFileDialog.getOpenFileName(self, "Photo of the wheel", "", "Photos (*.jpg *.jpeg *.png *.webp)")
         if not path:
             return
         if self.set_photo(photo_jpeg(load_photo(path))):
+            self._own_photo = True
             self.photo_hint.setText("Your photo. The place and time saved in it by the phone are removed.")
             self.status.setText("")
         else:
@@ -441,6 +476,7 @@ class ShareDialog(QDialog):
             self.status.setText(str(e)[:1].upper() + str(e)[1:] + ".")
             return
         self._sending = True
+        self.which.setEnabled(False)
         self.refresh()
         self.status.setText("Sending...")
         self.progress.setRange(0, 0)
@@ -459,6 +495,7 @@ class ShareDialog(QDialog):
         self._sending = False
         if error:
             self.status.setText(f"Not sent: {error}. Please try again.")
+            self.which.setEnabled(True)
             self.refresh()
             return
         self.status.setText("Sent, thank you! After a check it appears in Wheel models for everyone.")

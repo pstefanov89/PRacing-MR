@@ -10,6 +10,7 @@ from __future__ import annotations
 import sys
 import tempfile
 import threading
+from dataclasses import asdict
 from pathlib import Path
 
 import numpy as np
@@ -74,6 +75,8 @@ SMOOTH_MAX_MM = 4.0   # 11.12: 100 % изглаждане; над ~3-4 мм кр
 NO_POSE = "No position yet: start the game and the model is put in front of you; then adjust it in the overlay."
 
 # (key, menu text, page title)
+# моделът в играта и предишният в списъка с модели (Library.add_own); не са id-та на папки
+IN_GAME, BEFORE = "in-the-game", "before-it"
 PAGES = (("cockpit", "Cockpit view", "Cockpit view"), ("view", "Image & performance", "Image & performance"),
          ("controls", "Controls", "Controls"), ("test", "Test drive", "Test drive"), ("about", "About", "About"))
 
@@ -1330,12 +1333,25 @@ class MainWindow(QMainWindow):
         return True
 
     def on_library(self, library=None, sync: bool = True) -> LibraryDialog:
-        lib = library or model_library.Library()
-        dlg = LibraryDialog(self, lib, lib.find(model_history.default_files().obj), sync)
+        lib = self.my_models(library)
+        dlg = LibraryDialog(self, lib, lib.find(model_history.default_files().obj) or IN_GAME, sync)
         dlg.setAttribute(Qt.WA_DeleteOnClose)
         dlg.load_requested.connect(lambda mid: self.load_library_model(lib, mid))
+        dlg.share_requested.connect(lambda mid: self.on_share_model(mid, lib))
         dlg.open()
         return dlg
+
+    def my_models(self, library=None) -> model_library.Library:
+        """27.12: библиотеката + моделът в играта и предишният, ако ги няма в нея."""
+        lib = library or model_library.Library()
+        lib.own.clear()
+        files = model_history.default_files()
+        for mid, path, m in ((IN_GAME, files.obj, self.cfg.model_live), (BEFORE, files.prev_obj, self.cfg.model_prev)):
+            src = Path(m.path) if m and m.path else None
+            # файловете в нашата папка са с общи имена (wheel_source.obj): нищо не казват
+            name = src.stem if src and settings.data_dir() not in src.parents else ""
+            lib.add_own(mid, path, name, render_photo)
+        return lib
 
     def load_library_model(self, lib, mid: str) -> bool:
         """Моделът от библиотеката като преглед (Save го праща в играта). Готов е за слоя: без нов внос. Моделът в
@@ -1347,10 +1363,14 @@ class MainWindow(QMainWindow):
         files = model_history.default_files()
         kept = None
         try:
+            if mid in lib.own:      # предишният: копие в библиотеката, защото Save сменя самия файл
+                e, path, photo = lib.own.pop(mid)
+                m = self.cfg.model_prev
+                mid = lib.keep(path, photo.read_bytes() if photo else b"", asdict(m) if m else None, e.model).id
             src = lib.obj(mid)
             opts = model_import.settings_for_existing(wheel_mesh.read_obj(src).vertices)
             if files.obj.exists() and not lib.find(files.obj):
-                kept = lib.keep(files.obj, render_photo(files.obj))
+                kept = lib.keep(files.obj, render_photo(files.obj), asdict(self.cfg.model_live) if self.cfg.model_live else None)
                 if kept:        # 23.12: със своя Model size, когато се върне
                     own = lib.obj(kept.id)
                     self.cfg.remember_model(settings.ModelSettings(path=str(own), **model_import.settings_for_existing(
@@ -1376,24 +1396,44 @@ class MainWindow(QMainWindow):
                               f"models as {kept.title}.", theme.WARN)
         return True
 
-    def on_share_model(self) -> ShareDialog | None:
+    def on_share_model(self, mid: str = "", library=None) -> ShareDialog | None:
+        """mid: кой от моите модели (по подразбиране този в играта); в прозореца може да се избере друг."""
         files = model_history.default_files()
         if not files.obj.exists():
             self._model_state("No model to share yet: save one to the game first.", theme.WARN)
             return None
-        if files.has_new():
+        lib = self.my_models(library)
+        live = lib.find(files.obj) or IN_GAME
+        mine = {k: e for k, e in lib.installed().items() if e.mine}
+        if not mid and files.has_new():
             self._model_state("Save the preview to the game first: the model in the game is the one shared.",
                               theme.WARN)
             return None
-        dlg = ShareDialog(self, self.obj_to_share(files.obj), __version__)
+        mid = mid or live
+
+        def label(k: str) -> str:
+            where = "in the game" if k == live else "before the one in the game" if k == BEFORE else "on this PC"
+            return f"{mine[k].title} \u00b7 {mine[k].size_mm:.0f} mm \u00b7 {where}"
+
+        def prepare(k: str) -> Path:
+            m = self.cfg.model_live if k in (IN_GAME, live) else self.cfg.model_prev if k == BEFORE else None
+            if m is None and lib.source(k):
+                m = settings.StudioSettings.from_dict({"model_live": lib.source(k)}).model_live
+            return self.obj_to_share(lib.obj(k), m)
+        if mid not in mine:            # в играта е свален от другите: той вече е споделен
+            if not mine:
+                self._model_state("The model in the game is already shared. Choose your own first.", theme.WARN)
+                return None
+            mid = next(iter(mine))
+        dlg = ShareDialog(self, prepare(mid), __version__, models=[(k, label(k)) for k in mine], chosen=mid,
+                          prepare=prepare)
         dlg.setAttribute(Qt.WA_DeleteOnClose)
         dlg.open()
         return dlg
 
-    def obj_to_share(self, live_obj: Path) -> Path:
+    def obj_to_share(self, live_obj: Path, m) -> Path:
         """23.12 (потребителят): личните настройки не се качват. Ореолът е според камерата на човека, затова споделеният
         модел се строи без него; размерът, оста и изглаждането са от самия волан."""
-        m = self.cfg.model_live
         if m is None or not (m.margin_mm or m.inner_mm) or not Path(m.path).is_file():
             return live_obj
         from dataclasses import replace
@@ -1406,7 +1446,12 @@ class MainWindow(QMainWindow):
             return live_obj
         finally:
             QApplication.restoreOverrideCursor()
-        return out
+        # 27.12: файлът може вече да е с друг волан (wheel_source.obj се презаписва): тогава - моделът, който се вижда
+        try:
+            grew = [np.ptp(wheel_mesh.read_obj(p).vertices[:, :2], axis=0) * 1000 for p in (live_obj, out)]
+        except (OSError, ValueError, IndexError):
+            return live_obj
+        return out if np.abs(grew[0] - grew[1] - 2 * max(0.0, m.margin_mm)).max() < 8 else live_obj
 
     def on_browse_model(self) -> None:
         exts = " ".join("*" + e for e in model_import.EXTENSIONS)

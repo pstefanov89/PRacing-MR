@@ -23,7 +23,8 @@ Download and news: **[pracinglab.com/en/pracing-mr](https://pracinglab.com/en/pr
 
 - **Your wheel, live:** the model follows the wheel angle from the base and turns with the real wheel.
 - **Wheel models from other people:** Studio shows the shared models with photos, downloads the ones you choose and
-  keeps them, so you can switch between wheels. **Share my model...** offers yours to everyone.
+  keeps them, so you can switch between wheels. Your own wheels are in the same list. **Share my model...** offers the
+  one you choose to everyone.
 - **Your hands:** from the headset's hand tracking, either the real hands from the cameras or a Quest-style
   silhouette; margin and finger length can be tuned in the overlay.
 - **In-game overlay (Ctrl+F12):** move, tilt, turn and resize the wheel model while you sit in the car and look at

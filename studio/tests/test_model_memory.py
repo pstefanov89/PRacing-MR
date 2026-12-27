@@ -94,7 +94,7 @@ def test_shared_model_has_no_personal_settings(window, tmp_path):  # noqa: F811
     window.margin_spin.setValue(8)
     assert window.on_save_model()
     live = model_history.default_files().obj
-    out = window.obj_to_share(live)
+    out = window.obj_to_share(live, window.cfg.model_live)
     width = [np.ptp(wheel_mesh.read_obj(p).vertices[:, 0]) * 1000 for p in (live, out)]
     assert width[0] == pytest.approx(316, abs=2.5) and width[1] == pytest.approx(300, abs=2.5)
     body = model_library.share_payload(out, b"\xff\xd8\xff" + b"0" * 50, "0.22.0", "Test", "Wheel")
@@ -102,7 +102,7 @@ def test_shared_model_has_no_personal_settings(window, tmp_path):  # noqa: F811
     assert "margin" not in text and "a.obj" not in text and str(tmp_path.name) not in text and "scale" not in text
     window.margin_spin.setValue(0)
     window.inner_spin.setValue(0)
-    assert window.on_save_model() and window.obj_to_share(live) == live
+    assert window.on_save_model() and window.obj_to_share(live, window.cfg.model_live) == live
 
 
 def test_memory_survives_bad_data():
