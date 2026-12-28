@@ -437,7 +437,8 @@ def test_layer_moves_old_txt_settings_to_ini(tmp_path):
     assert f["colors"] == [(0, 0, 255, 255), CLEAR]  # позата и цветът на ключа от старите файлове
     assert h.quit() == 0
     assert not list(data.glob("*.txt"))
-    assert (data / "layer.ini").read_text(encoding="ascii") == "[layer]\nmsaa = 1\nedge = 0\nkey = 0 0 255\nhide_hands = 1\n"
+    assert (data / "layer.ini").read_text(encoding="ascii") == "[layer]\nmsaa = 1\nedge = 0\nkey = 0 0 255\nhide_hands = 1\n" \
+        "recenter_headset = 0\n"   # 28.12: нов ред; включеното recenter_auto от стария файл не го пуска
     assert (data / "seat.ini").read_text(encoding="ascii") == "[seat]\nposition = 0.10000 1.30000 0.00000\nyaw = 4.000\n"
     assert (data / "fov.ini").read_text(encoding="ascii") == "[fov]\nouter = 1.0\n"
     log = (data / "layer.log").read_text(encoding="utf-8")
@@ -1445,6 +1446,51 @@ def test_recenter_brings_the_wheel_back_to_the_seat(setup):
     assert p.yaw_deg == pytest.approx(30.0, abs=0.1)
     log = (data / "layer.log").read_text(encoding="utf-8")
     assert "recenter (action): seat saved" in log and "recenter (action): wheel to the seat" in log
+
+
+@pytest.mark.parametrize("on", [True, False])
+def test_headset_reset_recenters_when_the_option_is_on(tmp_path, on):
+    # 28.12: отметката в Studio. Седнал е с 0.3 m встрани от седалката (на стенда: разместване без събитие), после
+    # задържа Meta. Вкл.: воланът идва при него; изкл.: остава на мястото си в стаята. Събитията са две през 0.9 s,
+    # както ги праща VD; скокът при зареждането не рецентрира и при включена отметка.
+    from pracing_mr import bindings
+    data = tmp_path / "PRacing-MR"
+    wheel_mesh.write_obj(hand_mesh("right"), data / "wheel.obj")
+    placement.save(placement.WheelPlacement(0.0, 1.2, Z, 0.0, 0.0), data / "wheel_pose.ini")
+    (data / "layer.ini").write_text(f"[layer]\nrecenter_headset = {int(on)}\n", encoding="utf-8")
+    h = Harness(tmp_path)   # layer.ini се чете при старта на играта: преди нея, не със setup
+    block = h.studio
+    try:
+        write_angle(block, 0.0, mask=1)
+        h.sleep(1100)
+        _press(h, block, 1 << bindings.NAMES.index("recenter"))   # седалката
+        h.cmd("spaceevent")                      # зареждането
+        h.frame([])
+        h.sleep(SETTLE_MS)
+        write_angle(block, 0.0, mask=1)
+        h.frame([])
+        assert "recenter (headset)" not in (data / "layer.log").read_text(encoding="utf-8")
+        h.cmd("recenter 0 0 -0.3 0 0")
+        h.frame([])
+        h.sleep(1600)                            # този скок да не се брои към събитието
+        write_angle(block, 0.0, mask=1)
+        assert h.cmd("recenter 0.1 -0.2 0 30 1") == "ok"
+        h.frame([])
+        h.frame([])
+        for _ in range(2):
+            h.sleep(900)
+            write_angle(block, 0.0, mask=1)
+            h.frame([])
+            h.cmd("spaceevent")
+            h.frame([])
+    finally:
+        block.close()
+    assert h.quit() == 0
+    p = placement.load(data / "wheel_pose.ini")
+    z = Z - 0.3 if on else Z                     # при човека / на старото място, после скокът на нулирането
+    c, s_ = math.cos(math.radians(30)), math.sin(math.radians(30))
+    assert (p.x, p.y, p.z) == pytest.approx((z * s_ + 0.1, 1.0, z * c), abs=2e-3)
+    assert ("recenter (headset): wheel to the seat" in (data / "layer.log").read_text(encoding="utf-8")) == on
 
 
 def test_headset_recenter_event_does_not_recenter_to_the_seat(setup):

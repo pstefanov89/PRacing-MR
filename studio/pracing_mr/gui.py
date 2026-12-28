@@ -1954,13 +1954,24 @@ class MainWindow(QMainWindow):
         self.overlay_hint_label = theme.hint("")
         box.body.addWidget(self.overlay_hint_label)
 
-        # 10.12: рецентриране като в играта (layer seat.h); 11.12: рецентрирането на очилата (Meta) мести волана
-        # заедно с кокпита, слоят не го компенсира
+        # 10.12: рецентриране като в играта (layer seat.h); 28.12: по желание и с нулирането от очилата (Meta)
         rc = theme.Card("Recenter")
         self.recenter_hint_label = theme.hint("")
         rc.body.addWidget(self.recenter_hint_label)
+        self.recenter_headset_check = QCheckBox("Also recenter with the headset (hold the Meta button)")
+        self.recenter_headset_check.toggled.connect(self.on_recenter_headset_changed)
+        rc.body.addWidget(self.recenter_headset_check)
+        rc.body.addWidget(theme.hint("Sit as you drive and look straight ahead when you hold it. Putting the headset "
+                                     "back on can recenter too: if the wheel is off then, hold Meta once more."))
         self.refresh_key_hints()
         return section(rc, box)
+
+    def on_recenter_headset_changed(self, on: bool) -> None:
+        if not self._loading:
+            q = layer_quality.load(settings.layer_quality_path()) or layer_quality.LayerQuality()
+            q.recenter_headset = on
+            layer_quality.save(q, settings.layer_quality_path())
+            self.note_restart("recenter with the headset")
 
     def refresh_key_hints(self) -> None:
         """Текстовете с клавиши: от bindings.ini (вика се и от Controls при смяна)."""
@@ -1998,6 +2009,7 @@ class MainWindow(QMainWindow):
         lqs = layer_quality.load(settings.layer_quality_path()) or layer_quality.LayerQuality()
         self.layer_msaa_combo.setCurrentIndex(max(0, self.layer_msaa_combo.findData(lqs.msaa)))
         self.hide_hands_check.setChecked(lqs.hide_hands)
+        self.recenter_headset_check.setChecked(lqs.recenter_headset)
         self._load_hands_widgets()
         self._model_into_widgets(m)
         self._loading = False

@@ -545,10 +545,10 @@ int main(int argc, char** argv) {
     LayerQuality q;
     // 10.12: golden с edge (не по подразбиране, за да личи, че се чете); 12.12: и hide_hands 0
     // 17.12: recenter_auto е махнат (не се ползваше от 11.12)
-    CHECK(ParseLayerQuality(q_text, &q) && q.msaa == 2 && q.edge == 3 && !q.hide_hands);
+    CHECK(ParseLayerQuality(q_text, &q) && q.msaa == 2 && q.edge == 3 && !q.hide_hands && q.recenter_headset);
     LayerQuality q_def;
     CHECK(q_def.hide_hands);
-    CHECK(ParseLayerQuality("[layer]\nmsaa = 2\nrecenter_auto = 1\n", &q_def) && q_def.hide_hands);
+    CHECK(ParseLayerQuality("[layer]\nmsaa = 2\nrecenter_auto = 1\n", &q_def) && q_def.hide_hands && !q_def.recenter_headset);
     CHECK(FormatLayerQuality(q) == q_text);
     LayerQuality q_odd;
     CHECK(ParseLayerQuality("[layer]\nmsaa = 3\n", &q_odd) && q_odd.msaa == 2);
@@ -1185,7 +1185,7 @@ int main(int argc, char** argv) {
     CHECK(ConvertLegacy("pracing-layer 1\nmsaa 1\nedge 1\nkey 0 0 180\nrecenter_auto 1\nhide_hands 1\nsoft 5\n", &ini));
     LayerQuality lq;
     CHECK(ParseLayerQuality(ini, &lq) &&
-          FormatLayerQuality(lq) == "[layer]\nmsaa = 1\nedge = 1\nkey = 0 0 180\nhide_hands = 1\n");
+          FormatLayerQuality(lq) == "[layer]\nmsaa = 1\nedge = 1\nkey = 0 0 180\nhide_hands = 1\nrecenter_headset = 0\n");
     CHECK(ConvertLegacy("pracing-seat 1\n0.07760 1.31953 -0.03228 4.050\n", &ini) &&
           ini == "[seat]\nposition = 0.07760 1.31953 -0.03228\nyaw = 4.050\n");
     CHECK(ConvertLegacy("pracing-wheel-pose 1\n0.05836 1.39159 -0.46987 4.917 -6.179 0.9700\n", &ini));

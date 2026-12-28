@@ -33,7 +33,8 @@ Download and news: **[pracinglab.com/en/pracing-mr](https://pracinglab.com/en/pr
   field of view with a live preview and the resolution the game will render; it is saved for the next game start.
 - **Recenter like in the game:** sit, press Recenter, and the game's cockpit lines up with your wheel again. Put it
   on the same wheel button you use to recenter the game. When Virtual Desktop resets the view (holding the Meta
-  button, or headset off and on), the wheel stays on the real one in your room.
+  button, or headset off and on), the wheel stays on the real one in your room. Or let the headset's reset recenter
+  the wheel too: one checkbox in Studio (**Cockpit view → Wheel → Position**), off by default.
 - **Image and performance:** crop the game's field of view to save GPU (in Studio or in the overlay's View tab); in games with dynamic foveated rendering, move the sharp zone
   a bit down, where you really look while driving (nobody looks dead ahead; the headset has no eye
   tracking, so the game gets a fixed gaze, not a moving one); set antialiasing for the wheel and hands.

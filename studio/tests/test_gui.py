@@ -546,12 +546,15 @@ def test_logo_icon_and_layer_card_without_status_text(window):
     assert not window.layer_note.isHidden() and window.layer_note.text().startswith("Takes effect")
 
 
-def test_recenter_card_has_no_headset_option(window):
-    """11.12: отметката „Also when the headset recenters“ (recenter_auto, 10.12) е махната: слоят вече не мести
-    волана при рецентриране на очилата. Отварянето не пише layer.ini; действието recenter остава (14.12: wheel_place,
-    поставянето по ръцете, е махнато)."""
-    from pracing_mr import bindings
-    assert not hasattr(window, "recenter_auto_check") and not settings.layer_quality_path().exists()
+def test_recenter_with_the_headset_option(window):
+    """28.12 (потребителят): отметката от 10.12 се върна (махната 11.12), вече изключена по подразбиране. Отварянето
+    не пише layer.ini, другото в него се пази; действието recenter остава (14.12: wheel_place е махнато)."""
+    from pracing_mr import bindings, layer_quality
+    assert not window.recenter_headset_check.isChecked() and not settings.layer_quality_path().exists()
+    layer_quality.save(layer_quality.LayerQuality(msaa=2), settings.layer_quality_path())
+    window.recenter_headset_check.setChecked(True)
+    q = layer_quality.load(settings.layer_quality_path())
+    assert q.recenter_headset and q.msaa == 2
     assert "recenter" in bindings.NAMES and bindings.DEFAULTS["recenter"] == "ctrl+alt+Space"
     assert "wheel_place" not in bindings.NAMES
 

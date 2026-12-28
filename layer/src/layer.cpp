@@ -260,6 +260,7 @@ struct Session {
   SpaceWatch head_watch, stage_watch;
   RecenterFollow recenter;        // воланът остава на мястото си в стаята при нулиране (FollowSpaceShift)
   uint64_t space_events_seen = 0;
+  double recenter_at = -1;         // Recenter след нулиране от очилата (layer.ini recenter_headset); -1 = няма
   double first_image_at = -1;     // първата картина от играта (NowSeconds), вж. kSpaceSettle
   bool display_checked = false;  // полето на очите е сравнено с display_fov.ini в тази сесия
   FovState fov_state{};           // последното записано във fov_state.ini
@@ -1009,8 +1010,8 @@ bool InitSession(Session& s, XrSystemId system, ID3D11Device* device, bool own_d
   s.display_h = vcv[0].recommendedImageRectHeight;
   s.renderer.SetWantedSamples(static_cast<UINT>(s.quality.msaa));
   s.renderer.SetKeyEdge(static_cast<float>(s.quality.edge));
-  Log("layer quality: msaa %d, black edge %d px, key color %d %d %d", s.quality.msaa, s.quality.edge,
-      s.quality.key[0], s.quality.key[1], s.quality.key[2]);
+  Log("layer quality: msaa %d, black edge %d px, key color %d %d %d, recenter with the headset %s", s.quality.msaa,
+      s.quality.edge, s.quality.key[0], s.quality.key[1], s.quality.key[2], s.quality.recenter_headset ? "on" : "off");
   for (int i = 0; i < 2; ++i) {
     if (!CreateTarget(s, i, static_cast<int32_t>(vcv[i].recommendedImageRectWidth),
                       static_cast<int32_t>(vcv[i].recommendedImageRectHeight), format, s.eyes[i]))
@@ -1399,11 +1400,12 @@ bool RenderLayer(Session& s, XrTime time, bool wheel_on, bool hands_on, const Xr
     SaveSeat(s);
     Log("wheel placed in front of the head at (%.3f, %.3f, %.3f), yaw %.1f", s.wheel.p.x, s.wheel.p.y, s.wheel.p.z, s.wheel.yaw_deg);
   }
-  if (s.recenter_requested) {
+  if (s.recenter_requested || (s.recenter_at >= 0 && NowSeconds() >= s.recenter_at)) {
     Pose now_head;
     if (LocateHead(s, time, &now_head)) {   // без валидна глава: опит в следващия кадър
-      Recenter(s, now_head, "action");
+      Recenter(s, now_head, s.recenter_requested ? "action" : "headset");
       s.recenter_requested = false;
+      s.recenter_at = -1;
     }
   }
   if (s.save_seat_requested) {
@@ -1677,6 +1679,11 @@ void WatchSpaces(Session& s, XrTime time) {
     Pose shift;
     if (s.recenter.OnEvent(NowSeconds(), &shift)) FollowSpaceShift(s, shift);
     else Log("space reset by the runtime: waiting for the head jump");
+    // 28.12: и нашият Recenter, след като скоковете минат (VD праща две събития през ~0.9 s: второто отлага или
+    // повтаря; от същото място повторението не мести нищо). Не при зареждането и не без запомнена седалка.
+    if (s.quality.recenter_headset && s.seat_valid && s.first_image_at >= 0 &&
+        NowSeconds() - s.first_image_at >= kSpaceSettle)
+      s.recenter_at = NowSeconds() + 0.5;
   }
   auto watch = [&](XrSpace what, XrSpace base, SpaceWatch& w, const char* name) {
     if (what == XR_NULL_HANDLE || base == XR_NULL_HANDLE) return;
