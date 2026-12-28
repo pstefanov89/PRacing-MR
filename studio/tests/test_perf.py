@@ -13,7 +13,7 @@ GOLDEN = ROOT / "tests_golden" / "perf.ini"
 def test_golden_roundtrip():
     text = GOLDEN.read_bytes().decode("ascii")
     p = perf.parse_perf(text)
-    assert p.on and p.head and p.cockpit == perf.Place(-0.45, -0.2, 0.9, 5.0, -12.5) and p.front == perf.Place(0.12, -0.08, 0.8, 0.0, 7.0)
+    assert p.on and p.head and p.cockpit == perf.Place(-0.45, -0.2, 0.9, 5.0, -12.5, 20.0) and p.front == perf.Place(0.12, -0.08, 0.8, 0.0, 7.0, -3.0)
     assert p.over == "5min" and [k for k, _t in perf.OVER] == ["30s", "5min", "session"]
     assert p.show == {"fps", "cpu_core", "gpu_temp", "vram", "graph"} and perf.view_name(p.show) == "Custom"
     assert perf.format_perf(p) == text

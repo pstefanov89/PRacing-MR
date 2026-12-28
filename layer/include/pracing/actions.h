@@ -129,6 +129,21 @@ inline bool ParseCombo(const std::string& text, KeyCombo* out) {
   return true;
 }
 
+// 29.12 (потребителят): отваря overlay-а с Ctrl+F9 (клавишът му е F9), държи Ctrl и стрелките не работят, докато не
+// го пусне и натисне пак: след F9 Windows казва, че Ctrl е пуснат. Отворен с Ctrl = Ctrl се брои за натиснат до
+// следващото му истинско натискане или до затварянето.
+struct CtrlLatch {
+  bool latched = false, down = false;
+  double down_at = -1e9;
+  void Update(double now, bool ctrl) {
+    if (ctrl && !down) latched = false;
+    down = ctrl;
+    if (ctrl) down_at = now;
+  }
+  void Opened(double now) { latched = now - down_at <= 0.5; }
+  void Closed() { latched = false; }
+};
+
 struct Bindings {
   KeyCombo keys[kActionCount];
   Bindings() {

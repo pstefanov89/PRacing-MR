@@ -48,13 +48,15 @@ class PerfCard(theme.Card):
         self.ahead_spin = spin(cm(perf.AHEAD), 1, " cm")
         self.tilt_spin = spin(perf.ANGLE, 1, "°")
         self.turn_spin = spin(perf.ANGLE, 1, "°")
+        self.roll_spin = spin(perf.ROLL, 1, "°")
         self.size_spin = spin(cm(perf.SIZE), 1, " cm")
         self.opacity_spin = spin((0, 100), 5, " %", 0)
         f.addRow("Left (−) / right (+)", self.side_spin)
         f.addRow("Down (−) / up (+)", self.up_spin)
-        f.addRow("Closer / farther", self.ahead_spin)
+        f.addRow("Distance", self.ahead_spin)
         f.addRow("Tilt (0 = faces me)", self.tilt_spin)
         f.addRow("Turn (0 = faces me)", self.turn_spin)
+        f.addRow("Rotate (0 = level)", self.roll_spin)
         f.addRow("Size", self.size_spin)
         f.addRow("Background", self.opacity_spin)
         self.over_combo = QComboBox()
@@ -123,8 +125,9 @@ class PerfCard(theme.Card):
         self.side_spin.setValue(at.x * 100)
         self.up_spin.setValue(at.y * 100)
         self.ahead_spin.setValue(at.z * 100)
-        self.tilt_spin.setValue(at.tilt)
+        self.tilt_spin.setValue(-at.tilt)     # 29.12: + = горният край назад, като в overlay-а
         self.turn_spin.setValue(at.turn)
+        self.roll_spin.setValue(at.roll)
         self.size_spin.setValue(p.size_m * 100)
         self.opacity_spin.setValue(round(p.opacity * 100))
         self.over_combo.setCurrentIndex(self.over_combo.findData(p.over))
@@ -153,7 +156,7 @@ class PerfCard(theme.Card):
         p = self.p
         p.on = self.on_check.isChecked()
         at = perf.Place(self.side_spin.value() / 100, self.up_spin.value() / 100, self.ahead_spin.value() / 100,
-                        self.turn_spin.value(), self.tilt_spin.value())
+                        self.turn_spin.value(), -self.tilt_spin.value(), self.roll_spin.value())
         if p.head:
             p.front = at
         else:

@@ -784,6 +784,36 @@ int main(int argc, char** argv) {
       h2.p.z += 0.19f;
       CHECK(!st.Update(h2, &dp, &dr, 100.301) && dp > 0.18f);
       CHECK(!st.Update(h2, &dp, &dr, 100.312));                // следващият кадър: наравно с последната поза
+      // 29.12 (iRacing): нулиране с 3 см и 10° (под границите за скок) по време на завъртане на главата с 60°/s:
+      // малък скок, и изместването е точно неговото, без движението на главата. Самото движение не е скок.
+      SpaceWatch sm;
+      auto turned = [](float deg) { return Pose{QuatAxisAngle({0, 1, 0}, deg * kDegToRad), {0.0f, 1.1f, 0.0f}}; };
+      for (int i = 0; i < 20; ++i) CHECK(!sm.Update(turned(i * 0.66f), &dp, &dr, 5 + i * 0.011) && !sm.step);
+      const Pose reset{QuatAxisAngle({0, 1, 0}, 10 * kDegToRad), {0.03f, 0, 0}};
+      CHECK(!sm.Update(ComposePose(reset, turned(20 * 0.66f)), &dp, &dr, 5 + 20 * 0.011) && sm.step);
+      const Pose moved = LevelShift(sm.expected, sm.last);
+      NEAR(SeatFromHead(moved).yaw_deg, 10.0f, 0.05f);
+      NEAR(moved.p.x, 0.03f, 1e-3);
+      CHECK(!sm.Update(ComposePose(reset, turned(21 * 0.66f)), &dp, &dr, 5 + 21 * 0.011) && !sm.step);
+      // рязко тръгване на главата: най-много един кадър, после е движение (иначе воланът щеше да върви с нея)
+      SpaceWatch go;
+      int steps = 0;
+      for (int i = 0; i < 30; ++i) steps += (go.Update(turned(i < 10 ? 0 : (i - 10) * 4.0f), &dp, &dr, 5 + i * 0.011), go.step);
+      CHECK(steps == 1);
+      // човекът си седи (5 см, 28°: както в лога) / пространството се е местило (18 см височина; 60°)
+      const SeatFrame seat0{{0, 1.03f, 0}, 175};
+      CHECK(StillInSeat(seat0, {{0.05f, 1.05f, 0}, -157}) && !StillInSeat(seat0, {{0, 1.21f, 0}, 175}));
+      CHECK(!StillInSeat(seat0, {{0, 1.03f, 0}, 115}) && !StillInSeat(seat0, {{0.4f, 1.03f, 0}, 175}));
+      // Ctrl+F9 и Windows казва, че Ctrl е пуснат: брои се за натиснат до следващото му натискане
+      CtrlLatch cl;
+      cl.Update(1.0, true), cl.Update(1.1, false), cl.Opened(1.2);
+      CHECK(cl.latched);
+      cl.Update(2.0, false);
+      CHECK(cl.latched);
+      cl.Update(2.1, true);
+      CHECK(!cl.latched);
+      cl.Update(2.2, false), cl.Opened(5.0);
+      CHECK(!cl.latched);                                      // отворен само с F9
     }
     // 09.12 (AC: свалени/сложени очила): STAGE се мести; воланът се мести със същото изместване, за да остане на
     // мястото си в стаята. Изместването е скокът на главата (истинската глава за кадър не мърда).
@@ -954,12 +984,13 @@ int main(int argc, char** argv) {
     m.Apply(k_down, t);  // Down / up
     m.Apply(k_left, t);
     NEAR(w.p.y, 0.995f, 1e-6);
-    m.Apply(k_down, t);  // Closer / farther: надясно = по-далеч (-Z при yaw 0)
+    m.Apply(k_down, t);  // 29.12: Farther / closer, надясно = по-близо (+Z при yaw 0); беше обратно
     m.Apply(k_right, t);
-    NEAR(w.p.z, -0.505f, 1e-6);
+    NEAR(w.p.z, -0.495f, 1e-6);
     m.Apply(k_down, t);  // Tilt
     m.Apply(k_right, t);
-    NEAR(w.pitch_deg, 1.0f, 1e-6);
+    NEAR(w.pitch_deg, -1.0f, 1e-6);  // 29.12: надясно = горният край назад, числото расте
+    CHECK(m.Lines(t)[5].value == "1.0\xC2\xB0");
     m.Apply(k_down, t);  // Turn: надясно -> yaw намалява (като „Turn right“), показва се +1.0°
     m.Apply(k_right, t);
     NEAR(w.yaw_deg, -1.0f, 1e-6);
@@ -1091,7 +1122,7 @@ int main(int argc, char** argv) {
     m.Apply(k_down, t);  // табовете; надясно: Stats, Stats list и чак тогава обратно на Wheel (24.12: два нови таба)
     m.Apply(k_right, t);
     PerfConfig perf;
-    CHECK(m.tab == OverlayMenu::kTabStats && m.Rows().size() == 14);
+    CHECK(m.tab == OverlayMenu::kTabStats && m.Rows().size() == 15);
     m.Apply(k_down, t);
     CHECK(m.Apply(k_right, t) == kOvNone);  // слоят не е дал настройките: нищо
     t.perf = &perf;
@@ -1111,20 +1142,21 @@ int main(int argc, char** argv) {
     m.Apply(k_left, t);
     NEAR(perf.front.x, 0.17f, 1e-5);
     NEAR(perf.cockpit.x, 0.44f, 1e-5);
-    for (auto [at, v] : {std::pair{8, &perf.front.tilt_deg}, {9, &perf.front.turn_deg}}) {  // 27.12: наклон и завъртане
+    // 27.12: наклон и завъртане; 29.12: въртене, а наклонът надясно е назад
+    for (auto [at, v, by] : {std::tuple{8, &perf.front.tilt_deg, -1.0f}, {9, &perf.front.turn_deg, 1.0f}, {10, &perf.front.roll_deg, 1.0f}}) {
       const int was_row = m.row;
       m.row = at;
-      CHECK(m.Apply(k_right, t) == kOvPerf && *v == 1.0f && perf.cockpit.tilt_deg == 0);
+      CHECK(m.Apply(k_right, t) == kOvPerf && *v == by && perf.cockpit.tilt_deg == 0);
       m.row = was_row;
     }
     m.Apply(k_down, t);
     m.Apply(k_down, t);
     CHECK(m.Lines(t)[6].button && m.Apply(k_enter, t) == kOvPerfHere);
-    m.row = 12;  // 27.12: за колко време; после отначало (при изключен панел няма какво)
-    CHECK(m.Lines(t)[12].value == "Last 30 s" && m.Apply(k_enter, t) == kOvPerf && m.Lines(t)[12].value == "Last 5 min");
+    m.row = 13;  // 27.12: за колко време; после отначало (при изключен панел няма какво)
+    CHECK(m.Lines(t)[13].value == "Last 30 s" && m.Apply(k_enter, t) == kOvPerf && m.Lines(t)[13].value == "Last 5 min");
     CHECK(m.Apply(k_right, t) == kOvPerf && perf.over == kPerfOverSession && m.Apply(k_right, t) == kOvPerf && perf.over == kPerfOver30s);
-    m.row = 13;
-    CHECK(m.Lines(t)[13].button && m.Apply(k_enter, t) == kOvPerfReset);
+    m.row = 14;
+    CHECK(m.Lines(t)[14].button && m.Apply(k_enter, t) == kOvPerfReset);
     perf.on = false;
     CHECK(m.Apply(k_enter, t) == kOvNone);
     perf.on = true;
@@ -1216,7 +1248,7 @@ int main(int argc, char** argv) {
     std::string p_text((std::istreambuf_iterator<char>(perf_file)), {});
     PerfConfig c;
     CHECK(ParsePerf(p_text, &c) && FormatPerf(c) == p_text);
-    CHECK(c.on && c.head && c.cockpit.x == -0.45f && c.cockpit.tilt_deg == -12.5f && c.front.y == -0.08f && c.front.tilt_deg == 7 && c.size_m == 0.35f && c.over == kPerfOver5min);
+    CHECK(c.on && c.head && c.cockpit.x == -0.45f && c.cockpit.tilt_deg == -12.5f && c.front.y == -0.08f && c.front.tilt_deg == 7 && c.cockpit.roll_deg == 20 && c.front.roll_deg == -3 && c.size_m == 0.35f && c.over == kPerfOver5min);
     CHECK(!ParsePerf("[perf]\nover = 1h\n", &c));
     CHECK(c.show == (PerfBit(kPerfFps) | PerfBit(kPerfCpuCore) | PerfBit(kPerfGpuTemp) | PerfBit(kPerfVram) |
                      PerfBit(kPerfGraph)));
@@ -1260,6 +1292,10 @@ int main(int argc, char** argv) {
     PerfConfig here;
     here.cockpit = {0, 0, 0.9f, 0, 12};
     PlacePerfWhereLooking(&here, sit, gaze);
+    PerfConfig rolled;  // 29.12: + = по часовника за човека: горният край отива надясно
+    rolled.cockpit = {0, 0, 1};
+    rolled.cockpit.roll_deg = 90;
+    NEAR(Rotate(PerfLocalPose(rolled).q, {0, 1, 0}).x, 1.0f, 1e-5);
     CHECK(!here.head && here.cockpit.x > 0 && here.cockpit.y < 0 && here.cockpit.tilt_deg == 12);
     Vec3 got = ComposePose(sit, PerfLocalPose(here)).p, want = Add(gaze.p, Rotate(gaze.q, {0, 0, -0.9f}));
     NEAR(got.x, want.x, 1e-3);

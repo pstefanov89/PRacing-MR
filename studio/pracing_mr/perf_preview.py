@@ -68,7 +68,9 @@ def corners(p: perf.Perf, aspect: float, part: float = 1.0) -> list[tuple[float,
     hw = p.size_m * part / 2
     hh = hw * aspect
     out = []
+    cr, sr = math.cos(math.radians(at.roll)), math.sin(math.radians(at.roll))      # 29.12: по часовника
     for x, y in ((-hw, hh), (hw, hh), (hw, -hh), (-hw, -hh)):
+        x, y = x * cr + y * sr, -x * sr + y * cr
         yy, zz = y * math.cos(pitch), y * math.sin(pitch)
         out.append((x * math.cos(yaw) + zz * math.sin(yaw) + at.x, yy + at.y, -x * math.sin(yaw) + zz * math.cos(yaw) - at.z))
     return out

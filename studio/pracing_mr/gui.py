@@ -70,8 +70,9 @@ def overlay_hint(keys: dict) -> str:
 def recenter_hint(keys: dict) -> str:
     return (f"Put the model on your wheel with the overlay in the game ({key_text(keys, 'overlay')}) and Save. "
             "If the wheel is ever off, sit as you drive, look straight ahead and press Recenter "
-            f"({key_text(keys, 'recenter')}): it comes back to where you saved it. Tip: use the same key or wheel button "
-            "that resets VR in your game, so the cockpit and the wheel move together.")
+            f"({key_text(keys, 'recenter')}): it comes back to where you saved it. While you are in your seat and nothing "
+            "moved, Recenter leaves the wheel alone, so it can share the key or button that resets VR in your game. "
+            "To bring the wheel to you anyway, use the row in the overlay.")
 SMOOTH_MAX_MM = 4.0   # 11.12: 100 % изглаждане; над ~3-4 мм крайният модел не се променя (опростяването на 3 мм)
 NO_POSE = "No position yet: start the game and the model is put in front of you; then adjust it in the overlay."
 
@@ -1994,7 +1995,7 @@ class MainWindow(QMainWindow):
             self.pose_label.setText(NO_POSE)
         else:
             self.pose_label.setText(f"x {p.x * 1000:.0f}  y {p.y * 1000:.0f}  z {p.z * 1000:.0f} mm   "
-                                    f"turn {p.yaw_deg:.1f}°  tilt {p.pitch_deg:.1f}°  size {p.scale * 100:.1f} %  "
+                                    f"turn {p.yaw_deg:.1f}°  tilt {-p.pitch_deg:.1f}°  size {p.scale * 100:.1f} %  "
                                     "(STAGE)")
 
     # ---------- общо ----------

@@ -1448,9 +1448,86 @@ def test_recenter_brings_the_wheel_back_to_the_seat(setup):
     assert "recenter (action): seat saved" in log and "recenter (action): wheel to the seat" in log
 
 
+def test_small_reset_is_followed_too(setup):
+    # 29.12 (iRacing, лога): нулиране с 3 см и 10° е под границите за скок (5 см, 15°); воланът оставаше завъртян
+    # спрямо стаята, а после Recenter го местеше още повече. Скокът е преди събитието, както в лога.
+    h, data = setup
+    for _ in range(4):
+        h.frame([])
+    h.sleep(SETTLE_MS)
+    for _ in range(4):
+        h.frame([])
+    h.cmd("recenter 0.03 0 0 10 0")
+    h.frame([])
+    h.cmd("spaceevent")
+    h.frame([])
+    assert h.quit() == 0
+    p = placement.load(data / "wheel_pose.ini")
+    c, s_ = math.cos(math.radians(10)), math.sin(math.radians(10))
+    assert (p.x, p.y, p.z, p.yaw_deg) == pytest.approx((Z * s_ + 0.03, 1.2, Z * c, 10.0), abs=2e-3)
+
+
+def test_recenter_in_the_seat_leaves_the_wheel(setup):
+    # 29.12 (потребителят: „рецентрирам и воланът отива тотално не където е бил“): главата е на 5 см и 20° от
+    # седалката, без нулиране (същият бутон рецентрира играта). Воланът не мърда, а от overlay-а идва при човека.
+    from pracing_mr import bindings
+    h, data = setup
+    bit = {n: 1 << bindings.NAMES.index(n) for n in ("overlay", "menu_down", "menu_select", "recenter")}
+    block = h.studio
+    try:
+        write_angle(block, 0.0, mask=1)
+        h.sleep(1100)
+        _press(h, block, bit["recenter"])
+        h.cmd("recenter 0.05 0 0 20 0")
+        h.frame([])
+        _press(h, block, bit["recenter"])
+        p = placement.load(data / "wheel_pose.ini")
+        assert (p.x, p.y, p.z, p.yaw_deg) == pytest.approx((0.0, 1.2, Z, 0.0))
+        _press(h, block, bit["overlay"])
+        for _ in range(9):
+            _press(h, block, bit["menu_down"])
+        _press(h, block, bit["menu_select"])
+    finally:
+        block.close()
+    assert h.quit() == 0
+    assert placement.load(data / "wheel_pose.ini").yaw_deg == pytest.approx(20.0, abs=0.1)
+    assert "you are in the seat, the wheel stays" in (data / "layer.log").read_text(encoding="utf-8")
+
+
+def test_broken_old_save_is_not_loaded(tmp_path):
+    # 29.12 (лога): Save отпреди 28.12, развален от скоковете при зареждане: воланът отиде 1.1 m над главата
+    from pracing_mr import bindings
+    data = tmp_path / "PRacing-MR"
+    wheel_mesh.write_obj(hand_mesh("right"), data / "wheel.obj")
+    placement.save(placement.WheelPlacement(0.0, 1.2, Z, 0.0, 0.0), data / "wheel_pose.ini")
+    placement.save(placement.WheelPlacement(0.2, 3.2, 0.0, 0.0, 0.0), data / "wheel_pose_saved.ini")
+    h = Harness(tmp_path)
+    bit = {n: 1 << bindings.NAMES.index(n) for n in ("overlay", "menu_down", "menu_select", "recenter")}
+    (data / "seat.ini").unlink(missing_ok=True)
+    block = h.studio
+    try:
+        write_angle(block, 0.0, mask=1)
+        h.sleep(1100)
+        h.frame([])
+        _press(h, block, bit["overlay"])
+        for _ in range(9):                       # Recenter от overlay-а запомня седалката
+            _press(h, block, bit["menu_down"])
+        (data / "seat_saved.ini").unlink(missing_ok=True)
+        _press(h, block, bit["menu_select"])
+        (data / "seat_saved.ini").unlink(missing_ok=True)
+        for _ in range(11):                      # -> Last saved position
+            _press(h, block, bit["menu_down"])
+        _press(h, block, bit["menu_select"])
+    finally:
+        block.close()
+    assert h.quit() == 0
+    assert placement.load(data / "wheel_pose.ini").y == pytest.approx(1.2)
+    assert "out of reach, not loaded" in (data / "layer.log").read_text(encoding="utf-8")
+
+
 @pytest.mark.parametrize("on", [True, False])
 def test_headset_reset_recenters_when_the_option_is_on(tmp_path, on):
-    # 28.12: отметката в Studio. Седнал е с 0.3 m встрани от седалката (на стенда: разместване без събитие), после
+    # 28.12: отметката в Studio. Седнал е с 0.6 m встрани от седалката (на стенда: разместване без събитие), после
     # задържа Meta. Вкл.: воланът идва при него; изкл.: остава на мястото си в стаята. Събитията са две през 0.9 s,
     # както ги праща VD; скокът при зареждането не рецентрира и при включена отметка.
     from pracing_mr import bindings
@@ -1470,7 +1547,7 @@ def test_headset_reset_recenters_when_the_option_is_on(tmp_path, on):
         write_angle(block, 0.0, mask=1)
         h.frame([])
         assert "recenter (headset)" not in (data / "layer.log").read_text(encoding="utf-8")
-        h.cmd("recenter 0 0 -0.3 0 0")
+        h.cmd("recenter 0 0 -0.6 0 0")
         h.frame([])
         h.sleep(1600)                            # този скок да не се брои към събитието
         write_angle(block, 0.0, mask=1)
@@ -1487,7 +1564,7 @@ def test_headset_reset_recenters_when_the_option_is_on(tmp_path, on):
         block.close()
     assert h.quit() == 0
     p = placement.load(data / "wheel_pose.ini")
-    z = Z - 0.3 if on else Z                     # при човека / на старото място, после скокът на нулирането
+    z = Z - 0.6 if on else Z                     # при човека / на старото място, после скокът на нулирането
     c, s_ = math.cos(math.radians(30)), math.sin(math.radians(30))
     assert (p.x, p.y, p.z) == pytest.approx((z * s_ + 0.1, 1.0, z * c), abs=2e-3)
     assert ("recenter (headset): wheel to the seat" in (data / "layer.log").read_text(encoding="utf-8")) == on

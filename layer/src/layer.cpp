@@ -260,6 +260,8 @@ struct Session {
   SpaceWatch head_watch, stage_watch;
   RecenterFollow recenter;        // воланът остава на мястото си в стаята при нулиране (FollowSpaceShift)
   uint64_t space_events_seen = 0;
+  bool recenter_force = false;     // от overlay-а: по главата, и да е при седалката (StillInSeat)
+  CtrlLatch ctrl;
   double recenter_at = -1;         // Recenter след нулиране от очилата (layer.ini recenter_headset); -1 = няма
   double first_image_at = -1;     // първата картина от играта (NowSeconds), вж. kSpaceSettle
   bool display_checked = false;  // полето на очите е сравнено с display_fov.ini в тази сесия
@@ -474,8 +476,15 @@ bool LocateHead(Session& s, XrTime time, Pose* out) {
 
 // 10.12: рецентриране (действие Recenter или събитие от очилата): воланът отива при новата седалка на същото място
 // спрямо нея, на което е бил спрямо старата; новата седалка се запомня. Без стара седалка само се запомня.
-void Recenter(Session& s, const Pose& head, const char* why) {
+void Recenter(Session& s, const Pose& head, const char* why, bool force) {
   SeatFrame now_seat = SeatFromHead(head);
+  if (!force && s.seat_valid && s.placed && StillInSeat(s.seat, now_seat)) {
+    Log("recenter (%s): you are in the seat, the wheel stays (head %.0f mm, %.1f deg from it)", why,
+        hand_detail::Length(Sub(now_seat.p, s.seat.p)) * 1000, std::remainder(now_seat.yaw_deg - s.seat.yaw_deg, 360.0f));
+    s.perf_seat = now_seat;  // панелът върви с кокпита на играта, който същият бутон нулира
+    s.perf_seat_valid = true;
+    return;
+  }
   if (s.seat_valid && s.placed) {
     s.wheel = RecenterPlacement(s.seat, now_seat, s.wheel);
     SavePlacement(s);
@@ -1041,7 +1050,9 @@ bool KeyDown(int vk) { return (GetAsyncKeyState(vk) & 0x8000) != 0; }
 // Натиснато ли е действието: клавишът от bindings.ini (с нужните Ctrl/Alt) или бутон, за който казва Studio.
 bool ActionDown(const Session& s, int a, uint32_t studio_actions) {
   const KeyCombo& k = s.bindings.keys[a];
-  bool key = k.key && KeyDown(k.key) && (!k.ctrl || KeyDown(VK_CONTROL)) && (!k.alt || KeyDown(VK_MENU));
+  const bool menu = a == kActMenuUp || a == kActMenuDown || a == kActMenuLeft || a == kActMenuRight || a == kActMenuSelect;
+  const bool ctrl = KeyDown(VK_CONTROL) || (menu && s.overlay.open && s.ctrl.latched);
+  bool key = k.key && KeyDown(k.key) && (!k.ctrl || ctrl) && (!k.alt || KeyDown(VK_MENU));
   return key || ((studio_actions >> a) & 1u);
 }
 
@@ -1119,6 +1130,7 @@ void UpdateOverlayPanel(Session& s) {
 void HandleHotkeys(Session& s, double now) {
   const uint32_t studio = s.angle.Actions(now);
   const bool fine = KeyDown(VK_SHIFT);  // само от клавиатурата: по-фини стъпки
+  s.ctrl.Update(NowSeconds(), KeyDown(VK_CONTROL));
   bool down[kActionCount];
   for (int a = 0; a < kActionCount; ++a) down[a] = ActionDown(s, a, studio);
   auto pressed = [&](int a) { return down[a] && !s.act_prev[a]; };  // само при натискане, не докато е задържано
@@ -1131,7 +1143,8 @@ void HandleHotkeys(Session& s, double now) {
   if (pressed(kActOverlay)) {
     s.overlay.Toggle();
     s.overlay_key_at = NowSeconds();
-    Log("overlay %s", s.overlay.open ? "open" : "closed");
+    if (s.overlay.open) s.ctrl.Opened(NowSeconds());
+    Log("overlay %s%s", s.overlay.open ? "open" : "closed", s.overlay.open && s.ctrl.latched ? " (with Ctrl held)" : "");
   }
   if (pressed(kActRecenter)) s.recenter_requested = true;
   if (pressed(kActHandsToggle)) {
@@ -1179,7 +1192,7 @@ void HandleHotkeys(Session& s, double now) {
         s.probe = true;
         Log("overlay: wheel %s, hands %s", s.visible ? "shown" : "hidden", s.hands_visible ? "shown" : "hidden");
       }
-      if (ch & kOvRecenter) s.recenter_requested = true;
+      if (ch & kOvRecenter) s.recenter_requested = s.recenter_force = true;
       if (ch & kOvPlaceFront) s.place_requested = true;
       if (ch & kOvSave) {
         std::ofstream f(DataPath("wheel_pose_saved.ini"), std::ios::binary | std::ios::trunc);
@@ -1191,7 +1204,13 @@ void HandleHotkeys(Session& s, double now) {
       }
       if (ch & kOvLoad) {
         WheelPlacement saved;
-        if (ReadSavedPose(&saved)) {
+        // 29.12: Save отпреди 28.12, развален от скоковете при зареждане (в лога: волан на 1.1 m над главата)
+        SeatFrame any_seat;
+        if (ReadSavedPose(&saved) && !ReadSavedSeat(&any_seat) && s.seat_valid &&
+            hand_detail::Length(Sub(saved.p, s.seat.p)) > 1.0f) {
+          s.has_saved_pose = false;
+          Log("wheel pose: the saved one is from an older version and out of reach, not loaded: Save again");
+        } else if (ReadSavedPose(&saved)) {
           SeatFrame saved_seat;  // записаното е спрямо седалката тогава: при сегашната (след рецентриране, нулиране)
           s.wheel = s.seat_valid && ReadSavedSeat(&saved_seat) ? RecenterPlacement(saved_seat, s.seat, saved) : saved;
           s.placed = true;
@@ -1403,7 +1422,8 @@ bool RenderLayer(Session& s, XrTime time, bool wheel_on, bool hands_on, const Xr
   if (s.recenter_requested || (s.recenter_at >= 0 && NowSeconds() >= s.recenter_at)) {
     Pose now_head;
     if (LocateHead(s, time, &now_head)) {   // без валидна глава: опит в следващия кадър
-      Recenter(s, now_head, s.recenter_requested ? "action" : "headset");
+      Recenter(s, now_head, s.recenter_requested ? "action" : "headset", s.recenter_force);
+      s.recenter_force = false;
       s.recenter_requested = false;
       s.recenter_at = -1;
     }
@@ -1685,6 +1705,7 @@ void WatchSpaces(Session& s, XrTime time) {
         NowSeconds() - s.first_image_at >= kSpaceSettle)
       s.recenter_at = NowSeconds() + 0.5;
   }
+  const bool resetting = NowSeconds() <= s.recenter.until;
   auto watch = [&](XrSpace what, XrSpace base, SpaceWatch& w, const char* name) {
     if (what == XR_NULL_HANDLE || base == XR_NULL_HANDLE) return;
     XrSpaceLocation loc{XR_TYPE_SPACE_LOCATION};
@@ -1692,11 +1713,18 @@ void WatchSpaces(Session& s, XrTime time) {
     const XrSpaceLocationFlags need = XR_SPACE_LOCATION_POSITION_VALID_BIT | XR_SPACE_LOCATION_ORIENTATION_VALID_BIT;
     if ((loc.locationFlags & need) != need) return;
     float dp = 0, dr = 0;
-    if (w.Update(ToPose(loc.pose), &dp, &dr, static_cast<double>(time) * 1e-9)) {
+    const bool jumped = w.Update(ToPose(loc.pose), &dp, &dr, static_cast<double>(time) * 1e-9);
+    if (!jumped && &w == &s.head_watch) {
+      Pose shift;
+      if (w.step && s.recenter.OnJump(NowSeconds(), LevelShift(w.expected, w.last), &shift)) FollowSpaceShift(s, shift);
+      if (w.slow && resetting && (dp > 0.02f || dr > 3.0f))
+        Log("space reset during a long frame: head moved %.0f mm, %.1f deg, not followed", dp * 1000, dr);
+    }
+    if (jumped) {
       Log("space jump: %s moved %.0f mm, %.1f deg in one frame (now %.3f %.3f %.3f)", name, dp * 1000, dr,
           loc.pose.position.x, loc.pose.position.y, loc.pose.position.z);
       if (&w != &s.head_watch) return;
-      Pose shift, jump = LevelShift(w.prev, w.last);
+      Pose shift, jump = LevelShift(w.expected, w.last);
       if (s.recenter.OnJump(NowSeconds(), jump, &shift)) FollowSpaceShift(s, shift);
       else if (!s.recenter.Plausible(jump)) Log("space jump ignored: wrong head pose (over %.0f m)",
                                                               s.recenter.max_shift_m);

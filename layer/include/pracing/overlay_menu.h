@@ -11,6 +11,8 @@
 // 17.12 (потребителят): таб View: намаленото поле (fov.ini, като в Studio: 50 % = цялата половина) с преглед
 // (слоят рисува черно на новите граници, докато табът е отворен), резолюцията, която играта ще рисува, Save
 // (пише fov.ini; важи след рестарт на играта, резолюцията се избира при старта) и Undo (обратно към текущото).
+// 29.12 (потребителят: „closer и tilt работят наобратно“): надясно = по-близо и горният край назад (като наклона на
+// истински волан), за волана и за панела с производителността. Числото расте надясно.
 // 24.12 (потребителят): таб Stats: панелът с производителността (perf.h): вид, къде е закачен, място; таб Stats
 // list: всеки ред поотделно. Двата таба пишат perf.ini.
 #pragma once
@@ -152,7 +154,7 @@ enum class OvRow {
   kShowHands, kHandLook, kHandMargin, kHandFinger,
   kPanelSide, kPanelHeight, kPanelDistance, kPanelSize, kPanelOpacity, kPanelTimeout,
   kFovOuter, kFovInner, kFovTop, kFovBottom, kFovResolution, kFovSave, kFovUndo,
-  kPerfOn, kPerfView, kPerfFixed, kPerfSide, kPerfUp, kPerfDistance, kPerfTilt, kPerfTurn, kPerfSize, kPerfOpacity, kPerfHere, kPerfOver, kPerfReset,
+  kPerfOn, kPerfView, kPerfFixed, kPerfSide, kPerfUp, kPerfDistance, kPerfTilt, kPerfTurn, kPerfRoll, kPerfSize, kPerfOpacity, kPerfHere, kPerfOver, kPerfReset,
   kPerfItem,  // последен: kPerfItem + i е ред i от PerfItems() (таб Stats list)
 };
 
@@ -198,7 +200,7 @@ class OverlayMenu {
               OvRow::kPanelSize, OvRow::kPanelOpacity, OvRow::kPanelTimeout};
     if (tab == kTabStats)
       return {OvRow::kTabs,   OvRow::kPerfOn,   OvRow::kPerfView,     OvRow::kPerfFixed, OvRow::kPerfSide,
-              OvRow::kPerfUp, OvRow::kPerfHere, OvRow::kPerfDistance, OvRow::kPerfTilt, OvRow::kPerfTurn, OvRow::kPerfSize,  OvRow::kPerfOpacity,
+              OvRow::kPerfUp, OvRow::kPerfHere, OvRow::kPerfDistance, OvRow::kPerfTilt, OvRow::kPerfTurn, OvRow::kPerfRoll, OvRow::kPerfSize,  OvRow::kPerfOpacity,
               OvRow::kPerfOver, OvRow::kPerfReset};
     if (tab == kTabStatsList) {
       std::vector<OvRow> rows{OvRow::kTabs};
@@ -270,13 +272,13 @@ class OverlayMenu {
       case OvRow::kDistance: {
         if (!t.placed) return kOvNone;
         const int axis = Current() == OvRow::kSide ? 0 : Current() == OvRow::kHeight ? 1 : 2;
-        MoveWheel(w, axis == 0 ? m : 0, axis == 1 ? m : 0, axis == 2 ? -m : 0);  // надясно = по-далеч
+        MoveWheel(w, axis == 0 ? m : 0, axis == 1 ? m : 0, axis == 2 ? m : 0);  // надясно = по-близо
         moved_[axis] += m;
         return kOvPose;
       }
       case OvRow::kTilt:
         if (!t.placed) return kOvNone;
-        w.pitch_deg += deg;
+        w.pitch_deg -= deg;
         return kOvPose;
       case OvRow::kTurn:
         if (!t.placed) return kOvNone;
@@ -365,6 +367,7 @@ class OverlayMenu {
       case OvRow::kPerfDistance:
       case OvRow::kPerfTilt:
       case OvRow::kPerfTurn:
+      case OvRow::kPerfRoll:
       case OvRow::kPerfSize:
       case OvRow::kPerfOver:
       case OvRow::kPerfOpacity: {
@@ -378,9 +381,10 @@ class OverlayMenu {
           case OvRow::kPerfOver: p.over = (p.over + kPerfOverCount + dir) % kPerfOverCount; break;
           case OvRow::kPerfSide: p.Place().x += 0.01f * f * dir; break;
           case OvRow::kPerfUp: p.Place().y += 0.01f * f * dir; break;
-          case OvRow::kPerfDistance: p.Place().z += 0.01f * f * dir; break;
-          case OvRow::kPerfTilt: p.Place().tilt_deg += 1.0f * f * dir; break;
+          case OvRow::kPerfDistance: p.Place().z -= 0.01f * f * dir; break;
+          case OvRow::kPerfTilt: p.Place().tilt_deg -= 1.0f * f * dir; break;
           case OvRow::kPerfTurn: p.Place().turn_deg += 1.0f * f * dir; break;
+          case OvRow::kPerfRoll: p.Place().roll_deg += 1.0f * f * dir; break;
           case OvRow::kPerfSize: p.size_m += 0.01f * f * dir; break;
           default: p.opacity += 0.05f * f * dir; break;
         }
@@ -414,15 +418,15 @@ class OverlayMenu {
         case OvRow::kShowWheel: l = Line("Show the wheel", *t.wheel_visible ? "On" : "Off"); break;
         case OvRow::kSide: l = Line("Left / right", Mm(moved_[0])); break;
         case OvRow::kHeight: l = Line("Down / up", Mm(moved_[1])); break;
-        case OvRow::kDistance: l = Line("Closer / farther", Mm(moved_[2])); break;
-        case OvRow::kTilt: l = Line("Tilt", Deg(w.pitch_deg)); break;
+        case OvRow::kDistance: l = Line("Farther / closer", Mm(moved_[2])); break;
+        case OvRow::kTilt: l = Line("Tilt", Deg(-w.pitch_deg)); break;
         case OvRow::kTurn: l = Line("Turn", Deg(-w.yaw_deg)); break;
         case OvRow::kWheelScale: l = Line("Model size", Pct(w.scale)); break;
         case OvRow::kSave: l = Line("Save this position", "Save"), l.button = true; break;
         case OvRow::kLoad:
           l = Line("Last saved position", t.has_saved ? "Load" : "Nothing saved"), l.button = t.has_saved;
           break;
-        case OvRow::kRecenter: l = Line("Recenter (like the wheel button)", "Recenter"), l.button = true; break;
+        case OvRow::kRecenter: l = Line("Bring the wheel to where I sit now", "Recenter"), l.button = true; break;
         case OvRow::kPlaceFront: l = Line("Start position (in front of me)", "Reset"), l.button = true; break;
         case OvRow::kShowHands: l = Line("Show the hands", *t.hands_visible ? "On" : "Off"); break;
         case OvRow::kHandLook: l = Line("Look", *t.hand_mode == 1 ? "Silhouette" : "Real (camera)"); break;
@@ -465,9 +469,10 @@ class OverlayMenu {
         case OvRow::kPerfHere: l = Line("Put it where I look", "Place"), l.button = true; break;
         case OvRow::kPerfOver: l = Line("1% low and dropped frames for", PerfOverName(pc.over)); break;
         case OvRow::kPerfReset: l = Line("1% low and dropped frames", "Reset"), l.button = pc.on; break;
-        case OvRow::kPerfDistance: l = Line("Closer / farther", Cm(pc.Place().z)); break;
-        case OvRow::kPerfTilt: l = Line("Tilt (0 = faces me)", Deg(pc.Place().tilt_deg)); break;
+        case OvRow::kPerfDistance: l = Line("Farther / closer", Cm(pc.Place().z)); break;
+        case OvRow::kPerfTilt: l = Line("Tilt (0 = faces me)", Deg(-pc.Place().tilt_deg)); break;
         case OvRow::kPerfTurn: l = Line("Turn (0 = faces me)", Deg(pc.Place().turn_deg)); break;
+        case OvRow::kPerfRoll: l = Line("Rotate (0 = level)", Deg(pc.Place().roll_deg)); break;
         case OvRow::kPerfSize: l = Line("Size", Cm(pc.size_m) + " wide"); break;
         case OvRow::kPerfOpacity: l = Line("Background", Pct0(pc.opacity)); break;
         case OvRow::kPerfItem: break;  // по-горе
@@ -479,7 +484,7 @@ class OverlayMenu {
   }
 
  private:
-  float moved_[3] = {0, 0, 0};  // ляво/дясно, нагоре, по-далеч от отварянето насам (м), за показване
+  float moved_[3] = {0, 0, 0};  // ляво/дясно, нагоре, по-близо от отварянето насам (м), за показване
 
   static OverlayLine Line(const char* label, std::string value) {
     OverlayLine l;

@@ -5,9 +5,9 @@
 //   on = 1
 //   fixed_to = cockpit              (или head)
 //   cockpit = 0.43 -0.23 0.75       (метри от седалката: надясно, нагоре, напред)
-//   cockpit_angle = 0.0 0.0         (градуси: завъртане надясно и наклон; 0 0 = с лице към човека)
+//   cockpit_angle = 0.0 0.0 0.0     (градуси: завъртане надясно, наклон и въртене в равнината; 0 = с лице към човека)
 //   head = 0.18 0.16 0.87           (същото, но от погледа)
-//   head_angle = 0.0 0.0
+//   head_angle = 0.0 0.0 0.0
 //   size = 0.25                     (ширина в метри)
 //   opacity = 0.80
 //   over = 30s                      (1% low и изпуснатите: 30s, 5min или session)
@@ -88,6 +88,7 @@ inline const char* PerfOverName(int o) {
 struct PerfPlace {
   float x = 0, y = 0, z = 0;  // надясно, нагоре, напред
   float turn_deg = 0, tilt_deg = 0;
+  float roll_deg = 0;  // 29.12 (потребителят): около оста към човека, + = по часовника
 };
 
 struct PerfConfig {
@@ -117,6 +118,7 @@ inline PerfConfig ClampPerf(PerfConfig c) {
     if (p->x * p->x + p->y * p->y + p->z * p->z < kMinPerfDistM * kMinPerfDistM) p->z = kMinPerfDistM;
     p->turn_deg = std::clamp(p->turn_deg, -kMaxPerfAngle, kMaxPerfAngle);
     p->tilt_deg = std::clamp(p->tilt_deg, -kMaxPerfAngle, kMaxPerfAngle);
+    p->roll_deg = std::clamp(p->roll_deg, -180.0f, 180.0f);
   }
   c.size_m = std::clamp(c.size_m, kMinPerfSize, kMaxPerfSize);
   c.opacity = std::clamp(c.opacity, kMinPerfOpacity, kMaxPerfOpacity);
@@ -139,10 +141,10 @@ inline std::string FormatPerf(const PerfConfig& c) {
   char b[400];
   const PerfPlace &p = c.cockpit, &q = c.front;
   std::snprintf(b, sizeof(b),
-                "on %d\nfixed_to %s\ncockpit %.3f %.3f %.3f\ncockpit_angle %.1f %.1f\nhead %.3f %.3f %.3f\n"
-                "head_angle %.1f %.1f\nsize %.3f\nopacity %.2f\nover %s\n",
-                c.on ? 1 : 0, c.head ? "head" : "cockpit", p.x, p.y, p.z, p.turn_deg, p.tilt_deg, q.x, q.y, q.z,
-                q.turn_deg, q.tilt_deg, c.size_m, c.opacity, PerfOverKey(c.over));
+                "on %d\nfixed_to %s\ncockpit %.3f %.3f %.3f\ncockpit_angle %.1f %.1f %.1f\nhead %.3f %.3f %.3f\n"
+                "head_angle %.1f %.1f %.1f\nsize %.3f\nopacity %.2f\nover %s\n",
+                c.on ? 1 : 0, c.head ? "head" : "cockpit", p.x, p.y, p.z, p.turn_deg, p.tilt_deg, p.roll_deg, q.x, q.y, q.z,
+                q.turn_deg, q.tilt_deg, q.roll_deg, c.size_m, c.opacity, PerfOverKey(c.over));
   std::string s = b, show;
   for (int i = 0; i < kPerfItemCount; ++i)
     if (c.show & PerfBit(i)) show += std::string(" ") + PerfItems()[i].name;
@@ -188,6 +190,8 @@ inline bool ParsePerf(const std::string& text, PerfConfig* out) {
       if (!(in >> v >> w) || !std::isfinite(v) || !std::isfinite(w)) return false;
       PerfPlace& p = key == "head_angle" ? c.front : c.cockpit;
       p.turn_deg = v, p.tilt_deg = w;
+      float r = 0;
+      p.roll_deg = in >> r && std::isfinite(r) ? r : 0.0f;  // третото е от 29.12
     } else if (key == "on" || key == "size" || key == "opacity") {
       if (!(in >> v) || !std::isfinite(v)) return false;
       if (key == "on") c.on = v != 0;
@@ -205,7 +209,9 @@ inline Pose PerfLocalPose(const PerfConfig& c) {
   const PerfPlace& p = c.Place();
   const float flat = std::sqrt(p.x * p.x + p.z * p.z);
   const float yaw = flat > 1e-4f ? std::atan2(-p.x, p.z) : 0.0f, pitch = std::atan2(p.y, flat);
-  return {QuatMul(QuatAxisAngle({0, 1, 0}, yaw - p.turn_deg * rad), QuatAxisAngle({1, 0, 0}, pitch + p.tilt_deg * rad)),
+  const Quat face = QuatMul(QuatAxisAngle({0, 1, 0}, yaw - p.turn_deg * rad),
+                            QuatAxisAngle({1, 0, 0}, pitch + p.tilt_deg * rad));
+  return {QuatMul(face, QuatAxisAngle({0, 0, 1}, -p.roll_deg * rad)),
           {p.x, p.y, -p.z}};
 }
 

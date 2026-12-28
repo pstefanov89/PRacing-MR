@@ -47,19 +47,21 @@ ASIDE = (-1.5, 1.5)          # метри
 AHEAD = (0.0, 3.0)
 MIN_DISTANCE = 0.25
 ANGLE = (-90.0, 90.0)
+ROLL = (-180.0, 180.0)
 SIZE = (0.08, 1.5)
 OPACITY = (0.0, 1.0)
 
 
 @dataclass
 class Place:
-    """Метри от седалката или погледа (надясно, нагоре, напред) и градуси: завъртане надясно и наклон спрямо
-    „с лице към човека“."""
+    """Метри от седалката или погледа (надясно, нагоре, напред) и градуси: завъртане надясно, наклон и въртене в
+    равнината (по часовника) спрямо „с лице към човека“."""
     x: float
     y: float
     z: float
     turn: float = 0.0
     tilt: float = 0.0
+    roll: float = 0.0
 
 
 @dataclass
@@ -87,7 +89,7 @@ def _place(p: Place, front: bool) -> Place:
     z = _clamp(p.z, (MIN_DISTANCE if front else AHEAD[0], AHEAD[1]))
     if x * x + y * y + z * z < MIN_DISTANCE ** 2:
         z = MIN_DISTANCE
-    return Place(x, y, z, _clamp(p.turn, ANGLE), _clamp(p.tilt, ANGLE))
+    return Place(x, y, z, _clamp(p.turn, ANGLE), _clamp(p.tilt, ANGLE), _clamp(p.roll, ROLL))
 
 
 def clamp(p: Perf) -> Perf:
@@ -99,8 +101,8 @@ def format_perf(p: Perf) -> str:
     show = " ".join(n for n in NAMES if n in p.show) or "none"
     c, h = p.cockpit, p.front
     return ini_text(SECTION, f"on {int(p.on)}\nfixed_to {'head' if p.head else 'cockpit'}\n"
-                             f"cockpit {c.x:.3f} {c.y:.3f} {c.z:.3f}\ncockpit_angle {c.turn:.1f} {c.tilt:.1f}\n"
-                             f"head {h.x:.3f} {h.y:.3f} {h.z:.3f}\nhead_angle {h.turn:.1f} {h.tilt:.1f}\n"
+                             f"cockpit {c.x:.3f} {c.y:.3f} {c.z:.3f}\ncockpit_angle {c.turn:.1f} {c.tilt:.1f} {c.roll:.1f}\n"
+                             f"head {h.x:.3f} {h.y:.3f} {h.z:.3f}\nhead_angle {h.turn:.1f} {h.tilt:.1f} {h.roll:.1f}\n"
                              f"size {p.size_m:.3f}\nopacity {p.opacity:.2f}\nover {p.over}\nshow {show}\n")
 
 
@@ -132,6 +134,7 @@ def parse_perf(text: str) -> Perf:
             at, place = [number(x) for x in v[:3]], p.front if key.startswith("head") else p.cockpit
             if key.endswith("_angle"):
                 place.turn, place.tilt = at[:2]
+                place.roll = at[2] if len(at) == 3 else 0.0     # третото е от 29.12
             elif len(at) == 3:      # две числа: ъглите от тестовите версии до 27.12, пропускат се
                 place.x, place.y, place.z = at
         elif key == "on":

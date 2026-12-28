@@ -817,10 +817,12 @@ def test_performance_card_writes_and_follows_the_file(window):
     assert c.side_spin.value() == 18                        # 27.12: сантиметри; мястото пред погледа е отделно
     c.side_spin.setValue(20)
     c.tilt_spin.setValue(-15)
+    c.roll_spin.setValue(25)
     c.save()
     p = perf.load(path)
     assert p.on and p.head and p.cockpit.x == pytest.approx(-0.4) and p.front.x == pytest.approx(0.2)
-    assert p.front.tilt == -15 and p.cockpit.tilt == 0
+    assert p.front.tilt == 15 and p.cockpit.tilt == 0       # 29.12: + в Studio и overlay-а = горният край назад
+    assert p.front.roll == 25
     assert p.show == perf.FULL - {"gpu_power"} and p.over == "30s"
     c.over_combo.setCurrentIndex(2)                         # 27.12
     c.save()

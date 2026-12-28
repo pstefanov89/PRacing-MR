@@ -65,6 +65,16 @@ inline SeatFrame SeatForSave(const SeatFrame& seat, bool valid, const Pose& head
   return valid && dp <= 0.10f && dr <= 10.0f ? seat : here;
 }
 
+// 29.12 (потребителят: „рецентрирам волана и той отива тотално не където е бил“): главата е още при седалката, т.е.
+// човекът си седи и пространството не се е местило. Тогава воланът е на мястото си и Recenter не го пипа: главата
+// никога не е точно на същото място (в лога 5 см и до 28° според това накъде гледа), а воланът отиваше с нея.
+// Височината е по-строга: седнал човек я мени малко, а VD сменя височината на пода с ~18 см.
+inline bool StillInSeat(const SeatFrame& seat, const SeatFrame& now) {
+  const float dx = now.p.x - seat.p.x, dz = now.p.z - seat.p.z;
+  const float turn = std::fabs(std::remainder(now.yaw_deg - seat.yaw_deg, 360.0f));
+  return std::sqrt(dx * dx + dz * dz) <= 0.30f && std::fabs(now.p.y - seat.p.y) <= 0.10f && turn <= 40.0f;
+}
+
 inline std::string FormatSeat(const SeatFrame& s) {
   char buf[96];
   std::snprintf(buf, sizeof(buf), "position %.5f %.5f %.5f\nyaw %.3f\n", s.p.x, s.p.y, s.p.z, s.yaw_deg);

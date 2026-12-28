@@ -92,3 +92,11 @@ def test_no_layer_is_not_an_error(monkeypatch, tmp_path):
     w = perf_preview.PerfPreview()
     w.set_perf(perf.Perf())
     assert w.image is None and not w.grab().isNull()
+
+
+def test_rotated_panel_turns_clockwise():
+    # 29.12: въртене в равнината, + = по часовника: горният ляв ъгъл отива горе вдясно (същото като PerfLocalPose)
+    from pracing_mr import perf, perf_preview
+    p = perf.Perf(cockpit=perf.Place(0, 0, 1, roll=90))
+    x, y, z = perf_preview.corners(p, 1.0)[0]
+    assert x > 0.1 and y > 0.1 and abs(z + 1) < 1e-6
