@@ -161,8 +161,8 @@ class ShifterSettings:
     visible: bool = False       # повечето нямат лост: включва се от плочката
     device_name: str = ""
     device_id: int = -1
-    first_button: int = 1       # 1-ва; 2..6 са следващите бутони
-    reverse_button: int = 7
+    # 29.12 (потребителят: „бутоните са на обратно“): бутон за всяка предавка, 1-ва..6-та и задна; 0 = няма такава
+    gears: list = field(default_factory=lambda: [1, 2, 3, 4, 5, 6, 7])
     size: dict = field(default_factory=dict)
     # готов 3D модел вместо кутията по размери: path ("" = без), ready = наш файл (от библиотеката), иначе import_opts
     path: str = ""

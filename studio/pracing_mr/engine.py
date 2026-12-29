@@ -74,11 +74,18 @@ class Engine:
         return src.read_raw()
 
     GAME_POLL_S = 0.25  # колко често се пита играта дали си в колата
-    RETRY_S = 2.0  # търсене на базата, ако я няма (включена след Studio или откачена)
+    RETRY_S = 2.0  # търсене на базата или друг избран уред, ако го няма (включен след Studio или откачен)
+
+    def something_missing(self) -> bool:
+        """29.12 (потребителят: „рецентърът не рецентрира“): бутоните на волана (PE GT2) се появяват секунда след базата, а
+        уредите се четяха само докато няма база: действията им не стигаха до играта до Refresh."""
+        want = {b.device for b in self.settings.button_bindings().values()} | {self.settings.shifter.device_name}
+        have = {d.name for d in self._devices if self.api is not None and self.api.pos(d.id) is not None}
+        return self.api is not None and bool(want - have - {""})
 
     def step(self, now: float | None = None) -> EngineState:
         now = self.clock() if now is None else now
-        if not self.state.connected and now - self._retry_t >= self.RETRY_S:
+        if now - self._retry_t >= self.RETRY_S and (not self.state.connected or self.something_missing()):
             self._retry_t = now
             self.reconfigure()  # извън _lock: reconfigure го взема сам
         with self._lock:
@@ -133,13 +140,13 @@ class Engine:
         return bindings.actions_mask(bb, pressed, self._devices)
 
     def read_gear(self) -> int:
-        """Включената предавка; 0 = никоя или няма избран (свързан) лост."""
+        """Включената предавка; 0 = никоя, GEAR_NONE = няма избран (свързан) лост."""
         c = self.settings.shifter
         if self.api is None or not c.device_name:
-            return 0
+            return shifter.GEAR_NONE
         dev = joystick.find_device(self._devices, c.device_name, c.device_id)
-        info = self.api.pos(dev.id) if dev is not None else None
-        return shifter.gear_of(int(info.dwButtons), c.first_button, c.reverse_button) if info is not None else 0
+        info = self.api.pos(dev.id) if dev is not None and dev.name == c.device_name else None
+        return shifter.gear_of(int(info.dwButtons), c.gears) if info is not None else shifter.GEAR_NONE
 
     def start(self) -> None:
         if self._thread:

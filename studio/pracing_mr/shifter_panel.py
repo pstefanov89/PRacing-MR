@@ -52,20 +52,36 @@ class ShifterPanel(RigPanel):
         row.addWidget(self.device_combo, 1)
         row.addWidget(refresh)
         card.body.addWidget(self.field("Device", row))
-        self.find_button = theme.button("Find my shifter")
+        self.find_button = theme.button("Set up the gears")
         self.find_button.clicked.connect(self.on_find)
+        self.skip_button = theme.button("My shifter does not have it")
+        self.skip_button.clicked.connect(self.on_skip)
+        row = QHBoxLayout()
+        row.addWidget(self.find_button)
+        row.addWidget(self.skip_button)
+        row.addStretch(1)
         self.find_label = QLabel()
         self.find_label.setWordWrap(True)
-        card.body.addWidget(self.find_button)
+        card.body.addLayout(row)
         card.body.addWidget(self.find_label)
-        self.first_spin = QSpinBox(minimum=1, maximum=27)
-        self.reverse_spin = QSpinBox(minimum=1, maximum=32)
-        for s in (self.first_spin, self.reverse_spin):
-            s.valueChanged.connect(self.on_input)
+        # 29.12: всяка предавка със своя бутон (на лоста на потребителя са в обратен ред)
         grid = QGridLayout()
         grid.setHorizontalSpacing(14)
-        grid.addWidget(self.field("Button of 1st gear", self.first_spin), 0, 0)
-        grid.addWidget(self.field("Button of reverse", self.reverse_spin), 0, 1)
+        self.gear_spins: list[QSpinBox] = []
+        self.set_buttons = []
+        for i, name in enumerate(shifter.GEAR_NAMES):
+            spin = QSpinBox(minimum=0, maximum=32)
+            spin.setSpecialValueText("None")
+            spin.valueChanged.connect(self.on_input)
+            one = theme.button("Set")
+            one.setToolTip(f"Put the lever in {name.lower() if i == 6 else name} and hold it there")
+            one.clicked.connect(lambda _=False, g=i + 1: self.start_find([g]))
+            line = QHBoxLayout()
+            line.addWidget(spin, 1)
+            line.addWidget(one)
+            self.gear_spins.append(spin)
+            self.set_buttons.append(one)
+            grid.addWidget(self.field(f"{name}: button", line), i // 2, i % 2)
         card.body.addLayout(grid)
         self.gear_label = QLabel()
         card.body.addWidget(self.gear_label)
@@ -138,7 +154,15 @@ class ShifterPanel(RigPanel):
         self.travel_spin = QDoubleSpinBox(minimum=0, maximum=50, singleStep=1.0, decimals=1, suffix=" mm")
         self.travel_spin.valueChanged.connect(self.on_place)
         lay.body.addWidget(self.field("Where is reverse", self.reverse_combo))
-        lay.body.addWidget(self.field("Lever travel at the box, from the middle to a gear", self.travel_spin))
+        self.gate_spin = QDoubleSpinBox(minimum=0, maximum=40, singleStep=1.0, decimals=1, suffix=" mm")
+        self.gate_spin.valueChanged.connect(self.on_place)
+        lay.body.addWidget(self.field("Lever forward / back: from the middle to a gear, at the box", self.travel_spin))
+        lay.body.addWidget(self.field("Lever left / right: from one gate to the next, at the box", self.gate_spin))
+        reset = theme.button("Default movement")
+        reset.clicked.connect(self.on_default_movement)
+        lay.body.addWidget(reset)
+        lay.body.addWidget(theme.hint("If the lever of the model leans less than yours, raise these. Also in the game: "
+                                      "overlay, tab Shifter."))
         return section(card, lay)
 
     def _visibility(self) -> QWidget:
@@ -155,8 +179,7 @@ class ShifterPanel(RigPanel):
     def load(self) -> None:
         self._loading = True
         c = self.cfg
-        self.first_spin.setValue(c.first_button)
-        self.reverse_spin.setValue(c.reverse_button)
+        self.show_gears()
         size = shifter.size_from_dict(c.size)
         for key, spin in self.size_spins.items():
             spin.setValue(getattr(size, key))
@@ -177,6 +200,7 @@ class ShifterPanel(RigPanel):
         self._loading = True
         self.reverse_combo.setCurrentIndex(self.reverse_combo.findData(p.reverse))
         self.travel_spin.setValue(p.travel_mm)
+        self.gate_spin.setValue(p.gate_mm)
         self._loading = False
         self.place_label.setText(f"From the wheel: {abs(p.x) * 1000:.0f} mm {'right' if p.x >= 0 else 'left'}, "
                                  f"{abs(p.y) * 1000:.0f} mm {'above' if p.y > 0 else 'below'}, "
@@ -206,41 +230,71 @@ class ShifterPanel(RigPanel):
         self._loading = False
         self.show_find()
 
+    def show_gears(self) -> None:
+        was, self._loading = self._loading, True
+        for spin, b in zip(self.gear_spins, shifter.gears_from(self.cfg.gears)):
+            spin.setValue(b)
+        self._loading = was
+
     def on_find(self) -> None:
+        """All gears, one after another; the second press cancels and nothing changes."""
+        if self.finder:
+            self.finder = None
+            self.show_find()
+        else:
+            self.start_find(range(1, 8), whole=True)
+
+    def start_find(self, gears, whole: bool = False) -> None:
         self.win.refresh_devices()
-        self.finder = None if self.finder else shifter.Finder(self.win.engine.read_buttons())
+        c = self.cfg
+        dev = next((d for d in self.win.devices if d.name == c.device_name), None) if c.device_name else None
+        self.finder = shifter.Finder(self.win.engine.read_buttons(), gears,
+                                     self._device_id(dev) if dev and not whole else -1)
         self.show_find()
+
+    def _device_id(self, dev) -> int:
+        found = joystick.find_device(self.win.devices, dev.name, self.cfg.device_id)
+        return found.id if found else -1
+
+    def on_skip(self) -> None:
+        if self.finder:
+            self.finder.skip()
+            self.after_step()
 
     def show_find(self, note: str = "") -> None:
         f, c = self.finder, self.cfg
-        self.find_button.setText("Cancel" if f else "Find my shifter")
-        self.find_label.setText("Now put it in reverse and hold it there..." if f and f.device >= 0 else
-                                "Put the lever in 1st gear and hold it there..." if f else note or (
-                                    "" if c.device_name else "No shifter chosen: the lever of the model does not move."))
-        self.find_label.setVisible(bool(self.find_label.text()))
+        self.find_button.setText("Cancel" if f else "Set up the gears")
+        self.skip_button.setVisible(bool(f) and f.device >= 0)
+        if f:
+            name = shifter.GEAR_NAMES[f.gear - 1]
+            text = f"Put the lever in {'reverse' if f.gear == 7 else name + ' gear'} and hold it there..."
+            if not f.found and f.device < 0:
+                text += " If it is there already, take it out and put it back."
+        else:
+            text = note or ("" if c.device_name else "No shifter chosen: the lever of the model does not move.")
+        self.find_label.setText(text)
+        self.find_label.setVisible(bool(text))
         self.find_label.setStyleSheet(f"color: {theme.WARN};" if f or not c.device_name else "")
 
     def look_for_shifter(self) -> None:
-        f = self.finder
-        if not f or not f.feed(time.monotonic(), self.win.engine.read_buttons()):
+        if self.finder and self.finder.feed(time.monotonic(), self.win.engine.read_buttons()):
+            self.after_step()
+
+    def after_step(self) -> None:
+        f, c = self.finder, self.cfg
+        if f.gear:
+            self.show_find()
             return
-        c = self.cfg
-        if not f.done:
-            dev = next((d for d in self.win.devices if d.id == f.device), None)
-            if dev is None:
-                self.finder = None
-                self.show_find()
-                return
-            c.device_id, c.device_name, c.first_button = dev.id, dev.name, f.first
-        else:
-            c.reverse_button, self.finder = f.reverse, None
-        self._loading = True
-        self.first_spin.setValue(c.first_button)
-        self.reverse_spin.setValue(c.reverse_button)
-        self._loading = False
+        self.finder = None
+        dev = next((d for d in self.win.devices if d.id == f.device), None)
+        if dev is None:
+            self.show_find("The shifter is not connected any more. Try again.")
+            return
+        c.device_id, c.device_name = dev.id, dev.name
+        c.gears = shifter.with_found(shifter.gears_from(c.gears), f.found)
+        self.show_gears()
         self.fill_devices(self.win.devices)
-        if not self.finder:
-            self.show_find("Found. The lever of the model follows yours.")
+        self.show_find("Done. The lever of the model follows yours.")
         self.win.changed()
 
     def tick(self) -> None:
@@ -263,7 +317,7 @@ class ShifterPanel(RigPanel):
 
     def on_input(self, *_) -> None:
         if not self._loading:
-            self.cfg.first_button, self.cfg.reverse_button = self.first_spin.value(), self.reverse_spin.value()
+            self.cfg.gears = [s.value() for s in self.gear_spins]
             self.win.changed()
 
     def on_size(self, *_) -> None:
@@ -287,9 +341,17 @@ class ShifterPanel(RigPanel):
         if self._loading:
             return
         p = shifter.load(settings.shifter_path()) or shifter.ShifterPlace()    # the place is the overlay's
-        p.reverse, p.travel_mm = self.reverse_combo.currentData(), self.travel_spin.value()
+        p.reverse, p.travel_mm, p.gate_mm = self.reverse_combo.currentData(), self.travel_spin.value(), self.gate_spin.value()
         shifter.save(p, settings.shifter_path())
         self.load_place()
+
+    def on_default_movement(self) -> None:
+        d = shifter.ShifterPlace()
+        self._loading = True
+        self.travel_spin.setValue(d.travel_mm)
+        self.gate_spin.setValue(d.gate_mm)
+        self._loading = False
+        self.on_place()
 
     # ---------- the model ----------
 

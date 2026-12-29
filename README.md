@@ -37,7 +37,7 @@ Download and news: **[pracinglab.com/en/pracing-mr](https://pracinglab.com/en/pr
   the wheel too: one checkbox in Studio (**Cockpit view → Wheel → Position**), off by default.
 - **Shifter:** your H-pattern shifter stays in view next to the wheel. Turn it on in **Cockpit view → Shifter** and set
   its size there, or load a 3D model: your own or a shared one. Its place is set in the overlay. It is linked to the
-  wheel, and its lever leans with your gear: press **Find my shifter** and put it in 1st, then in reverse. In the overlay you choose if moving the wheel moves the whole cockpit.
+  wheel, and its lever leans with your gear: press **Set up the gears** and put it in each gear once. If the lever of the model leans less than yours, raise its movement in **Position**. In the overlay you choose if moving the wheel moves the whole cockpit.
 - **Button box:** in view next to the wheel too, and moves with it. There is a ready model of the PXN CB1; for any other
   one use a simple box and set its sizes, in Studio or in the overlay until it covers the real one, load a 3D file or
   take a model that other people shared. Optionally, things in the game that are closer to you cover it (in games that

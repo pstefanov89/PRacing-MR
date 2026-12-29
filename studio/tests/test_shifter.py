@@ -4,7 +4,7 @@ import math
 import numpy as np
 import pytest
 
-from pracing_mr import settings, shifter, shm, wheel_mesh
+from pracing_mr import bindings, settings, shifter, shm, wheel_mesh
 from pracing_mr.engine import Engine
 from pracing_mr.settings import StudioSettings
 from test_joystick import FakeApi
@@ -14,8 +14,8 @@ def test_file_is_the_same_as_the_layer_writes(tmp_path):
     # същият текст се проверява и в layer/tests/test_layer.cpp
     assert shifter.format_place(shifter.ShifterPlace()) == (
         "[shifter]\nposition = 0.36000 -0.14000 0.02000\nyaw = 0.000\npitch = 0.000\nscale = 1.0000\n"
-        "reverse = right\ntravel_mm = 18.0\n")
-    p = shifter.ShifterPlace(0.3, -0.1, 0.05, 12.5, -3.0, 1.1, "left", 15.0)
+        "reverse = right\ntravel_mm = 18.0\ngate_mm = 16.3\n")
+    p = shifter.ShifterPlace(0.3, -0.1, 0.05, 12.5, -3.0, 1.1, "left", 15.0, 20.0)
     shifter.save(p, tmp_path / "shifter.ini")
     assert shifter.load(tmp_path / "shifter.ini") == p
     got = shifter.parse_place("[shifter]\nyaw = 5\nnew_key = a b\nscale = 9\n")   # непознат ключ; извън границите
@@ -57,9 +57,30 @@ def test_broken_sizes_in_the_settings_fall_back():
 
 
 def test_gear_from_the_buttons():
-    assert [shifter.gear_of(1 << i, 1, 7) for i in range(8)] == [1, 2, 3, 4, 5, 6, 7, 0]
-    assert shifter.gear_of(0, 1, 7) == 0
-    assert shifter.gear_of(1 << 11, 9, 8) == 4 and shifter.gear_of(1 << 7, 9, 8) == 7   # друг ред на бутоните
+    # 29.12: вече бутон за всяка предавка (преди: първата и задната, останалите поред)
+    plain, back = [1, 2, 3, 4, 5, 6, 7], [7, 6, 5, 4, 3, 2, 1]
+    assert [shifter.gear_of(1 << i, plain) for i in range(8)] == [1, 2, 3, 4, 5, 6, 7, 0]
+    assert [shifter.gear_of(1 << i, back) for i in range(8)] == [7, 6, 5, 4, 3, 2, 1, 0]    # лостът на потребителя
+    assert shifter.gear_of(0, plain) == 0 and shifter.gear_of(1 << 31, [32, 0, 0, 0, 0, 0, 0]) == 1
+    assert shifter.gear_of(1 << 5, [1, 2, 3, 4, 5, 0, 7]) == 0                     # без 6-та
+    for bad in (None, [1, 2], [1, 2, 3, 4, 5, 6, "7"], [1, 2, 3, 4, 5, 6, 99]):
+        assert shifter.gears_from(bad) == plain
+    assert shifter.with_found(plain, {1: 7}) == [7, 2, 3, 4, 5, 6, 0]               # бутонът вече е на друга
+
+
+def test_buttons_of_a_device_that_comes_after_the_wheel_work():
+    # 29.12: рецентърът от волана (PE GT2) не стигаше до играта: появява се след базата, а тя вече беше намерена
+    s, api = StudioSettings(), FakeApi()
+    other = api.positions.pop(3)
+    s.steering.device_name = "Simagic Alpha"
+    s.buttons["recenter"] = {"device": "Generic", "device_id": 3, "button": 5}
+    s.shifter.device_name, s.shifter.device_id = "Generic", 3
+    eng = Engine(s, block=shm.SharedBlock(), api=api, clock=lambda: 0.0)
+    api.buttons[0] = 1 << 4                                                      # същият бутон на друг уред: не е той
+    assert eng.step(now=0.5).connected and eng.state.actions == 0 and eng.state.gear == shifter.GEAR_NONE
+    api.positions[3], api.buttons[3] = other, 1 << 4
+    eng.step(now=3.0)
+    assert eng.state.connected and eng.state.actions == 1 << bindings.NAMES.index("recenter") and eng.state.gear == 5
 
 
 def test_engine_sends_the_gear_and_the_switch():
@@ -69,7 +90,7 @@ def test_engine_sends_the_gear_and_the_switch():
     api.buttons[3] = 1 << 2
     eng.step(now=1.0)
     d = block.read()
-    assert d["gear"] == 0 and not d["visible_mask"] >> shm.OBJ_SHIFTER & 1      # по подразбиране: няма лост
+    assert d["gear"] == shifter.GEAR_NONE and not d["visible_mask"] >> shm.OBJ_SHIFTER & 1      # по подразбиране: няма лост
     s.shifter.visible = True
     s.shifter.device_id, s.shifter.device_name = 3, eng._devices[1].name
     eng.step(now=1.1)
@@ -77,7 +98,7 @@ def test_engine_sends_the_gear_and_the_switch():
     assert d["gear"] == 3 and d["visible_mask"] >> shm.OBJ_SHIFTER & 1
     del api.positions[3]                                                        # откачен: лостът прав, без грешка
     eng.step(now=1.2)
-    assert block.read()["gear"] == 0
+    assert block.read()["gear"] == shifter.GEAR_NONE     # 29.12: и без последния наклон (беше 0)
 
 
 def test_settings_survive_a_restart_and_old_files(tmp_path):
@@ -123,21 +144,34 @@ def test_shifter_in_studio(tmp_path, monkeypatch):
         p.reverse_combo.setCurrentIndex(1)
         got = shifter.load(settings.shifter_path())
         assert (got.x, got.yaw_deg, got.reverse) == (0.41, 7, "left")
+        p.travel_spin.setValue(0)
+        p.gate_spin.setValue(25)
+        got = shifter.load(settings.shifter_path())
+        assert (got.travel_mm, got.gate_mm, got.x) == (0, 25, 0.41)
+        p.on_default_movement()
+        got = shifter.load(settings.shifter_path())
+        assert (got.travel_mm, got.gate_mm, got.x) == (18, 16.3, 0.41)
     finally:
         win.close()
         app.processEvents()
 
 
-def test_the_shifter_is_found_by_putting_it_in_gear(tmp_path, monkeypatch):
-    # 29.12 (потребителят): лостът не се накланяше, защото устройството не беше избрано
-    f = shifter.Finder({0: 0b100, 3: 0b1})                      # бутон, който стои натиснат, и лост в 3-та
+def test_the_finder_takes_one_held_button_for_each_gear():
+    f = shifter.Finder({0: 0b100, 3: 0b1}, [1, 2, 7])           # бутон, който стои натиснат, и лост в 3-та
     assert not f.feed(0, {0: 0b100, 3: 0b1}) and not f.feed(9, {0: 0b100, 3: 0b1})
     assert not f.feed(10, {0: 0b100, 3: 1 << 2}) and not f.feed(10.2, {0: 0b100, 3: 0})     # минава през друга
     assert not f.feed(10.3, {0: 0b100, 3: 1 << 4}) and f.feed(10.9, {0: 0b100, 3: 1 << 4})
-    assert (f.device, f.first, f.done) == (3, 5, False)
+    assert (f.device, f.found, f.gear) == (3, {1: 5}, 2)
     assert not f.feed(12, {0: 0b110, 3: 1 << 4}) and not f.feed(15, {0: 0b110, 3: 1 << 4})  # чужд бутон, още е на 1-ва
-    assert not f.feed(16, {0: 0, 3: 1 << 10}) and f.feed(16.6, {0: 0, 3: 1 << 10}) and f.done and f.reverse == 11
+    f.skip()
+    assert not f.feed(16, {0: 0, 3: 1 << 10}) and f.feed(16.6, {0: 0, 3: 1 << 10})
+    assert f.gear == 0 and f.found == {1: 5, 2: 0, 7: 11} and not f.feed(20, {3: 1})
+    one = shifter.Finder({3: 1 << 6}, [1], device=3)            # само една, и лостът вече е в нея
+    assert not one.feed(0, {3: 1 << 6}) and one.feed(1, {3: 1 << 6}) and one.found == {1: 7}
 
+
+def test_gears_are_set_one_by_one_in_any_order_of_buttons(tmp_path, monkeypatch):
+    # 29.12 (потребителят): „моя шифтър бутоните са на обратно, трябва меню да вкараш всяка една предавка“
     pytest.importorskip("PySide6")
     from PySide6.QtWidgets import QApplication
     from pracing_mr.gui import MainWindow
@@ -149,19 +183,34 @@ def test_the_shifter_is_found_by_putting_it_in_gear(tmp_path, monkeypatch):
         p = win.shifter_panel
         clock = [0.0]
         monkeypatch.setattr("pracing_mr.shifter_panel.time.monotonic", lambda: clock[0])
-        assert "No shifter chosen" in p.find_label.text()
-        p.on_find()
-        for text, bits in (("1st", 1 << 2), ("reverse", 1 << 8)):
-            assert text in p.find_label.text()
-            api.buttons[3] = bits
+
+        def put(button):
+            api.buttons[3] = 1 << (button - 1)
             for _ in range(2):
                 p.tick()
                 clock[0] += 1
-        assert (cfg.shifter.device_id, cfg.shifter.first_button, cfg.shifter.reverse_button) == (3, 3, 9)
-        assert p.finder is None and "Found" in p.find_label.text() and p.device_combo.currentData()[0] == 3
+
+        assert "No shifter chosen" in p.find_label.text()
+        p.on_find()
+        put(4)
+        p.on_find()                                              # отказ: нищо не е сменено
+        assert cfg.shifter.gears == [1, 2, 3, 4, 5, 6, 7] and not cfg.shifter.device_name and p.finder is None
+        api.buttons[3] = 0
+        p.on_find()
+        for name, button in zip(shifter.GEAR_NAMES, (7, 6, 5, 4, 3, 2, 1)):
+            assert name.lower() in p.find_label.text().lower()
+            put(button)
+        assert (cfg.shifter.device_id, cfg.shifter.gears) == (3, [7, 6, 5, 4, 3, 2, 1])
+        assert p.finder is None and "Done" in p.find_label.text() and p.device_combo.currentData()[0] == 3
+        assert [s.value() for s in p.gear_spins] == [7, 6, 5, 4, 3, 2, 1]
         win.engine.step()
         p.tick()
         assert p.gear_label.text() == "Gear now: reverse"
+        p.set_buttons[0].click()                                 # само 1-ва наново
+        put(9)
+        assert cfg.shifter.gears == [9, 6, 5, 4, 3, 2, 1] and p.finder is None
+        p.gear_spins[5].setValue(0)                              # и на ръка
+        assert cfg.shifter.gears == [9, 6, 5, 4, 3, 0, 1]
     finally:
         win.close()
         app.processEvents()

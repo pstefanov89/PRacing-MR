@@ -1731,6 +1731,10 @@ def test_shifter_linked_to_the_wheel_leans_with_the_gear(setup):
         assert h.frame([box, knob, leaned])["colors"] == [KEY, CLEAR, KEY]
         write_angle(block, 0.0, mask=only, gear=0)                              # от предавка: остава в канала ѝ
         assert h.frame([knob, leaned])["colors"] == [CLEAR, KEY]
+        write_angle(block, 0.0, mask=only, gear=shifter.GEAR_NONE)              # 29.12: махнат лост: прав, не „забил“
+        assert h.frame([knob, leaned])["colors"] == [KEY, CLEAR]
+        write_angle(block, 0.0, mask=only, gear=5)
+        assert h.frame([leaned])["colors"] == [KEY]
         # завъртането на волана не го върти
         write_angle(block, 90.0, mask=only | 1)
         assert h.frame([box, leaned])["colors"] == [KEY, KEY]

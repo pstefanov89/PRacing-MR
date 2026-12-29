@@ -23,7 +23,7 @@ Studio е PC приложението (Python + PySide6). Докато рабо�
     бутон към `LibraryDialog`; готовите (PXN CB1, простите) са в същия списък (`Library.add_ready`), без Save: заредено =
     в играта. Габаритите на простата кутия се сменят и в overlay-а: `stretch` в `button_box.ini`, Studio ги показва в мм
     и при промяна тук ги внася във файла (`fit_place`). `behind`: играта закрива бокса по дълбочината си
-    (`XR_KHR_composition_layer_depth`, `FindGameDepth` в слоя; само D3D11). Лостът се намира с `shifter.Finder`. Legs & pedals (27.12, `legs_panel.py`): отвор, който слоят
+    (`XR_KHR_composition_layer_depth`, `FindGameDepth` в слоя; само D3D11). Лостът се намира с `shifter.Finder` (29.12: бутон за всяка предавка, `ShifterSettings.gears`); без избран лост Studio праща предавка 8 и моделът стои прав. Ходът е `travel_mm` и `gate_mm`. Legs & pedals (27.12, `legs_panel.py`): отвор, който слоят
     прави (`legs.h`); предният му край е ръбът на таблото и затова педалите се закриват като в кола. Клавиатура и мишка (отделно; модел или очертана кутия, мишката
     по-широко) са „Coming soon“ (още ги няма в слоя).
   - **Image & performance**: полето на играта, емулацията на eye tracking (в iRacing: острата зона на foveated малко надолу, където се гледа при каране; поглед неподвижен, не динамичен), antialiasing (MSAA).

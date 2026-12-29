@@ -102,6 +102,7 @@ inline void PanelEyeCenter(const PanelPlace& p, float eye_x, float eye_y, float 
 // Какво мени overlay-ът: живото състояние на слоя (указателите са задължителни)
 struct OverlayTarget {
   WheelPlacement* wheel = nullptr;
+  float turn_zero_deg = 0;  // 29.12: накъде гледа седалката: Turn е спрямо нея, не спрямо стаята
   bool placed = false;  // без поставен волан местенето не прави нищо
   bool* wheel_visible = nullptr;
   bool* hands_visible = nullptr;
@@ -176,7 +177,7 @@ enum class OvRow {
   kMoveAll, kShowObject, kObjectSide, kObjectHeight, kObjectDistance, kObjectTilt, kObjectTurn, kObjectScale, kObjectReset,
   kLegsWidth, kLegsSides, kLegsBack, kLegsCompare,
   kBoxWidth, kBoxHeight, kBoxDepth, kBoxBehind,  // 29.12 (потребителят): габаритите на простата кутия; закриване от играта
-  kShifterTravel,
+  kShifterTravel, kShifterGate,
   kPerfOn, kPerfView, kPerfFixed, kPerfSide, kPerfUp, kPerfDistance, kPerfTilt, kPerfTurn, kPerfRoll, kPerfSize, kPerfOpacity, kPerfHere, kPerfOver, kPerfReset,
   kPerfItem,  // последен: kPerfItem + i е ред i от PerfItems() (таб Stats list)
 };
@@ -245,7 +246,7 @@ class OverlayMenu {
     if (tab == kTabShifter || tab == kTabButtonBox) {
       std::vector<OvRow> r = {OvRow::kTabs,       OvRow::kShowObject, OvRow::kObjectSide,  OvRow::kObjectHeight, OvRow::kObjectDistance,
                               OvRow::kObjectTilt, OvRow::kObjectTurn, OvRow::kObjectScale, OvRow::kObjectReset};
-      if (tab == kTabShifter) r.insert(r.end() - 1, OvRow::kShifterTravel);
+      if (tab == kTabShifter) r.insert(r.end() - 1, {OvRow::kShifterTravel, OvRow::kShifterGate});
       else if (box_resizable) {  // габаритите вместо общия размер
         r.erase(std::find(r.begin(), r.end(), OvRow::kObjectScale));
         r.insert(r.end() - 1, {OvRow::kBoxWidth, OvRow::kBoxHeight, OvRow::kBoxDepth});
@@ -441,8 +442,9 @@ class OverlayMenu {
         if (*t.legs_compare && t.legs_visible) *t.legs_visible = true;
         return kOvLegs;
       case OvRow::kShifterTravel:
+      case OvRow::kShifterGate:
         if (!t.shifter) return kOvNone;
-        t.shifter->travel_m += StepMargin(k.fine) * dir;
+        (Current() == OvRow::kShifterGate ? t.shifter->gate_m : t.shifter->travel_m) += StepMargin(k.fine) * dir;
         *t.shifter = ClampShifter(*t.shifter);
         return kOvShifter;
       case OvRow::kBoxBehind:
@@ -577,7 +579,7 @@ class OverlayMenu {
         case OvRow::kHeight: l = Line("Down / up", Mm(moved_[1])); break;
         case OvRow::kDistance: l = Line("Farther / closer", Mm(moved_[2])); break;
         case OvRow::kTilt: l = Line("Tilt", Deg(-w.pitch_deg)); break;
-        case OvRow::kTurn: l = Line("Turn", Deg(-w.yaw_deg)); break;
+        case OvRow::kTurn: l = Line("Turn", Deg(std::remainder(t.turn_zero_deg - w.yaw_deg, 360.0f))); break;
         case OvRow::kWheelScale: l = Line("Model size", Pct(w.scale)); break;
         case OvRow::kSave: l = Line("Save this position", "Save"), l.button = true; break;
         case OvRow::kLoad:
@@ -604,7 +606,8 @@ class OverlayMenu {
           l = Line("Things in the game can cover it",
                    !(t.button_box && t.button_box->behind) ? "Off" : t.game_depth == 0 ? "Not in this game" : "On");
           break;
-        case OvRow::kShifterTravel: l = Line("Lever travel", Mm(t.shifter ? t.shifter->travel_m : 0.0f, false)); break;
+        case OvRow::kShifterTravel: l = Line("Lever: forward / back", Mm(t.shifter ? t.shifter->travel_m : 0.0f, false)); break;
+        case OvRow::kShifterGate: l = Line("Lever: left / right", Mm(t.shifter ? t.shifter->gate_m : 0.0f, false)); break;
         case OvRow::kObjectReset: l = Line(tab == kTabLegs ? "Start shape and position" : tab == kTabButtonBox ? "Start position (left of the wheel)" : "Start position (right of the wheel)", "Reset"), l.button = true; break;
         case OvRow::kLegsWidth: l = Line("Opening: width", Mm(t.legs ? t.legs->width_m : 0.0f, false)); break;
         case OvRow::kLegsSides: l = Line("Sides: below that edge", Mm(t.legs ? t.legs->sides_m : 0.0f, false)); break;

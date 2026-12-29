@@ -1296,8 +1296,8 @@ int main(int argc, char** argv) {
     // файлът: същите байтове като Python (studio/tests/test_shifter.py)
     ShifterSettings from;
     CHECK(FormatShifter(from) == "[shifter]\nposition = 0.36000 -0.14000 0.02000\nyaw = 0.000\npitch = 0.000\nscale = 1.0000\n"
-                              "reverse = right\ntravel_mm = 18.0\n");
-    s.yaw_deg = 12.5f, s.pitch_deg = -3, s.scale = 1.1f, s.travel_m = 0.015f;
+                              "reverse = right\ntravel_mm = 18.0\ngate_mm = 16.3\n");
+    s.yaw_deg = 12.5f, s.pitch_deg = -3, s.scale = 1.1f, s.travel_m = 0.015f, s.gate_m = 0.02f;
     CHECK(ParseShifter(FormatShifter(s), &from) && FormatShifter(from) == FormatShifter(s) && !from.reverse_right);
     CHECK(ParseShifter("[shifter]\nyaw = 5\nnew_key = a b\nscale = 9\n", &from) && from.yaw_deg == 5 && from.scale == kMaxRigScale);
     const std::string kept = FormatShifter(from);
@@ -1323,17 +1323,30 @@ int main(int argc, char** argv) {
     m.SetObjects(true, false);
     t.shifter = &s, t.shifter_visible = &shifter_vis;
     m.Apply(go_left, t);
-    CHECK(m.tab == OverlayMenu::kTabShifter && m.Lines(t)[0].label == "Shifter" && m.Rows().size() == 10);
+    CHECK(m.tab == OverlayMenu::kTabShifter && m.Lines(t)[0].label == "Shifter" && m.Rows().size() == 11);  // 29.12: + ходът наляво/надясно
     m.Apply(go_down, t);
     CHECK(m.Apply(go_enter, t) == kOvShown && !shifter_vis);
     m.Apply(go_down, t);
     const float x = s.p.x;
     CHECK(m.Apply(go_right, t) == kOvShifter);
     NEAR(s.p.x, x + 0.005f, 1e-6);
-    m.row = 9;
+    s.travel_m = 0.010f, s.gate_m = 0.016f;
+    m.row = 9;  // само наляво/надясно
+    CHECK(m.Apply(go_right, t) == kOvShifter && s.gate_m > 0.0165f && s.travel_m == 0.010f);
+    m.row = 10;
     CHECK(m.Apply(go_enter, t) == kOvShifter && s.p.x == ShifterSettings{}.p.x && s.scale == 1.1f && !s.reverse_right);
     // 26.12: „само воланът“: лостът остава на мястото си в стаята; „целият кокпит“: спрямо волана
     m.tab = OverlayMenu::kTabWheel;
+    {  // 29.12: очилата тръгнаха завъртени с 34° и менюто показваше 37.5°: ъгълът е спрямо седалката
+      const WheelPlacement wheel_before = w;
+      const auto wheel_rows = m.Rows();
+      const size_t turn_row = std::find(wheel_rows.begin(), wheel_rows.end(), OvRow::kTurn) - wheel_rows.begin();
+      w.yaw_deg = 37.5f, t.turn_zero_deg = 34.0f;
+      CHECK(m.Lines(t)[turn_row].value == "-3.5\xC2\xB0");
+      w.yaw_deg = 179, t.turn_zero_deg = -179;  // през 180
+      CHECK(m.Lines(t)[turn_row].value == "2.0\xC2\xB0");
+      w = wheel_before, t.turn_zero_deg = 0;
+    }
     CHECK(m.Rows()[2] == OvRow::kMoveAll && m.Lines(t)[2].value == "The whole cockpit");
     s.yaw_deg = 10;
     t.placed = true;

@@ -19,6 +19,8 @@ from .wheel_mesh import Mesh, write_obj
 SECTION = "shifter"
 REVERSE = ("right", "left")     # долу вдясно (до 6-та) / горе вляво (до 1-ва)
 GEAR_REVERSE = 7                # в ShmBlock.gear: 0 = никоя, 1..6, 7 = задна
+GEAR_NONE = 8                   # няма избран или свързан лост: моделът стои прав
+GEAR_NAMES = ("1st", "2nd", "3rd", "4th", "5th", "6th", "Reverse")
 
 
 @dataclass
@@ -30,12 +32,14 @@ class ShifterPlace:
     pitch_deg: float = 0.0
     scale: float = 1.0
     reverse: str = "right"
-    travel_mm: float = 18.0
+    travel_mm: float = 18.0     # при плочата: от средата до предавката
+    gate_mm: float = 16.3       # между два канала
 
 
 def format_place(p: ShifterPlace) -> str:
     return ini_text(SECTION, f"position {p.x:.5f} {p.y:.5f} {p.z:.5f}\nyaw {p.yaw_deg:.3f}\npitch {p.pitch_deg:.3f}\n"
-                             f"scale {p.scale:.4f}\nreverse {p.reverse}\ntravel_mm {p.travel_mm:.1f}\n")
+                             f"scale {p.scale:.4f}\nreverse {p.reverse}\ntravel_mm {p.travel_mm:.1f}\n"
+                             f"gate_mm {p.gate_mm:.1f}\n")
 
 
 def parse_place(text: str) -> ShifterPlace:
@@ -58,7 +62,8 @@ def parse_place(text: str) -> ShifterPlace:
     return p
 
 
-_LIMITS = {"yaw": (-180.0, 180.0), "pitch": (-90.0, 90.0), "scale": (0.5, 2.0), "travel_mm": (0.0, 50.0)}
+_LIMITS = {"yaw": (-180.0, 180.0), "pitch": (-90.0, 90.0), "scale": (0.5, 2.0), "travel_mm": (0.0, 50.0),
+           "gate_mm": (0.0, 40.0)}
 
 
 def _number(text: str) -> float:
@@ -111,36 +116,58 @@ def size_from_dict(d) -> ShifterSize:
 
 
 class Finder:
-    """29.12 (потребителят: „шифтъра не си сменя пръчката“: не беше избрал устройството): кое устройство и кои бутони са
-    лостът. Човекът слага на 1-ва и задържа, после на задна; брои се бутон, натиснат след началото и задържан."""
+    """29.12: кое устройство и кои бутони са лостът. Човекът включва предавките една по една и задържа; брои се един
+    нов бутон, задържан HOLD_S. Редът на бутоните няма значение (на лоста на потребителя са на обратно).
+    device >= 0: само на този лост; предавката може вече да е включена."""
     HOLD_S = 0.5
 
-    def __init__(self, buttons: dict[int, int]):
+    def __init__(self, buttons: dict[int, int], gears=range(1, 8), device: int = -1):
         self._base, self._seen = dict(buttons), None
-        self.device, self.first, self.reverse = -1, 0, 0
+        self.todo, self.device = list(gears), device
+        self.found: dict[int, int] = {}         # предавка -> бутон
+        if device >= 0:
+            self._base[device] = 0
 
     @property
-    def done(self) -> bool:
-        return self.reverse > 0
+    def gear(self) -> int:
+        """Коя се чака; 0 = готово."""
+        return self.todo[0] if self.todo else 0
+
+    def skip(self) -> None:
+        """Няма такава предавка (лост с 4 или 5)."""
+        if self.todo:
+            self.found[self.todo.pop(0)] = 0
+            self._seen = None
 
     def feed(self, now: float, buttons: dict[int, int]) -> bool:
-        """True = намери следващото (1-ва, после задна)."""
+        """True = намери бутона на чаканата предавка."""
         for d, bits in buttons.items():
             self._base[d] = self._base.get(d, 0) & bits     # пуснатото вече може да се брои
         new = [(d, b + 1) for d, bits in buttons.items() for b in range(32)
-               if (bits & ~self._base[d]) >> b & 1 and (self.device < 0 or d == self.device) and b + 1 != self.first]
-        found = new[0] if len(new) == 1 else None
-        if found is None or self._seen is None or self._seen[0] != found:
-            self._seen = (found, now) if found else None
+               if (bits & ~self._base[d]) >> b & 1 and (self.device < 0 or d == self.device)
+               and b + 1 not in self.found.values()]
+        seen = new[0] if len(new) == 1 and self.todo else None
+        if seen is None or self._seen is None or self._seen[0] != seen:
+            self._seen = (seen, now) if seen else None
             return False
-        if self.done or now - self._seen[1] < self.HOLD_S:
+        if now - self._seen[1] < self.HOLD_S:
             return False
         self._seen = None
-        if self.device < 0:
-            self.device, self.first = found
-        else:
-            self.reverse = found[1]
+        self.device = seen[0]
+        self.found[self.todo.pop(0)] = seen[1]
         return True
+
+
+def gears_from(value) -> list[int]:
+    """От studio.json: седем бутона 0..32; счупеното е по подразбиране."""
+    ok = isinstance(value, list) and len(value) == 7 and all(type(b) is int and 0 <= b <= 32 for b in value)
+    return list(value) if ok else [1, 2, 3, 4, 5, 6, 7]
+
+
+def with_found(gears: list[int], found: dict[int, int]) -> list[int]:
+    """Новите бутони; друга предавка, която е имала същия бутон, остава без."""
+    new = {b for b in found.values() if b}
+    return [found[g] if g in found else 0 if b in new else b for g, b in enumerate(gears, 1)]
 
 
 def _box(lo, hi) -> tuple[np.ndarray, np.ndarray]:
@@ -213,13 +240,13 @@ def write_models(s: ShifterSize, folder: str | Path) -> None:
         tmp.replace(folder / name)
 
 
-def gear_of(buttons: int, first: int, reverse: int) -> int:
-    """Предавката от бутоните на лоста (dwButtons): първата е на бутон first, 2..6 са следващите."""
-    for g in range(1, 7):
-        if buttons >> (first + g - 2) & 1:
+def gear_of(buttons: int, gears) -> int:
+    """Предавката от бутоните на лоста (dwButtons); gears: бутонът на 1-ва..6-та и задна, 0 = няма."""
+    for g, b in enumerate(gears_from(gears), 1):
+        if b and buttons >> (b - 1) & 1:
             return g
-    return GEAR_REVERSE if buttons >> (reverse - 1) & 1 else 0
+    return 0
 
 
 def gear_text(gear: int) -> str:
-    return "neutral" if gear == 0 else "reverse" if gear == GEAR_REVERSE else str(gear)
+    return "no shifter" if gear == GEAR_NONE else "neutral" if gear == 0 else "reverse" if gear == GEAR_REVERSE else str(gear)

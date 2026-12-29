@@ -41,7 +41,7 @@ struct ShmBlock {
   float delay_ms;
   uint64_t visible_mask;
   uint32_t actions;  // битове на действията (actions.h), чиито бутони са натиснати (Studio чете уредите)
-  uint32_t gear;     // 26.12 (беше резерв, 0): включената предавка: 0 = никоя, 1..6, 7 = задна (shifter.h)
+  uint32_t gear;     // 26.12 (беше резерв, 0): включената предавка: 0 = никоя, 1..6, 7 = задна, 8 = няма избран лост (shifter.h)
 };
 #pragma pack(pop)
 static_assert(sizeof(ShmBlock) == 48, "ShmBlock layout must match Python (48 bytes)");

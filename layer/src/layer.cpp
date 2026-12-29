@@ -260,6 +260,7 @@ struct Session {
   SpaceWatch head_watch, stage_watch;
   RecenterFollow recenter;        // воланът остава на мястото си в стаята при нулиране (FollowSpaceShift)
   uint64_t space_events_seen = 0;
+  float turn_zero = 0;             // 29.12: посоката на седалката за Turn в overlay-а (не се мени, докато се нагласява)
   bool adjust_seat = false;        // воланът е местен от overlay-а: седалката да е откъдето е нагласен
   ResetSteps reset_steps;
   CtrlLatch ctrl;
@@ -598,6 +599,7 @@ void Recenter(Session& s, const Pose& head, const char* why) {
   s.seat = now_seat;
   s.seat_valid = true;
   SaveSeat(s);
+  s.turn_zero = now_seat.yaw_deg;
   s.perf_seat = now_seat;  // и панелът с производителността, ако е в кокпита
   s.perf_seat_valid = true;
 }
@@ -1197,6 +1199,7 @@ OverlayTarget OverlayTargetOf(Session& s) {
   t.panel = &s.panel;
   t.perf = &s.perf;
   t.has_saved = s.has_saved_pose;
+  t.turn_zero_deg = s.turn_zero;
   t.fov_edit = &s.fov_edit;
   t.fov_running = &g_crop;
   t.fov_file = &s.fov_file;
@@ -1267,6 +1270,7 @@ void HandleHotkeys(Session& s, double now) {
   }
   if (pressed(kActOverlay)) {
     s.overlay.Toggle();
+    s.turn_zero = s.seat_valid ? s.seat.yaw_deg : 0;
     s.overlay_key_at = NowSeconds();
     if (s.overlay.open) s.ctrl.Opened(NowSeconds());
     Log("overlay %s%s", s.overlay.open ? "open" : "closed", s.overlay.open && s.ctrl.latched ? " (with Ctrl held)" : "");
@@ -1343,9 +1347,9 @@ void HandleHotkeys(Session& s, double now) {
       }
       if (ch & kOvShifter) {
         SaveObjectPlace("shifter.ini", FormatShifter(s.shifter), &s.shifter_stamp);
-        Log("shifter: (%.3f, %.3f, %.3f) from the wheel, turn %.1f, tilt %.1f, size %.3f, travel %.1f mm", s.shifter.p.x,
+        Log("shifter: (%.3f, %.3f, %.3f) from the wheel, turn %.1f, tilt %.1f, size %.3f, travel %.1f / %.1f mm", s.shifter.p.x,
             s.shifter.p.y, s.shifter.p.z, s.shifter.yaw_deg, s.shifter.pitch_deg, s.shifter.scale,
-            s.shifter.travel_m * 1000.0f);
+            s.shifter.travel_m * 1000.0f, s.shifter.gate_m * 1000.0f);
       }
       if (ch & kOvButtonBox) {
         SaveObjectPlace("button_box.ini", FormatButtonBox(s.button_box), &s.button_box_stamp);
@@ -1378,6 +1382,7 @@ void HandleHotkeys(Session& s, double now) {
         } else if (ReadSavedPose(&saved)) {
           SeatFrame saved_seat;  // записаното е спрямо седалката тогава: при сегашната (след рецентриране, нулиране)
           s.wheel = s.seat_valid && ReadSavedSeat(&saved_seat) ? RecenterPlacement(saved_seat, s.seat, saved) : saved;
+          if (s.seat_valid) s.turn_zero = s.seat.yaw_deg;
           s.placed = true;
           s.probe = true;
           SavePlacement(s);
@@ -1580,6 +1585,7 @@ bool RenderLayer(Session& s, XrTime time, bool wheel_on, bool hands_on, const Xr
     SavePlacement(s);
     s.seat = SeatFromHead(head);  // наместен от мястото за каране: това е и седалката
     s.seat_valid = true;
+    s.turn_zero = s.seat.yaw_deg;
     s.perf_seat = s.seat;
     s.perf_seat_valid = true;
     SaveSeat(s);
@@ -1675,7 +1681,8 @@ bool RenderLayer(Session& s, XrTime time, bool wheel_on, bool hands_on, const Xr
     any_object |= object_on[o];
   };
   if (s.shifter_on && s.placed) {
-    const int gear = s.angle.Gear(angle_now);
+    int gear = s.angle.Gear(angle_now);
+    if (gear == kGearNone) gear = s.last_gear = kGearNeutral;  // не остава наклонен към последната
     if (gear != s.gear) {
       s.gear = gear;
       if (gear) s.last_gear = gear;
@@ -1896,6 +1903,7 @@ void FollowSpaceShift(Session& s, const Pose& shift) {
   SavePlacement(s);
   if (s.seat_valid) {  // седалката е място в стаята, както воланът
     s.seat = ShiftSeat(shift, s.seat);
+    s.turn_zero = s.seat.yaw_deg;
     SaveSeat(s);
   }
   if (s.perf_seat_valid) s.perf_seat = ShiftSeat(shift, s.perf_seat);

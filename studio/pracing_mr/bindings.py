@@ -116,6 +116,6 @@ def actions_mask(buttons: dict[str, ButtonBinding], pressed: dict[int, int], dev
         if not b or not 1 <= b.button <= 32:
             continue
         dev = find_device(devices, b.device, b.device_id)
-        if dev is not None and (pressed.get(dev.id, 0) >> (b.button - 1)) & 1:
+        if dev is not None and dev.name == b.device and (pressed.get(dev.id, 0) >> (b.button - 1)) & 1:
             mask |= 1 << i
     return mask
