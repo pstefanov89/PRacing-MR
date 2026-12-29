@@ -1784,19 +1784,25 @@ def test_small_performance_panel_says_who_limits_in_its_color(tmp_path):
 def test_performance_numbers_in_the_log(tmp_path):
     # Редът „performance:“ на 900 кадъра: играта на стенда работи 6 ms на кадър при 90 Hz. На натоварена машина (CI)
     # кадри може да се изпуснат: проверява се смисълът, не точните fps.
-    data = _perf_ini(tmp_path, "on = 1\n")
-    h = Harness(tmp_path)
-    h.cmd("appviews")
-    _frames(h, 905, cpu_ms=6, gpu=1)
-    assert h.quit() == 0
-    assert re.search(r"encoder -?\d+ %", (data / "layer.log").read_text(encoding="utf-8"))
-    line = next(x for x in (data / "layer.log").read_text(encoding="utf-8").splitlines() if "performance: 0" not in x
-                and "fps, 1% low" in x)
-    v = [float(x) for x in re.search(r"performance: ([\d.]+) fps, 1% low ([\d.]+), (\d+) Hz.*CPU ([\d.]+) ms \(([\d.]+) until the frame is sent\), "
-                                     r"GPU ([\d.]+) ms", line).groups()]
-    fps, low, hz, cpu, sent, gpu = v
-    assert hz == 90 and 20 < low <= fps <= 91
-    assert 5.9 <= cpu < 11 and 0 < sent <= cpu + 0.1 and 0 < gpu < 50
+    # 29.12: в GitHub излязоха 11.1 ms CPU при граница 11 (същият код мина в другите три пускания). Границата остава,
+    # защото 11.1 дава и грешка, която брои чакането за кадъра; но тя греши всеки път, а машината не: до три опита.
+    for attempt in range(3):
+        home = tmp_path / str(attempt)
+        data = _perf_ini(home, "on = 1\n")
+        h = Harness(home)
+        h.cmd("appviews")
+        _frames(h, 905, cpu_ms=6, gpu=1)
+        assert h.quit() == 0
+        log = (data / "layer.log").read_text(encoding="utf-8")
+        assert re.search(r"encoder -?\d+ %", log)
+        line = next(x for x in log.splitlines() if "performance: 0" not in x and "fps, 1% low" in x)
+        v = [float(x) for x in re.search(r"performance: ([\d.]+) fps, 1% low ([\d.]+), (\d+) Hz.*CPU ([\d.]+) ms \(([\d.]+) until the frame is sent\), "
+                                         r"GPU ([\d.]+) ms", line).groups()]
+        fps, low, hz, cpu, sent, gpu = v
+        assert hz == 90 and low <= fps <= 91 and 5.9 <= cpu and 0 < sent <= cpu + 0.1 and gpu > 0
+        if low > 20 and cpu < 11 and gpu < 50:
+            return
+    pytest.fail(f"three runs in a row were too slow: {line}")
 
 
 def test_performance_panel_key_overlay_place_and_recenter(setup):
