@@ -260,7 +260,8 @@ struct Session {
   SpaceWatch head_watch, stage_watch;
   RecenterFollow recenter;        // воланът остава на мястото си в стаята при нулиране (FollowSpaceShift)
   uint64_t space_events_seen = 0;
-  bool recenter_force = false;     // от overlay-а: по главата, и да е при седалката (StillInSeat)
+  bool adjust_seat = false;        // воланът е местен от overlay-а: седалката да е откъдето е нагласен
+  ResetSteps reset_steps;
   CtrlLatch ctrl;
   double recenter_at = -1;         // Recenter след нулиране от очилата (layer.ini recenter_headset); -1 = няма
   double first_image_at = -1;     // първата картина от играта (NowSeconds), вж. kSpaceSettle
@@ -476,15 +477,8 @@ bool LocateHead(Session& s, XrTime time, Pose* out) {
 
 // 10.12: рецентриране (действие Recenter или събитие от очилата): воланът отива при новата седалка на същото място
 // спрямо нея, на което е бил спрямо старата; новата седалка се запомня. Без стара седалка само се запомня.
-void Recenter(Session& s, const Pose& head, const char* why, bool force) {
+void Recenter(Session& s, const Pose& head, const char* why) {
   SeatFrame now_seat = SeatFromHead(head);
-  if (!force && s.seat_valid && s.placed && StillInSeat(s.seat, now_seat)) {
-    Log("recenter (%s): you are in the seat, the wheel stays (head %.0f mm, %.1f deg from it)", why,
-        hand_detail::Length(Sub(now_seat.p, s.seat.p)) * 1000, std::remainder(now_seat.yaw_deg - s.seat.yaw_deg, 360.0f));
-    s.perf_seat = now_seat;  // панелът върви с кокпита на играта, който същият бутон нулира
-    s.perf_seat_valid = true;
-    return;
-  }
   if (s.seat_valid && s.placed) {
     s.wheel = RecenterPlacement(s.seat, now_seat, s.wheel);
     SavePlacement(s);
@@ -1179,6 +1173,7 @@ void HandleHotkeys(Session& s, double now) {
       const unsigned ch = s.overlay.Apply(k, t);
       if (ch & kOvPose) {
         SavePlacement(s);
+        s.adjust_seat = true;
         Log("wheel pose: (%.3f, %.3f, %.3f), yaw %.1f, pitch %.1f, size %.3f", s.wheel.p.x, s.wheel.p.y,
             s.wheel.p.z, s.wheel.yaw_deg, s.wheel.pitch_deg, s.wheel.scale);
       }
@@ -1192,7 +1187,7 @@ void HandleHotkeys(Session& s, double now) {
         s.probe = true;
         Log("overlay: wheel %s, hands %s", s.visible ? "shown" : "hidden", s.hands_visible ? "shown" : "hidden");
       }
-      if (ch & kOvRecenter) s.recenter_requested = s.recenter_force = true;
+      if (ch & kOvRecenter) s.recenter_requested = true;
       if (ch & kOvPlaceFront) s.place_requested = true;
       if (ch & kOvSave) {
         std::ofstream f(DataPath("wheel_pose_saved.ini"), std::ios::binary | std::ios::trunc);
@@ -1422,10 +1417,19 @@ bool RenderLayer(Session& s, XrTime time, bool wheel_on, bool hands_on, const Xr
   if (s.recenter_requested || (s.recenter_at >= 0 && NowSeconds() >= s.recenter_at)) {
     Pose now_head;
     if (LocateHead(s, time, &now_head)) {   // без валидна глава: опит в следващия кадър
-      Recenter(s, now_head, s.recenter_requested ? "action" : "headset", s.recenter_force);
-      s.recenter_force = false;
+      Recenter(s, now_head, s.recenter_requested ? "action" : "headset");
       s.recenter_requested = false;
       s.recenter_at = -1;
+    }
+  }
+  // 29.12: нагласен е от друго място, без Save: иначе следващият Recenter го мести с разликата до старата седалка
+  if (s.adjust_seat && s.placed) {
+    Pose now_head;
+    if (LocateHead(s, time, &now_head)) {
+      s.seat = SeatForSave(s.seat, s.seat_valid, now_head);
+      s.seat_valid = true;
+      SaveSeat(s);
+      s.adjust_seat = false;
     }
   }
   if (s.save_seat_requested) {
@@ -1697,7 +1701,10 @@ void WatchSpaces(Session& s, XrTime time) {
   if (ev != s.space_events_seen) {
     s.space_events_seen = ev;
     Pose shift;
+    Pose tiny;  // small е макрос в windows.h
+    const bool stepped = s.reset_steps.OnEvent(NowSeconds(), &tiny);
     if (s.recenter.OnEvent(NowSeconds(), &shift)) FollowSpaceShift(s, shift);
+    else if (stepped) FollowSpaceShift(s, tiny);
     else Log("space reset by the runtime: waiting for the head jump");
     // 28.12: и нашият Recenter, след като скоковете минат (VD праща две събития през ~0.9 s: второто отлага или
     // повтаря; от същото място повторението не мести нищо). Не при зареждането и не без запомнена седалка.
@@ -1716,7 +1723,7 @@ void WatchSpaces(Session& s, XrTime time) {
     const bool jumped = w.Update(ToPose(loc.pose), &dp, &dr, static_cast<double>(time) * 1e-9);
     if (!jumped && &w == &s.head_watch) {
       Pose shift;
-      if (w.step && s.recenter.OnJump(NowSeconds(), LevelShift(w.expected, w.last), &shift)) FollowSpaceShift(s, shift);
+      if (w.step && s.reset_steps.OnStep(NowSeconds(), w.last, LevelShift(w.expected, w.last), &shift)) FollowSpaceShift(s, shift);
       if (w.slow && resetting && (dp > 0.02f || dr > 3.0f))
         Log("space reset during a long frame: head moved %.0f mm, %.1f deg, not followed", dp * 1000, dr);
     }

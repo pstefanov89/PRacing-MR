@@ -426,7 +426,7 @@ class OverlayMenu {
         case OvRow::kLoad:
           l = Line("Last saved position", t.has_saved ? "Load" : "Nothing saved"), l.button = t.has_saved;
           break;
-        case OvRow::kRecenter: l = Line("Bring the wheel to where I sit now", "Recenter"), l.button = true; break;
+        case OvRow::kRecenter: l = Line("Recenter (like the wheel button)", "Recenter"), l.button = true; break;
         case OvRow::kPlaceFront: l = Line("Start position (in front of me)", "Reset"), l.button = true; break;
         case OvRow::kShowHands: l = Line("Show the hands", *t.hands_visible ? "On" : "Off"); break;
         case OvRow::kHandLook: l = Line("Look", *t.hand_mode == 1 ? "Silhouette" : "Real (camera)"); break;

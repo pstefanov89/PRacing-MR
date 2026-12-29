@@ -65,15 +65,39 @@ inline SeatFrame SeatForSave(const SeatFrame& seat, bool valid, const Pose& head
   return valid && dp <= 0.10f && dr <= 10.0f ? seat : here;
 }
 
-// 29.12 (потребителят: „рецентрирам волана и той отива тотално не където е бил“): главата е още при седалката, т.е.
-// човекът си седи и пространството не се е местило. Тогава воланът е на мястото си и Recenter не го пипа: главата
-// никога не е точно на същото място (в лога 5 см и до 28° според това накъде гледа), а воланът отиваше с нея.
-// Височината е по-строга: седнал човек я мени малко, а VD сменя височината на пода с ~18 см.
-inline bool StillInSeat(const SeatFrame& seat, const SeatFrame& now) {
-  const float dx = now.p.x - seat.p.x, dz = now.p.z - seat.p.z;
-  const float turn = std::fabs(std::remainder(now.yaw_deg - seat.yaw_deg, 360.0f));
-  return std::sqrt(dx * dx + dz * dz) <= 0.30f && std::fabs(now.p.y - seat.p.y) <= 0.10f && turn <= 40.0f;
-}
+// 29.12: кой малък скок (SpaceWatch::step) е нулиране. Само по събитието не стига: в лога на iRacing при зареждане
+// обикновеното движение на главата мина за скокове и воланът се завъртя с 20°. Нулирането слага началото при главата
+// (в лога: до 1 см и 1° след него), идва до ~40 ms от събитието и е едно на събитие.
+struct ResetSteps {
+  double before_s = 0.10, after_s = 0.05;
+  double event_at = -1e9, step_at = -1e9;
+  Pose pending{};
+
+  static bool AtOrigin(const Pose& head) {
+    const SeatFrame h = SeatFromHead(head);
+    return std::sqrt(h.p.x * h.p.x + h.p.z * h.p.z) <= 0.02f && std::fabs(h.yaw_deg) <= 3.0f;
+  }
+  bool OnStep(double now, const Pose& head, const Pose& shift, Pose* apply) {
+    if (!AtOrigin(head)) return false;
+    if (now - event_at <= after_s) {
+      event_at = -1e9;
+      *apply = shift;
+      return true;
+    }
+    pending = shift;
+    step_at = now;
+    return false;
+  }
+  bool OnEvent(double now, Pose* apply) {
+    if (now - step_at <= before_s) {
+      step_at = event_at = -1e9;
+      *apply = pending;
+      return true;
+    }
+    event_at = now;
+    return false;
+  }
+};
 
 inline std::string FormatSeat(const SeatFrame& s) {
   char buf[96];

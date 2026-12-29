@@ -93,3 +93,31 @@ def test_real_winmm_does_not_crash():
     # Истинският API: на машина без волан връща празен списък, но не гърми
     devs = joystick.list_devices()
     assert isinstance(devs, list)
+
+
+def test_windows_is_asked_by_one_thread_at_a_time():
+    # 29.12: краш на Studio в dinput.dll; двигателят и прозорецът питаха за устройствата едновременно
+    import threading
+    import time
+    inside, most = [0], [0]
+
+    def call(*_):
+        inside[0] += 1
+        most[0] = max(most[0], inside[0])
+        time.sleep(0.002)
+        inside[0] -= 1
+        return 0
+
+    class Dll:
+        joyGetPosEx = joyGetDevCapsW = joyGetNumDevs = staticmethod(call)
+
+    def api():
+        a = joystick.WinMM.__new__(joystick.WinMM)      # без winmm: различни обекти, един Windows
+        a._dll = Dll
+        return a
+
+    ts = [threading.Thread(target=lambda a=api(): [(a.pos(0), a.caps(0), a.num_devs()) for _ in range(10)])
+          for _ in range(3)]
+    [t.start() for t in ts]
+    [t.join() for t in ts]
+    assert most[0] == 1

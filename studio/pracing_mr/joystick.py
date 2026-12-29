@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import ctypes
 import sys
+import threading
 from ctypes import wintypes
 from dataclasses import dataclass
 
@@ -47,7 +48,12 @@ class Device:
 
 
 class WinMM:
-    """Тънка обвивка над winmm; тестовете подават фалшив обект със същите методи."""
+    """Тънка обвивка над winmm; тестовете подават фалшив обект със същите методи.
+
+    29.12 (краш на Studio, записите от 21.12 и 29.12): паметта се разваля в dinput.dll, докато joyGetPosEx обновява
+    списъка с устройствата си. Викаха го едновременно двигателят и прозорецът; сега винаги е едно по едно."""
+
+    _one = threading.Lock()   # общ за всички обекти: списъкът на dinput е един за процеса
 
     def __init__(self):
         self._dll = ctypes.WinDLL("winmm")
@@ -55,21 +61,22 @@ class WinMM:
         self._dll.joyGetDevCapsW.argtypes = [ctypes.c_size_t, ctypes.POINTER(JOYCAPSW), wintypes.UINT]
 
     def num_devs(self) -> int:
-        return int(self._dll.joyGetNumDevs())
+        with self._one:
+            return int(self._dll.joyGetNumDevs())
 
     def caps(self, joy_id: int) -> JOYCAPSW | None:
         c = JOYCAPSW()
-        if self._dll.joyGetDevCapsW(joy_id, ctypes.byref(c), ctypes.sizeof(c)) != JOYERR_NOERROR:
-            return None
-        return c
+        with self._one:
+            r = self._dll.joyGetDevCapsW(joy_id, ctypes.byref(c), ctypes.sizeof(c))
+        return c if r == JOYERR_NOERROR else None
 
     def pos(self, joy_id: int) -> JOYINFOEX | None:
         info = JOYINFOEX()
         info.dwSize = ctypes.sizeof(info)
         info.dwFlags = JOY_RETURNALL
-        if self._dll.joyGetPosEx(joy_id, ctypes.byref(info)) != JOYERR_NOERROR:
-            return None
-        return info
+        with self._one:
+            r = self._dll.joyGetPosEx(joy_id, ctypes.byref(info))
+        return info if r == JOYERR_NOERROR else None
 
     def oem_name(self, vid: int, pid: int) -> str | None:
         import winreg

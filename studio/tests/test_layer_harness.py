@@ -1457,41 +1457,47 @@ def test_small_reset_is_followed_too(setup):
     h.sleep(SETTLE_MS)
     for _ in range(4):
         h.frame([])
-    h.cmd("recenter 0.03 0 0 10 0")
+    c, s_ = math.cos(math.radians(10)), math.sin(math.radians(10))
+    h.cmd("recenter -0.03 0 0 -20 0")             # главата на стенда е на 30°: остава на 3 см и 10° от началото
+    h.frame([])
+    h.sleep(1100)                                # и не се брои към събитието
+    for _ in range(4):
+        h.frame([])
+    h.cmd(f"recenter {0.03 * c} 0 {0.03 * s_} -10 0")   # нулирането: началото пак е при главата
     h.frame([])
     h.cmd("spaceevent")
     h.frame([])
     assert h.quit() == 0
     p = placement.load(data / "wheel_pose.ini")
-    c, s_ = math.cos(math.radians(10)), math.sin(math.radians(10))
-    assert (p.x, p.y, p.z, p.yaw_deg) == pytest.approx((Z * s_ + 0.03, 1.2, Z * c, 10.0), abs=2e-3)
+    assert (p.x, p.y, p.z, p.yaw_deg) == pytest.approx((-Z * s_ + 0.03 * c, 1.2, Z * c + 0.03 * s_, -10.0), abs=2e-3)
 
 
-def test_recenter_in_the_seat_leaves_the_wheel(setup):
-    # 29.12 (потребителят: „рецентрирам и воланът отива тотално не където е бил“): главата е на 5 см и 20° от
-    # седалката, без нулиране (същият бутон рецентрира играта). Воланът не мърда, а от overlay-а идва при човека.
+def test_recenter_after_adjusting_in_the_overlay_keeps_the_adjusted_place(setup):
+    # 29.12 (потребителят): бутонът мести волана винаги, както в играта („работи само за фпс панела“ не го искаше),
+    # но спрямо мястото, от което е нагласен, а не спрямо старата седалка. Без Save.
     from pracing_mr import bindings
     h, data = setup
-    bit = {n: 1 << bindings.NAMES.index(n) for n in ("overlay", "menu_down", "menu_select", "recenter")}
+    bit = {n: 1 << bindings.NAMES.index(n) for n in ("overlay", "menu_down", "menu_right", "recenter")}
     block = h.studio
     try:
         write_angle(block, 0.0, mask=1)
         h.sleep(1100)
+        _press(h, block, bit["recenter"])            # старата седалка
+        h.cmd("recenter 0.2 0 0 0 0")                # сяда другаде (на стенда: разместване без събитие)
+        h.frame([])
+        _press(h, block, bit["overlay"])
+        _press(h, block, bit["menu_down"])
+        _press(h, block, bit["menu_right"])          # Left / right: +5 мм
         _press(h, block, bit["recenter"])
+        p = placement.load(data / "wheel_pose.ini")
+        assert (p.x, p.y, p.z) == pytest.approx((0.005, 1.2, Z), abs=1e-3)      # от същото място: не мърда
         h.cmd("recenter 0.05 0 0 20 0")
         h.frame([])
         _press(h, block, bit["recenter"])
-        p = placement.load(data / "wheel_pose.ini")
-        assert (p.x, p.y, p.z, p.yaw_deg) == pytest.approx((0.0, 1.2, Z, 0.0))
-        _press(h, block, bit["overlay"])
-        for _ in range(9):
-            _press(h, block, bit["menu_down"])
-        _press(h, block, bit["menu_select"])
     finally:
         block.close()
     assert h.quit() == 0
     assert placement.load(data / "wheel_pose.ini").yaw_deg == pytest.approx(20.0, abs=0.1)
-    assert "you are in the seat, the wheel stays" in (data / "layer.log").read_text(encoding="utf-8")
 
 
 def test_broken_old_save_is_not_loaded(tmp_path):

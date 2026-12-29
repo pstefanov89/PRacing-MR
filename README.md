@@ -31,8 +31,8 @@ Download and news: **[pracinglab.com/en/pracing-mr](https://pracinglab.com/en/pr
   the real wheel. Save a position and load it again later, or start over in front of you. The panel is
   semi-transparent, can be moved, and closes by itself when you stop pressing keys. Tab **View** sets the cropped
   field of view with a live preview and the resolution the game will render; it is saved for the next game start.
-- **Recenter:** if the wheel is off, sit, press Recenter, and it comes back to where you saved it. While you sit in
-  your seat and nothing moved, it leaves the wheel alone, so it can share the button that recenters the game. When Virtual Desktop resets the view (holding the Meta
+- **Recenter:** if the wheel is off, sit, press Recenter, and it comes back to where you saved it. You can put
+  it on the same wheel button you use to recenter the game. When Virtual Desktop resets the view (holding the Meta
   button, or headset off and on), the wheel stays on the real one in your room. Or let the headset's reset recenter
   the wheel too: one checkbox in Studio (**Cockpit view → Wheel → Position**), off by default.
 - **Image and performance:** crop the game's field of view to save GPU (in Studio or in the overlay's View tab); in games with dynamic foveated rendering, move the sharp zone

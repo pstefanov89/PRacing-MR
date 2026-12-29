@@ -800,10 +800,14 @@ int main(int argc, char** argv) {
       int steps = 0;
       for (int i = 0; i < 30; ++i) steps += (go.Update(turned(i < 10 ? 0 : (i - 10) * 4.0f), &dp, &dr, 5 + i * 0.011), go.step);
       CHECK(steps == 1);
-      // човекът си седи (5 см, 28°: както в лога) / пространството се е местило (18 см височина; 60°)
-      const SeatFrame seat0{{0, 1.03f, 0}, 175};
-      CHECK(StillInSeat(seat0, {{0.05f, 1.05f, 0}, -157}) && !StillInSeat(seat0, {{0, 1.21f, 0}, 175}));
-      CHECK(!StillInSeat(seat0, {{0, 1.03f, 0}, 115}) && !StillInSeat(seat0, {{0.4f, 1.03f, 0}, 175}));
+      // малък скок е нулиране само до събитието, веднъж, и ако след него главата е в началото
+      ResetSteps rs;
+      Pose ap, o{{0, 0, 0, 1}, {0.004f, 1.2f, 0.006f}}, away{{0, 0, 0, 1}, {0.06f, 1.2f, 0}};
+      const Pose sh{QuatAxisAngle({0, 1, 0}, 8 * kDegToRad), {0.03f, 0, 0}};
+      CHECK(!rs.OnStep(10.00, o, sh, &ap) && rs.OnEvent(10.036, &ap) && std::fabs(ap.p.x - 0.03f) < 1e-6);
+      CHECK(!rs.OnStep(10.06, o, sh, &ap) && !rs.OnStep(10.09, o, sh, &ap));   // движението на главата след него: не
+      CHECK(!rs.OnEvent(12.0, &ap) && !rs.OnStep(12.01, away, sh, &ap) && rs.OnStep(12.02, o, sh, &ap));
+      CHECK(!rs.OnEvent(14.0, &ap) && !rs.OnStep(14.3, o, sh, &ap));           // далеч от събитието
       // Ctrl+F9 и Windows казва, че Ctrl е пуснат: брои се за натиснат до следващото му натискане
       CtrlLatch cl;
       cl.Update(1.0, true), cl.Update(1.1, false), cl.Opened(1.2);
