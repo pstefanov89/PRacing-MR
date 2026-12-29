@@ -1317,7 +1317,7 @@ int main(int argc, char** argv) {
     OverlayKeys go_left, go_right, go_down, go_enter;
     go_left.left = go_right.right = go_down.down = go_enter.select = true;
     m.Apply(go_left, t);
-    CHECK(m.tab == OverlayMenu::kTabPanel);
+    CHECK(m.tab == OverlayMenu::kTabStatsList);  // 29.12: след сливането с панела с производителността той е последният
     m.Apply(go_right, t);
     m.SetObjects(true, false);
     t.shifter = &s, t.shifter_visible = &shifter_vis;
@@ -1363,18 +1363,19 @@ int main(int argc, char** argv) {
 
     // 27.12: бутон боксът: свой файл (същите байтове като Python, test_buttonbox.py) и свой таб; лостът не се пипа
     ButtonBoxPlace bx;
-    CHECK(FormatButtonBox(bx) == "[button_box]\nposition = -0.34000 -0.06000 0.00000\nyaw = 0.000\npitch = 0.000\nscale = 1.0000\n");
+    CHECK(FormatButtonBox(bx) == "[button_box]\nposition = -0.34000 -0.06000 0.00000\nyaw = 0.000\npitch = 0.000\nscale = 1.0000\n"
+                                 "stretch = 1.0000 1.0000 1.0000\nresizable = 0\nbehind = 0\n");
     CHECK(ParseButtonBox("[button_box]\nyaw = 5\nnew_key = a b\nscale = 9\n", &bx) && bx.yaw_deg == 5 && bx.scale == 2.0f && bx.p.x == -0.34f);
-    for (const char* broken : {"", "[button_box]\nposition = 1 2\n", "[button_box]\nyaw = nan\n", "[shifter]\nyaw = 1\n"})
+    for (const char* broken : {"", "[button_box]\nposition = 1 2\n", "[button_box]\nyaw = nan\n", "[button_box]\nstretch = 1 2\n", "[button_box]\nbehind = 2\n", "[shifter]\nyaw = 1\n"})
       CHECK(!ParseButtonBox(broken, &bx) && bx.yaw_deg == 5);
     bx = ButtonBoxPlace{};
     bool box_vis = true;
     t.shifter = nullptr, t.button_box = &bx, t.button_box_visible = &box_vis;
     m.SetObjects(false, true);  // само бокс, без лост: табът му е след Panel
-    CHECK(m.Tabs().size() == 5 && m.Rows()[2] == OvRow::kMoveAll);
+    CHECK(m.Tabs().size() == 7 && m.Rows()[2] == OvRow::kMoveAll);
     m.row = 0;
     m.Apply(go_left, t);
-    CHECK(m.tab == OverlayMenu::kTabButtonBox && m.Lines(t)[0].label == "Button box" && m.Rows().size() == 9);
+    CHECK(m.tab == OverlayMenu::kTabButtonBox && m.Lines(t)[0].label == "Button box" && m.Rows().size() == 10);  // + закриването от играта
     CHECK(m.Lines(t)[1].label == "Show the button box");
     m.row = 1;
     CHECK(m.Apply(go_enter, t) == kOvShown && !box_vis);
@@ -1382,7 +1383,30 @@ int main(int argc, char** argv) {
     CHECK(m.Apply(go_right, t) == kOvButtonBox);
     NEAR(bx.p.x, -0.335f, 1e-6);
     m.row = 8;
-    CHECK(m.Apply(go_enter, t) == kOvButtonBox && bx.p.x == -0.34f);
+    CHECK(m.Rows()[8] == OvRow::kBoxBehind && m.Lines(t)[8].value == "Off");
+    CHECK(m.Apply(go_enter, t) == kOvButtonBox && bx.behind && m.Lines(t)[8].value == "On");
+    t.game_depth = 0;
+    CHECK(m.Lines(t)[8].value == "Not in this game");
+    m.row = 9;
+    CHECK(m.Apply(go_enter, t) == kOvButtonBox && bx.p.x == -0.34f && bx.behind);
+    // 29.12 (потребителят): габаритите на простата кутия: по 5 мм, каквито се виждат; другите две не мърдат
+    m.box_resizable = true;
+    t.button_box_size = {0.150f, 0.120f, 0.060f};
+    CHECK(m.Rows().size() == 12 && m.Rows()[7] == OvRow::kBoxWidth && m.Rows()[9] == OvRow::kBoxDepth);
+    CHECK(m.Lines(t)[7].value == "150.0 mm" && m.Lines(t)[8].value == "120.0 mm" && m.Lines(t)[9].value == "60.0 mm");
+    m.row = 7;
+    CHECK(m.Apply(go_right, t) == kOvButtonBox && m.Apply(go_right, t) == kOvButtonBox);
+    m.row = 9;
+    CHECK(m.Apply(go_left, t) == kOvButtonBox);
+    CHECK(m.Lines(t)[7].value == "160.0 mm" && m.Lines(t)[8].value == "120.0 mm" && m.Lines(t)[9].value == "55.0 mm");
+    bx.scale = 0.5f;  // мащабът отпреди: пак се мести с 5 мм от това, което се вижда
+    m.row = 8;
+    CHECK(m.Lines(t)[8].value == "60.0 mm" && m.Apply(go_right, t) == kOvButtonBox && m.Lines(t)[8].value == "65.0 mm");
+    for (int i = 0; i < 100; ++i) m.Apply(go_left, t);
+    CHECK(m.Lines(t)[8].value == "10.0 mm");  // не изчезва: най-малко 1 cm
+    ButtonBoxPlace same;
+    CHECK(ParseButtonBox(FormatButtonBox(bx), &same) && FormatButtonBox(same) == FormatButtonBox(bx) && same.behind);
+    m.box_resizable = false;
     // с двата предмета „само воланът“ оставя и двата в стаята
     t.shifter = &s;
     m.SetObjects(true, true);

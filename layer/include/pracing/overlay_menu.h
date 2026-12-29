@@ -195,6 +195,10 @@ class OverlayMenu {
     if (has_button_box) t.push_back(kTabButtonBox);
     return t;
   }
+  void SetBoxResizable(bool on) {
+    box_resizable = on;
+    row = (std::min)(row, static_cast<int>(Rows().size()) - 1);  // Studio е сменило модела, докато табът е отворен
+  }
   void SetObjects(bool shifter, bool button_box) {
     has_shifter = shifter, has_button_box = button_box;
     if ((!shifter && tab == kTabShifter) || (!button_box && tab == kTabButtonBox)) tab = kTabWheel, row = 1;
@@ -231,7 +235,10 @@ class OverlayMenu {
       std::vector<OvRow> r = {OvRow::kTabs,       OvRow::kShowObject, OvRow::kObjectSide,  OvRow::kObjectHeight, OvRow::kObjectDistance,
                               OvRow::kObjectTilt, OvRow::kObjectTurn, OvRow::kObjectScale, OvRow::kObjectReset};
       if (tab == kTabShifter) r.insert(r.end() - 1, OvRow::kShifterTravel);
-      else if (box_resizable) r.insert(r.end() - 1, {OvRow::kBoxWidth, OvRow::kBoxHeight, OvRow::kBoxDepth});
+      else if (box_resizable) {  // габаритите вместо общия размер
+        r.erase(std::find(r.begin(), r.end(), OvRow::kObjectScale));
+        r.insert(r.end() - 1, {OvRow::kBoxWidth, OvRow::kBoxHeight, OvRow::kBoxDepth});
+      }
       if (tab == kTabButtonBox) r.insert(r.end() - 1, OvRow::kBoxBehind);
       return r;
     }

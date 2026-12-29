@@ -110,6 +110,39 @@ def size_from_dict(d) -> ShifterSize:
     return s
 
 
+class Finder:
+    """29.12 (потребителят: „шифтъра не си сменя пръчката“: не беше избрал устройството): кое устройство и кои бутони са
+    лостът. Човекът слага на 1-ва и задържа, после на задна; брои се бутон, натиснат след началото и задържан."""
+    HOLD_S = 0.5
+
+    def __init__(self, buttons: dict[int, int]):
+        self._base, self._seen = dict(buttons), None
+        self.device, self.first, self.reverse = -1, 0, 0
+
+    @property
+    def done(self) -> bool:
+        return self.reverse > 0
+
+    def feed(self, now: float, buttons: dict[int, int]) -> bool:
+        """True = намери следващото (1-ва, после задна)."""
+        for d, bits in buttons.items():
+            self._base[d] = self._base.get(d, 0) & bits     # пуснатото вече може да се брои
+        new = [(d, b + 1) for d, bits in buttons.items() for b in range(32)
+               if (bits & ~self._base[d]) >> b & 1 and (self.device < 0 or d == self.device) and b + 1 != self.first]
+        found = new[0] if len(new) == 1 else None
+        if found is None or self._seen is None or self._seen[0] != found:
+            self._seen = (found, now) if found else None
+            return False
+        if self.done or now - self._seen[1] < self.HOLD_S:
+            return False
+        self._seen = None
+        if self.device < 0:
+            self.device, self.first = found
+        else:
+            self.reverse = found[1]
+        return True
+
+
 def _box(lo, hi) -> tuple[np.ndarray, np.ndarray]:
     v = np.array([[(lo, hi)[i >> a & 1][a] for a in range(3)] for i in range(8)], float)
     f = np.array([[0, 2, 3], [0, 3, 1], [4, 5, 7], [4, 7, 6], [0, 1, 5], [0, 5, 4], [2, 6, 7], [2, 7, 3],

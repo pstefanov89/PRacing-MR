@@ -274,6 +274,8 @@ class LibraryDialog(QDialog):
             return "In the game"
         if self.lib.is_preview(mid):
             return "Preview, not saved"
+        if self.entries[mid].ready:
+            return "Comes with Studio"
         if mid in self.lib.own:
             return "Before the one in the game"
         return "On this PC" if mid in self.local else "Not downloaded"
@@ -286,13 +288,13 @@ class LibraryDialog(QDialog):
         self.list.clear()
         # 27.12 (потребителят): „ще има повече от един за марка и модел“: най-новият първи; редът казва размер и автор
         newest = sorted(self.entries.values(), key=lambda e: e.date, reverse=True)
-        for e in sorted(newest, key=lambda e: (e.id not in self.local, e.title.lower())):
+        for e in sorted(newest, key=lambda e: (e.id not in self.local, not e.ready, e.title.lower())):
             hay = f"{e.brand} {e.title} {e.description} {e.author} {self.note(e.id)}".lower()
             if (brand and e.brand != brand) or not all(w in hay for w in words) or \
                     (self.only_local.isChecked() and e.id not in self.local):
                 continue
             note = self.note(e.id).split("\n")[0]
-            which = "" if e.mine else f"{e.size_mm:.0f} mm" + (f" \u00b7 by {e.author}" if e.author else "")
+            which = "" if e.mine or e.ready else f"{e.size_mm:.0f} mm" + (f" \u00b7 by {e.author}" if e.author else "")
             it = QListWidgetItem("\n".join(x for x in (e.title, which, self.state(e.id), note[:39] + "\u2026" if len(note) > 40
                                                        else note) if x))
             it.setData(Qt.UserRole, e.id)
@@ -397,10 +399,11 @@ class LibraryDialog(QDialog):
         self.main_button.setEnabled(not self._busy and not (local and e.id == self.shown))
         self.share_button.setVisible(e.mine)           # само моите: чуждите вече са споделени
         self.export_button.setVisible(e.id in self.local)
-        self.edit_button.setVisible(e.id in self.local)
-        self.remove_button.setVisible(e.id in self.local)
+        self.edit_button.setVisible(e.id in self.local and not e.ready)
+        self.remove_button.setVisible(e.id in self.local and not e.ready)
         self.remove_button.setEnabled(not self._busy and e.id != self.current)
-        self.remove_button.setToolTip("It is in the game. Load another model and save it first." if e.id == self.current
+        self.remove_button.setToolTip("It is in the game. Load another model" + (" and save it" if self.lib.kind is ml.WHEEL else "") +
+                                      " first." if e.id == self.current
                                       else "")
 
     def on_main(self) -> None:
@@ -425,7 +428,7 @@ class LibraryDialog(QDialog):
     def on_file(self, path: str | None = None) -> None:
         if path is None:
             exts = " ".join("*" + e for e in EXTENSIONS)
-            path, _ = QFileDialog.getOpenFileName(self, "3D model of the wheel", "", f"3D models ({exts})")
+            path, _ = QFileDialog.getOpenFileName(self, f"3D model of the {self.lib.kind.noun}", "", f"3D models ({exts})")
         if path:
             self.accept()
             self.file_requested.emit(path)
@@ -436,7 +439,7 @@ class LibraryDialog(QDialog):
         if e is None:
             return False
         if path is None:
-            name = "".join(c if c.isalnum() or c in " -_.," else "_" for c in e.title).strip(" .") or "wheel"
+            name = "".join(c if c.isalnum() or c in " -_.," else "_" for c in e.title).strip(" .") or self.lib.kind.name
             path, _ = QFileDialog.getSaveFileName(self, "Export the model", f"{name}.obj",
                                                   "OBJ (*.obj);;STL (*.stl);;PLY (*.ply);;GLB (*.glb)")
             if not path:
@@ -463,7 +466,8 @@ class LibraryDialog(QDialog):
         self.current = self.current if self.current != e.id or error else ""   # сменен е: в играта е старият
         self.reload()
         self.status.setText(f"Not downloaded: {error}." if error
-                            else f"{e.title} is on this PC. Load shows it in the preview.")
+                            else f"{e.title} is on this PC. Load " + ("shows it in the preview." if self.lib.kind is ml.WHEEL
+                                                                                  else "puts it in the game."))
 
     def on_remove(self) -> None:
         e = self.local.get(self.selected_id())
@@ -512,16 +516,16 @@ class LibraryDialog(QDialog):
         self.reload()
 
     def ask(self, e: ml.Entry, label: dict) -> dict | None:
-        d = EditDialog(self, e, label)
+        d = EditDialog(self, e, label, self.lib.kind.brands)
         return d.values() if d.exec() == QDialog.Accepted else None
 
     def confirm(self, text: str) -> bool:
         return QMessageBox.question(self, "Delete the model", text) == QMessageBox.Yes
 
 
-def brand_box(text: str = "") -> QComboBox:
+def brand_box(text: str = "", brands: tuple = ml.BRANDS) -> QComboBox:
     b = QComboBox(editable=True)
-    b.addItems(ml.BRANDS)
+    b.addItems(brands)
     b.setCurrentIndex(-1)
     b.lineEdit().setPlaceholderText("Brand")
     b.lineEdit().setMaxLength(ml.LIMITS["brand"])
@@ -532,7 +536,7 @@ def brand_box(text: str = "") -> QComboBox:
 class EditDialog(QDialog):
     """27.12 (потребителят): марка, модел и бележка на моя модел; на чуждия само бележката (другото е от автора)."""
 
-    def __init__(self, parent, e: ml.Entry, label: dict):
+    def __init__(self, parent, e: ml.Entry, label: dict, brands: tuple = ml.BRANDS):
         super().__init__(parent)
         self.setWindowTitle("Edit the model")
         self.setMinimumWidth(440)
@@ -542,7 +546,7 @@ class EditDialog(QDialog):
         name = plain(e.title)
         name.setStyleSheet("font-weight: 600;")
         lay.addWidget(name)
-        self.brand = brand_box(label["brand"])
+        self.brand = brand_box(label["brand"], brands)
         self.model = QLineEdit(label["model"], placeholderText="Model", maxLength=ml.LIMITS["model"])
         self.note = QTextEdit()
         self.note.setAcceptRichText(False)

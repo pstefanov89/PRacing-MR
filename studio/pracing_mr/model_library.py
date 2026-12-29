@@ -88,6 +88,7 @@ class Entry:
     obj_sha256: str = ""       # на wheel.obj.gz; "" = само на този компютър (мой)
     photo_sha256: str = ""
     note: str = ""             # 27.12: от потребителя, само на този компютър (Library.set_label)
+    ready: bool = False        # 29.12: идва със Studio (Library.add_ready): само се зарежда и изнася
 
     @property
     def title(self) -> str:
@@ -95,7 +96,7 @@ class Entry:
 
     @property
     def mine(self) -> bool:
-        return not self.obj_sha256
+        return not self.obj_sha256 and not self.ready
 
 
 def clean(text, limit: int, lines: bool = False) -> str:
@@ -186,6 +187,7 @@ def _write(path: Path, data: bytes) -> None:
     os.replace(tmp, path)
 
 
+IN_GAME = "in-the-game"      # моделът в играта, когато го няма в списъка (Library.add_own)
 PREVIEW = "the-preview"     # 27.12: отворен файл, който още не е в играта (в Library.own)
 
 
@@ -223,7 +225,7 @@ class Library:
             if self.find(obj_path) or any(p.read_bytes() == data for _e, p, _f in self.own.values()):
                 return False
             mesh = wheel_mesh.read_obj(obj_path)
-            e = Entry(mid, "My wheel", clean(name, LIMITS["model"]), size_mm=front_size(mesh), triangles=len(mesh.faces),
+            e = Entry(mid, self.kind.mine, clean(name, LIMITS["model"]), size_mm=size_of(mesh, self.kind), triangles=len(mesh.faces),
                       date=dt.date.fromtimestamp(obj_path.stat().st_mtime).isoformat())
             photo = self.cache / f"own2-{hashlib.sha256(data).hexdigest()}.jpg"
             if render and not photo.exists():
@@ -237,6 +239,24 @@ class Library:
             return False
         self.own[mid] = (e, obj_path, photo if photo.exists() else None)
         return True
+
+    def add_ready(self, mid: str, mesh: wheel_mesh.Mesh, title: str, note: str = "", render=None) -> None:
+        """29.12 (потребителят: „менюто на бутон бокса е различно от това на волана“): готовите модели на Studio са в
+        същия списък. Файлът и картинката им се правят тук, в кеша."""
+        obj = self.cache / f"{mid}.obj"
+        obj.parent.mkdir(parents=True, exist_ok=True)
+        tmp = obj.with_suffix(".tmp")
+        wheel_mesh.write_obj(mesh, tmp)
+        os.replace(tmp, obj)
+        photo = self.cache / f"{mid}-{sha_of(obj)[:16]}.jpg"
+        if render and not photo.exists():
+            for old in self.cache.glob(f"{mid}-*.jpg"):      # с предишните размери
+                old.unlink(missing_ok=True)
+            jpeg = render(obj)
+            if jpeg:
+                _write(photo, jpeg)
+        e = Entry(mid, "", title, note, size_mm=size_of(mesh, self.kind), triangles=len(mesh.faces), ready=True)
+        self.own[mid] = (e, obj, photo if photo.exists() else None)
 
     def photo(self, e: Entry, online: bool = True) -> Path | None:
         """Снимката: от мрежата (кеш по SHA-256) или на моя модел. None = няма (още)."""
@@ -400,7 +420,7 @@ class Library:
         if photo:
             _write(self.folder(mid) / "photo.jpg", photo)
         _write(self.folder(mid) / "source.json", json.dumps(source).encode("utf-8"))
-        old.size_mm, old.triangles = front_size(mesh), len(mesh.faces)
+        old.size_mm, old.triangles = size_of(mesh, self.kind), len(mesh.faces)
         self._describe(old)
 
     def source(self, mid: str) -> dict | None:

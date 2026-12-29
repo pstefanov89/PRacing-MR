@@ -1819,6 +1819,79 @@ def test_button_box_linked_to_the_wheel_has_its_own_key_and_tab(setup):
     assert h.quit() == 0
 
 
+def _box_in_front(data, x=0.0, **place):
+    """Кутия 80 x 60 x 40 мм в средата на (x, 1.2, Z). При x = EYE (лявото око, то се чете): лявата и дясната ѝ половина са в двете половини на картината."""
+    from pracing_mr import buttonbox
+    data.mkdir(parents=True, exist_ok=True)
+    placement.save(placement.WheelPlacement(0.0, 1.2, Z, 0.0, 0.0), data / "wheel_pose.ini")
+    buttonbox.save(buttonbox.BoxPlace(x, 0.0, 0.0, **place), data / "button_box.ini")
+    buttonbox.write_obj(buttonbox.ready_mesh(buttonbox.BOX, buttonbox.BoxSize(80, 60, 30, 10), 0.0), data / buttonbox.PART)
+
+
+EYE = -0.032
+
+
+@pytest.mark.parametrize("near,far,sampled", [(0.1, 100, 1), (0.1, 0, 0), (0, 0.05, 1), (50, 0.02, 0)])
+def test_things_in_the_game_cover_the_button_box(tmp_path, near, far, sampled):
+    # 29.12 (потребителят): нещо от играта между него и бокса го закрива. Дълбочината на играта: обикновена, с
+    # безкрайна далечина, обърната (така рисуват новите игри); текстура за четене и такава, която се копира (sampled 0)
+    data = tmp_path / "PRacing-MR"
+    _box_in_front(data, EYE, behind=True)
+    h = Harness(tmp_path)
+    app_views(h)
+    only, block = 1 << shm.OBJ_BUTTONBOX, h.studio
+    left, right = (EYE - 0.02, 1.2, Z), (EYE + 0.02, 1.2, Z)
+
+    def look():
+        write_angle(block, 0.0, mask=only)
+        return h.frame([left, right])["colors"]
+    write_angle(block, 0.0, mask=only)
+    h.sleep(1100)
+    assert look() == [KEY, KEY]                                             # играта не дава дълбочина
+    dist = -Z
+    assert h.cmd(f"appdepth {dist - 0.1} {dist + 0.1} {near} {far} {sampled}") == "ok"
+    assert look() == [CLEAR, KEY]                                           # вляво е пред бокса, вдясно е зад него
+    assert h.cmd(f"appdepth {dist + 0.1} {dist - 0.1} {near} {far} {sampled}") == "ok"
+    assert look() == [KEY, CLEAR]
+    # предната страна на бокса е на 2 см от средата му: каквото е вътре в него, не го закрива
+    assert h.cmd(f"appdepth {dist - 0.015} {dist - 0.045} {near} {far} {sampled}") == "ok"
+    assert look() == [KEY, CLEAR]
+    _box_in_front(data, EYE, behind=False)                                       # изключено в Studio или в overlay-а
+    h.sleep(700)
+    assert look() == [KEY, KEY]
+    assert h.quit() == 0
+    log = (data / "layer.log").read_text(encoding="utf-8")
+    assert "things in the game cover the button box" in log and "cannot be read" not in log and "failed" not in log
+
+
+def test_size_of_the_simple_button_box_is_set_in_the_overlay(setup):
+    # 29.12 (потребителят): габаритите вътре от играта. Пише ги в button_box.ini, а Studio ги показва в мм
+    from pracing_mr import bindings, buttonbox
+    h, data = setup
+    _box_in_front(data, resizable=True)
+    bit = {n: 1 << bindings.NAMES.index(n) for n in bindings.NAMES}
+    only, block = 1 | 1 << shm.OBJ_BUTTONBOX, h.studio
+    beside, above = (0.055, 1.2, Z + 0.02), (0.0, 1.235, Z + 0.02)
+
+    def press(name):
+        for actions in (bit[name], 0):
+            write_angle(block, 0.0, mask=only, actions=actions)
+            h.frame([])
+    write_angle(block, 0.0, mask=1 << shm.OBJ_BUTTONBOX)
+    h.sleep(1100)
+    assert h.frame([beside, above])["colors"] == [CLEAR, CLEAR]
+    for name in ("overlay", "menu_up", "menu_left", *["menu_down"] * 7, *["menu_right"] * 8):    # Width: +40 мм
+        press(name)
+    p = buttonbox.load(data / "button_box.ini")
+    assert p.stretch == pytest.approx((1.5, 1, 1), abs=2e-3) and p.scale == 1 and p.resizable
+    got = buttonbox.in_the_game(buttonbox.BoxSize(80, 60, 30, 10, 0), p, 0)
+    assert (got.width, got.height, got.depth, got.controls) == pytest.approx((120, 60, 30, 10), abs=0.2)
+    press("overlay")
+    write_angle(block, 0.0, mask=1 << shm.OBJ_BUTTONBOX)
+    assert h.frame([beside, above])["colors"] == [KEY, CLEAR]
+    assert h.quit() == 0
+
+
 # ---------- панелът с производителността (perf.h, 24.12) ----------
 
 def _perf_ini(tmp_path, text):

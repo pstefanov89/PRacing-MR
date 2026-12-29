@@ -1249,6 +1249,7 @@ void HandleHotkeys(Session& s, double now) {
     Log("button box %s", s.button_box_visible ? "shown" : "hidden");
   }
   // табовете Shifter и Button box: само когато предметът е включен в Studio и има модел
+  s.overlay.SetBoxResizable(s.button_box.resizable);
   s.overlay.SetObjects(s.angle.ObjectVisible(now, kObjShifter) && s.renderer.HasObject(0),
                        s.angle.ObjectVisible(now, kObjButtonBox) && s.renderer.HasObject(2));
   if (pressed(kActPerfToggle)) {

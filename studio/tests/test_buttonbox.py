@@ -17,11 +17,12 @@ def _size(mesh):
 
 def test_file_is_the_same_as_the_layer_writes(tmp_path):
     # същият текст се проверява и в layer/tests/test_layer.cpp
-    text = "[button_box]\nposition = -0.34000 -0.06000 0.00000\nyaw = 0.000\npitch = 0.000\nscale = 1.0000\n"
+    text = "[button_box]\nposition = -0.34000 -0.06000 0.00000\nyaw = 0.000\npitch = 0.000\nscale = 1.0000\n" \
+           "stretch = 1.0000 1.0000 1.0000\nresizable = 0\nbehind = 0\n"
     assert bb.format_place(bb.BoxPlace()) == text and bb.parse_place(text) == bb.BoxPlace()
     got = bb.parse_place("[button_box]\nyaw = 5\nnew_key = a b\nscale = 9\n")
     assert got.yaw_deg == 5 and got.scale == 2.0 and got.x == -0.34
-    for bad in ("", "[button_box]\nposition = 1 2\n", "[button_box]\nyaw = nan\n", "[shifter]\nyaw = 1\n"):
+    for bad in ("", "[button_box]\nposition = 1 2\n", "[button_box]\nyaw = nan\n", "[button_box]\nstretch = 1 2\n", "[button_box]\nbehind = 2\n", "[shifter]\nyaw = 1\n"):
         with pytest.raises(ValueError):
             bb.parse_place(bad)
 
@@ -72,6 +73,18 @@ def test_a_file_of_the_cb1_and_a_shared_one_give_the_same_box(tmp_path):
     assert _size(other.part) == pytest.approx([194, 154, 88.5], abs=2.5) and _size(other.whole) == pytest.approx(_size(got.whole))
 
 
+def test_sizes_from_the_overlay_are_shown_in_mm():
+    s = bb.BoxSize(200, 100, 40, 20, 2)
+    assert bb.in_the_game(s, bb.BoxPlace(), 0) == s
+    for roll in (0, 90, 180):
+        p = bb.BoxPlace(scale=0.9, stretch=(1.2, 0.8, 1.5))
+        got = bb.in_the_game(s, p, roll)
+        file = bb.rolled(bb.ready_mesh(bb.BOX, s, s.margin), roll)          # каквото рисува слоят
+        seen = _size(file) * p.stretch * p.scale
+        assert _size(bb.rolled(bb.ready_mesh(bb.BOX, got, s.margin), roll)) == pytest.approx(seen, abs=0.2)
+        assert got.depth / got.controls == pytest.approx(2, abs=0.02)
+
+
 def test_library_and_sharing_have_their_own_kind(tmp_path):
     row = {"id": "a-b", "brand": "B", "model": "M", "obj_sha256": "0" * 64}
     data = {"models": [], "shifters": [], "buttonboxes": [row]}
@@ -81,6 +94,33 @@ def test_library_and_sharing_have_their_own_kind(tmp_path):
     wheel_mesh.write_obj(bb.ready_mesh(bb.CB1, bb.BoxSize(), 0.0), p)
     body = ml.share_payload(p, b"\xff\xd8\xffx", "0.21.0", "PXN", "CB1", kind=ml.BUTTONBOX)
     assert body["kind"] == "buttonbox" and body["size_mm"] == pytest.approx(184, abs=0.5)
+
+
+def test_cb1_that_this_pc_has_seen_replaces_a_box_nobody_chose(tmp_path, monkeypatch):
+    # 29.12: при потребителя боксът не беше включен, Studio сложи проста кутия и я запази като негов избор
+    pytest.importorskip("PySide6")
+    from PySide6.QtWidgets import QApplication
+    from pracing_mr.gui import MainWindow
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    app = QApplication.instance() or QApplication([])
+
+    class Seen(FakeApi):
+        def oem_name(self, vid, pid):
+            return "PXN-CB1" if (vid, pid) == (0x36E6, 0x8001) else super().oem_name(vid, pid)
+    for size, want in (({}, bb.CB1), (vars(bb.BoxSize(170)), bb.BOX)):      # с размери: избрана е от човека
+        bb.save(bb.BoxPlace(x=-0.3, scale=0.86), settings.button_box_path())
+        cfg = StudioSettings()
+        cfg.buttonbox = settings.ButtonBoxSettings(visible=True, model=bb.BOX, size=dict(size))
+        win = MainWindow(cfg, Engine(cfg, block=shm.SharedBlock(), api=Seen()), settings_path=tmp_path / "studio.json")
+        try:
+            place = bb.load(settings.button_box_path())
+            assert win.buttonbox_panel.model == want and place.x == -0.3
+            assert place.scale == (1.0 if want == bb.CB1 else 0.86)
+            if want == bb.CB1:
+                assert _size(wheel_mesh.read_obj(settings.data_dir() / bb.PART)) == pytest.approx([148, 188, 82.5], abs=0.1)
+        finally:
+            win.close()
+            app.processEvents()
 
 
 def test_button_box_in_studio(tmp_path, monkeypatch):
@@ -99,7 +139,7 @@ def test_button_box_in_studio(tmp_path, monkeypatch):
         cb1 = list(win.devices)
         cb1[0] = type(cb1[0])(**{**cb1[0].__dict__, "name": "PXN-CB1       "})
         p.fill_devices(cb1)                                         # включен CB1: моделът му е избран сам
-        assert p.model_combo.currentData() == bb.CB1 and p.size_card.isHidden() and not cfg.buttonbox.model
+        assert p.model == bb.CB1 and p.model_name.text() == "PXN CB1" and p.size_card.isHidden() and not cfg.buttonbox.model
         tile.switch.setChecked(True)
         assert cfg.buttonbox.visible and cfg.buttonbox.model == bb.CB1
         assert _size(wheel_mesh.read_obj(live)) == pytest.approx([148, 188, 82.5], abs=0.1)
@@ -114,18 +154,52 @@ def test_button_box_in_studio(tmp_path, monkeypatch):
         settings.button_box_path().write_text(bb.format_place(bb.BoxPlace(x=-0.41)), encoding="ascii")
         win.slow_tick()                                             # преместен в overlay-а
         assert "410 mm left" in p.place_label.text()
-        dlg = p.on_share()
-        assert dlg.windowTitle() == "Share your button box model" and dlg.jpeg
-        dlg.close()
-        assert _size(wheel_mesh.read_obj(settings.data_dir() / bb.WHOLE)) == pytest.approx([144, 184, 78.5], abs=0.1)
-        p.on_file(str(settings.data_dir() / bb.WHOLE))              # файл: изправен, y нагоре
+        # 29.12 (потребителят: „трябва да са еднакви“): прозорецът на волана, с готовите модели в списъка
+        dlg = p.on_library(sync=False)
+        rows = [dlg.list.item(i).text() for i in range(dlg.list.count())]
+        assert dlg.windowTitle() == "Button box models" and [r.split("\n")[0] for r in rows] == ["PXN CB1", "Simple box"]
+        assert "In the game" in rows[0] and "Comes with Studio" in rows[1]
+        for w in (dlg.share_button, dlg.edit_button, dlg.remove_button):
+            assert w.isHidden()                                     # готовите само се зареждат и изнасят
+        assert dlg.main_button.text() == "Loaded" and not dlg.main_button.isEnabled()
+        mine = tmp_path / "Mine.obj"
+        assert dlg.on_export(str(mine))                             # изправен, без ореола, в мм
+        assert _size(wheel_mesh.read_obj(mine)) / 1000 == pytest.approx([144, 184, 78.5], abs=0.1)
+        dlg.on_file(str(mine))                                      # файл: изправен, y нагоре
         p.jobs.wait()
-        assert not p.file_card.isHidden() and p.model_field.isHidden() and "cannot" not in p.model_label.text()
+        assert not p.file_card.isHidden() and "cannot" not in p.model_label.text()
+        assert p.model_name.text() == "My button box Mine"
         assert _size(wheel_mesh.read_obj(live)) == pytest.approx([188, 148, 82.5], abs=2.5)
-        p.on_simple()
-        p.model_combo.setCurrentIndex(1)
-        assert cfg.buttonbox.model == bb.BOX and not p.size_card.isHidden()
-        assert [e.brand for e in p.library().installed().values()] == ["My button box"]
+        dlg = p.on_library(sync=False)                              # моят е в списъка: име, споделяне
+        assert dlg.selected_id() == ml.IN_GAME and not dlg.share_button.isHidden() and not dlg.remove_button.isEnabled()
+        monkeypatch.setattr(dlg, "ask", lambda e, label: {"brand": "DIY", "model": "Six keys", "note": ""})
+        dlg.on_edit()
+        shared = []
+        monkeypatch.setattr(p, "on_share", lambda mid, lib: shared.append((mid, lib.installed()[mid].title)))
+        dlg.on_share()
+        monkeypatch.undo()
+        monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+        assert shared == [(ml.IN_GAME, "DIY Six keys")] and p.model_name.text() == "DIY Six keys"
+        p.file_spins["height_mm"].setValue(200)                     # други настройки на същия файл: името остава
+        p.write_timer.stop()
+        p.write_model()
+        p.jobs.wait()
+        assert p.model_name.text() == "DIY Six keys"
+        dlg = p.on_library(sync=False)
+        dlg.list.setCurrentRow(next(i for i in range(dlg.list.count()) if dlg.list.item(i).text().startswith("Simple")))
+        dlg.on_main()
+        assert cfg.buttonbox.model == bb.BOX and not p.size_card.isHidden() and p.model_name.text() == "Simple box"
+        place = bb.load(settings.button_box_path())
+        assert place.resizable and place.x == -0.41                 # габаритите вече са в overlay-а
+        bb.save(bb.BoxPlace(x=-0.41, stretch=(1.0, 1.25, 1.0), resizable=True, behind=True), settings.button_box_path())
+        win.slow_tick()                                             # сменени там: тук са в мм (настрани: по ширината)
+        assert p.size_spins["width"].value() == pytest.approx(188.5) and p.behind_check.isChecked()
+        p.size_spins["height"].setValue(100)
+        p.write_timer.stop()
+        p.write_model()                                             # сменени тук: във файла, без разтегляне
+        place = bb.load(settings.button_box_path())
+        assert place.stretch == (1, 1, 1) and place.behind and _size(wheel_mesh.read_obj(live))[:2] == pytest.approx([104, 192.5], abs=0.1)
+        assert [e.title for e in p.library().installed().values()] == ["DIY Six keys"]
         assert StudioSettings.from_dict(cfg.to_dict()).buttonbox == cfg.buttonbox
         assert StudioSettings.from_dict({"buttonbox": "?"}).buttonbox == settings.ButtonBoxSettings()
     finally:

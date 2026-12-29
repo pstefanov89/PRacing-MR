@@ -79,7 +79,7 @@ NO_POSE = "No position yet: start the game and the model is put in front of you;
 
 # (key, menu text, page title)
 # моделът в играта и предишният в списъка с модели (Library.add_own); не са id-та на папки
-IN_GAME, BEFORE, PREVIEW = "in-the-game", "before-it", model_library.PREVIEW
+IN_GAME, BEFORE, PREVIEW = model_library.IN_GAME, "before-it", model_library.PREVIEW
 PAGES = (("cockpit", "Cockpit view", "Cockpit view"), ("view", "Image & performance", "Image & performance"),
          ("perf", "Performance panel", "Performance panel"),
          ("controls", "Controls", "Controls"), ("about", "About", "About"))
