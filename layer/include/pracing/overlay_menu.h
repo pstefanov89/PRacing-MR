@@ -115,7 +115,9 @@ struct OverlayTarget {
   // 26.12: таб Shifter; го има само ако лостът е включен в Studio (nullptr = без таб)
   ShifterSettings* shifter = nullptr;
   bool* shifter_visible = nullptr;
-  RigPlace* button_box = nullptr;  // 27.12: таб Button box, по същия начин
+  ButtonBoxPlace* button_box = nullptr;  // 27.12: таб Button box, по същия начин
+  Vec3 button_box_size{};  // колко е голям моделът във файла (м, с ореола)
+  int game_depth = -1;     // дава ли играта дълбочина: -1 още не се знае, 0 не, 1 да
   bool* button_box_visible = nullptr;
   // 17.12: таб View. fov_edit = прегледът (мени се тук), fov_running = с което играта е тръгнала, fov_file = какво
   // пише в fov.ini. Резолюцията на око (ширина, височина; 0 = още не се знае) я смята слоят.
@@ -167,6 +169,7 @@ enum class OvRow {
   kFovOuter, kFovInner, kFovTop, kFovBottom, kFovResolution, kFovSave, kFovUndo,
   // предметите до волана: табът казва кой е (лостът или бутон боксът)
   kMoveAll, kShowObject, kObjectSide, kObjectHeight, kObjectDistance, kObjectTilt, kObjectTurn, kObjectScale, kObjectReset,
+  kBoxWidth, kBoxHeight, kBoxDepth, kBoxBehind,  // 29.12 (потребителят): габаритите на простата кутия; закриване от играта
   kShifterTravel,
   kPerfOn, kPerfView, kPerfFixed, kPerfSide, kPerfUp, kPerfDistance, kPerfTilt, kPerfTurn, kPerfRoll, kPerfSize, kPerfOpacity, kPerfHere, kPerfOver, kPerfReset,
   kPerfItem,  // последен: kPerfItem + i е ред i от PerfItems() (таб Stats list)
@@ -184,6 +187,7 @@ class OverlayMenu {
 
   bool open = false;
   int tab = kTabWheel;
+  bool box_resizable = false;  // проста кутия: редовете с габаритите
   bool has_shifter = false, has_button_box = false;  // 26-27.12: табовете им са последни и само ако ги има
   std::vector<int> Tabs() const {
     std::vector<int> t = {kTabWheel, kTabHands, kTabView, kTabPanel, kTabStats, kTabStatsList};
@@ -227,6 +231,8 @@ class OverlayMenu {
       std::vector<OvRow> r = {OvRow::kTabs,       OvRow::kShowObject, OvRow::kObjectSide,  OvRow::kObjectHeight, OvRow::kObjectDistance,
                               OvRow::kObjectTilt, OvRow::kObjectTurn, OvRow::kObjectScale, OvRow::kObjectReset};
       if (tab == kTabShifter) r.insert(r.end() - 1, OvRow::kShifterTravel);
+      else if (box_resizable) r.insert(r.end() - 1, {OvRow::kBoxWidth, OvRow::kBoxHeight, OvRow::kBoxDepth});
+      if (tab == kTabButtonBox) r.insert(r.end() - 1, OvRow::kBoxBehind);
       return r;
     }
     if (tab == kTabPanel)
@@ -295,7 +301,7 @@ class OverlayMenu {
       const OvRow r = Current();
       if (r == OvRow::kShowWheel || r == OvRow::kShowHands || r == OvRow::kHandLook || r == OvRow::kSave ||
           r == OvRow::kLoad || r == OvRow::kRecenter || r == OvRow::kPlaceFront || r == OvRow::kFovSave ||
-          r == OvRow::kFovUndo || r == OvRow::kShowObject || r == OvRow::kObjectReset || r == OvRow::kMoveAll ||
+          r == OvRow::kFovUndo || r == OvRow::kShowObject || r == OvRow::kObjectReset || r == OvRow::kMoveAll || r == OvRow::kBoxBehind ||
           r == OvRow::kPerfOn || r == OvRow::kPerfView || r == OvRow::kPerfFixed ||
           r == OvRow::kPerfHere || r == OvRow::kPerfOver || r == OvRow::kPerfReset || ItemOf(r) >= 0)
         dir = 1;
@@ -403,6 +409,21 @@ class OverlayMenu {
         t.shifter->travel_m += StepMargin(k.fine) * dir;
         *t.shifter = ClampShifter(*t.shifter);
         return kOvShifter;
+      case OvRow::kBoxBehind:
+        if (!t.button_box) return kOvNone;
+        t.button_box->behind = !t.button_box->behind;
+        return kOvButtonBox;
+      case OvRow::kBoxWidth:
+      case OvRow::kBoxHeight:
+      case OvRow::kBoxDepth: {  // в милиметри: стъпката е еднаква, колкото и голяма да е кутията
+        if (!t.button_box) return kOvNone;
+        const int axis = Current() == OvRow::kBoxWidth ? 0 : Current() == OvRow::kBoxHeight ? 1 : 2;
+        const float whole = BoxMeters(t, axis);
+        if (whole <= 0) return kOvNone;
+        float& v = t.button_box->stretch[axis];
+        v = std::clamp(v * (std::max)(0.01f, whole + m) / whole, kMinStretch, kMaxStretch);
+        return kOvButtonBox;
+      }
       case OvRow::kObjectSide:
       case OvRow::kObjectHeight:
       case OvRow::kObjectDistance:
@@ -411,7 +432,7 @@ class OverlayMenu {
       case OvRow::kObjectScale:
       case OvRow::kObjectReset: {
         const bool box = tab == kTabButtonBox;
-        RigPlace* place = box ? t.button_box : t.shifter;
+        RigPlace* place = box ? static_cast<RigPlace*>(t.button_box) : t.shifter;
         if (!place) return kOvNone;
         RigPlace& g = *place;
         switch (Current()) {
@@ -531,10 +552,17 @@ class OverlayMenu {
         case OvRow::kShowObject: l = Line(tab == kTabButtonBox ? "Show the button box" : "Show the shifter", ShownOf(t) && *ShownOf(t) ? "On" : "Off"); break;
         case OvRow::kObjectSide: l = Line("Left / right of the wheel", Mm(PlaceOf(t).p.x)); break;
         case OvRow::kObjectHeight: l = Line("Below / above the wheel", Mm(PlaceOf(t).p.y)); break;
-        case OvRow::kObjectDistance: l = Line("Closer / farther than the wheel", Mm(-PlaceOf(t).p.z)); break;
-        case OvRow::kObjectTilt: l = Line("Tilt", Deg(PlaceOf(t).pitch_deg)); break;
+        case OvRow::kObjectDistance: l = Line("Farther / closer than the wheel", Mm(PlaceOf(t).p.z)); break;
+        case OvRow::kObjectTilt: l = Line("Tilt", Deg(-PlaceOf(t).pitch_deg)); break;
         case OvRow::kObjectTurn: l = Line("Turn", Deg(-PlaceOf(t).yaw_deg)); break;
         case OvRow::kObjectScale: l = Line("Model size", Pct(PlaceOf(t).scale)); break;
+        case OvRow::kBoxWidth: l = Line("Width of the box", Mm(BoxMeters(t, 0), false)); break;
+        case OvRow::kBoxHeight: l = Line("Height of the box", Mm(BoxMeters(t, 1), false)); break;
+        case OvRow::kBoxDepth: l = Line("Thickness, with the buttons", Mm(BoxMeters(t, 2), false)); break;
+        case OvRow::kBoxBehind:
+          l = Line("Things in the game can cover it",
+                   !(t.button_box && t.button_box->behind) ? "Off" : t.game_depth == 0 ? "Not in this game" : "On");
+          break;
         case OvRow::kShifterTravel: l = Line("Lever travel", Mm(t.shifter ? t.shifter->travel_m : 0.0f, false)); break;
         case OvRow::kObjectReset: l = Line(tab == kTabButtonBox ? "Start position (left of the wheel)" : "Start position (right of the wheel)", "Reset"), l.button = true; break;
         case OvRow::kPanelSide: l = Line("Left / right", Deg(std::atan(t.panel->x) * 57.2957795f)); break;
@@ -599,8 +627,14 @@ class OverlayMenu {
   }
   // предметът на отворения таб
   RigPlace PlaceOf(const OverlayTarget& t) const {
-    const RigPlace* p = tab == kTabButtonBox ? t.button_box : t.shifter;
+    const RigPlace* p = tab == kTabButtonBox ? static_cast<const RigPlace*>(t.button_box) : t.shifter;
     return p ? *p : RigPlace{};
+  }
+  // колко голям се вижда боксът по тази ос
+  static float BoxMeters(const OverlayTarget& t, int axis) {
+    if (!t.button_box) return 0;
+    const float size[3] = {t.button_box_size.x, t.button_box_size.y, t.button_box_size.z};
+    return size[axis] * t.button_box->stretch[axis] * t.button_box->scale;
   }
   bool* ShownOf(const OverlayTarget& t) const { return tab == kTabButtonBox ? t.button_box_visible : t.shifter_visible; }
   static std::string Res(const uint32_t r[2]) {

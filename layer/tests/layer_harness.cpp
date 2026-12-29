@@ -336,6 +336,11 @@ XrResult XRAPI_CALL Rt_CreateSwapchain(XrSession, const XrSwapchainCreateInfo* c
     d.Format = DXGI_FORMAT_R8G8B8A8_TYPELESS;
     d.SampleDesc.Count = 1;
     d.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+    if (ci->format == DXGI_FORMAT_D32_FLOAT) {  // дълбочина (appdepth): за четене само ако играта го е поискала
+      d.Format = DXGI_FORMAT_R32_TYPELESS;
+      d.BindFlags = D3D11_BIND_DEPTH_STENCIL |
+                    (ci->usageFlags & XR_SWAPCHAIN_USAGE_SAMPLED_BIT ? D3D11_BIND_SHADER_RESOURCE : 0);
+    }
     ComPtr<ID3D11Texture2D> t;
     if (g_d3d12) {
       // като runtime с D3D12: ресурс в RENDER_TARGET (така го взима и връща приложението)
@@ -880,6 +885,49 @@ int main(int argc, char** argv) {
         }
       }
       std::puts(ok ? "ok" : "error appsbs");
+    } else if (cmd == "appdepth") {
+      // Като игра с XR_KHR_composition_layer_depth: appdepth <ляво м> <дясно м> <near> <far> <sampled>: лявата и дясната
+      // половина на картината са на толкова метра; near/far 0 = безкрайност (обърната дълбочина: near > far)
+      float left = 1, right = 1, zn = 0.1f, zf = 100;
+      int sampled = 0;
+      in >> left >> right >> zn >> zf >> sampled;
+      static XrCompositionLayerDepthInfoKHR info[2];
+      XrSwapchainCreateInfo ci{XR_TYPE_SWAPCHAIN_CREATE_INFO};
+      ci.usageFlags = XR_SWAPCHAIN_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | (sampled ? XR_SWAPCHAIN_USAGE_SAMPLED_BIT : 0);
+      ci.format = DXGI_FORMAT_D32_FLOAT;
+      ci.sampleCount = 1;
+      ci.width = app_w;
+      ci.height = app_h;
+      ci.faceCount = ci.arraySize = ci.mipCount = 1;
+      XrSwapchain sc = XR_NULL_HANDLE;
+      bool ok = app_w > 0 && XR_SUCCEEDED(create_swapchain(session, &ci, &sc));
+      std::vector<ID3D11Texture2D*> imgs;
+      if (ok) imgs = AppImages(enum_images, sc);
+      uint32_t idx = 0;
+      ok = ok && !imgs.empty() && XR_SUCCEEDED(acquire_image(sc, nullptr, &idx));
+      if (ok) {
+        const float in_n = zn > 0 ? 1 / zn : 0, in_f = zf > 0 ? 1 / zf : 0;
+        std::vector<float> px(static_cast<size_t>(app_w) * app_h);
+        for (uint32_t y = 0; y < app_h; ++y)
+          for (uint32_t x = 0; x < app_w; ++x) px[y * app_w + x] = (1 / (x < app_w / 2 ? left : right) - in_n) / (in_f - in_n);
+        D3D11_TEXTURE2D_DESC d;
+        imgs[idx]->GetDesc(&d);
+        D3D11_SUBRESOURCE_DATA data{px.data(), app_w * 4, 0};
+        ComPtr<ID3D11Texture2D> src;
+        ok = SUCCEEDED(g_device->CreateTexture2D(&d, &data, &src));
+        if (ok) g_ctx->CopyResource(imgs[idx], src.Get());
+        XrSwapchainImageReleaseInfo ri{XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
+        release_image(sc, &ri);
+        for (int e = 0; e < 2; ++e) {
+          info[e] = {XR_TYPE_COMPOSITION_LAYER_DEPTH_INFO_KHR};
+          info[e].subImage.swapchain = sc;
+          info[e].subImage.imageRect = {{0, 0}, {static_cast<int32_t>(app_w), static_cast<int32_t>(app_h)}};
+          info[e].minDepth = 0, info[e].maxDepth = 1;
+          info[e].nearZ = zn > 0 ? zn : INFINITY, info[e].farZ = zf > 0 ? zf : INFINITY;
+          app_views[e].next = &info[e];
+        }
+      }
+      std::puts(ok ? "ok" : "error appdepth");
     } else if (cmd == "appsize") {
       // Играта избира малко по-друга резолюция от препоръчаната (свое закръгляне/мащаб): +dw, +dh пиксела
       int dw = 0, dh = 0;

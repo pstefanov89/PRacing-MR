@@ -285,6 +285,8 @@ struct Session {
   int gear = 0, last_gear = 0;
   // 27.12: бутон боксът (button_box.h)
   ButtonBoxPlace button_box;
+  Vec3 button_box_size{};
+  int game_depth = -1;  // 29.12: дава ли играта дълбочина (-1 още не се знае)
   bool button_box_visible = true, button_box_on = false;
   float object_radius[D3D11Renderer::kObjects] = {};
   uint64_t shifter_stamp = 0, button_box_stamp = 0, object_stamp[D3D11Renderer::kObjects] = {};
@@ -458,6 +460,14 @@ void LoadObjectModel(Session& s, int part) {
   float r = 0;
   for (const Vec3& v : tris) r = (std::max)(r, std::sqrt(v.x * v.x + v.y * v.y + v.z * v.z));
   s.object_radius[part] = r;
+  if (part == 2) {  // 29.12: габаритите на бутон бокса (редовете в overlay-а)
+    Vec3 lo{}, hi{};
+    for (const Vec3& v : tris) {
+      lo = {(std::min)(lo.x, v.x), (std::min)(lo.y, v.y), (std::min)(lo.z, v.z)};
+      hi = {(std::max)(hi.x, v.x), (std::max)(hi.y, v.y), (std::max)(hi.z, v.z)};
+    }
+    s.button_box_size = Sub(hi, lo);
+  }
   s.renderer.SetObjectGeometry(part, tris);
 }
 
@@ -889,6 +899,7 @@ bool LocatePalm(Session& s, int h, XrTime time, Vec3* palm) {
 
 void LogLayerCost(Session& s, const char* when);
 bool FindGameImage(const XrCompositionLayerProjectionView& v, D3D11Renderer::GameImage* out);
+bool FindGameDepth(const XrCompositionLayerProjectionView& v, const Pose& pose, D3D11Renderer::GameDepth* out);
 
 void DestroyResources(Session& s) {
   LogLayerCost(s, "end of session");
@@ -1144,6 +1155,8 @@ OverlayTarget OverlayTargetOf(Session& s) {
   if (s.overlay.has_button_box) {
     t.button_box = &s.button_box;
     t.button_box_visible = &s.button_box_visible;
+    t.button_box_size = s.button_box_size;
+    t.game_depth = s.game_depth;
   }
   t.panel = &s.panel;
   t.perf = &s.perf;
@@ -1466,7 +1479,8 @@ void SaveFovState(Session& s, const XrFovf& runtime, const XrFovf& game) {
 }
 
 bool RenderLayer(Session& s, XrTime time, bool wheel_on, bool hands_on, const XrFovf* app_fov,
-                 D3D11Renderer::GameImage* games, const XrPosef* eye_poses, XrCompositionLayerProjection& layer,
+                 D3D11Renderer::GameImage* games, const XrPosef* eye_poses, const D3D11Renderer::GameDepth* depths,
+                 XrCompositionLayerProjection& layer,
                  XrCompositionLayerProjectionView out[2]) {
   XrViewLocateInfo li{XR_TYPE_VIEW_LOCATE_INFO};
   li.viewConfigurationType = XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO;
@@ -1619,8 +1633,10 @@ bool RenderLayer(Session& s, XrTime time, bool wheel_on, bool hands_on, const Xr
     see(1, s.shifter.scale);
   }
   if (s.button_box_on && s.placed) {
-    object_model[2] = rig_matrix(s.button_box);
-    see(2, s.button_box.scale);
+    const float* st = s.button_box.stretch;
+    const Mat4 stretch{{{st[0], 0, 0, 0}, {0, st[1], 0, 0}, {0, 0, st[2], 0}, {0, 0, 0, 1}}};
+    object_model[2] = Mul(rig_matrix(s.button_box), stretch);
+    see(2, s.button_box.scale * (std::max)({st[0], st[1], st[2]}));
   }
   if (hands_on) UpdateHands(s, time);
   hands_on = hands_on && s.renderer.HasHands();
@@ -1702,6 +1718,8 @@ bool RenderLayer(Session& s, XrTime time, bool wheel_on, bool hands_on, const Xr
       const Mat4 object_mvp = Mul(vp, object_model[o]);
       s.renderer.SetObjectMvp(o, object_on[o] ? &object_mvp : nullptr);
     }
+    s.renderer.SetObjectBehind(2, depths != nullptr, object_model[2]);
+    if (!s.renderer.SetGameDepth(depths && object_on[2] ? &depths[i] : nullptr)) s.game_depth = 0;
     if (!DrawTarget(s, i, e, wheel_on ? &mvp : nullptr, vp, hands_on, ToPose(views[i].pose).p, border[i],
                     games ? &games[i] : nullptr, eye_tan))
       return false;
@@ -2177,17 +2195,41 @@ XrResult EndFrame(XrSession session, const XrFrameEndInfo* info, double entered)
   D3D11Renderer::GameImage games_buf[2];
   D3D11Renderer::GameImage* games = nullptr;
   XrPosef game_poses[2];
+  // Позите, с които играта е рисувала, в нашето пространство (играта може да ползва друго, напр. LOCAL)
+  Pose to_ours{{0, 0, 0, 1}, {0, 0, 0}};
+  auto locate_game = [&] {
+    if (app_proj->space == s->space) return true;
+    XrSpaceLocation loc{XR_TYPE_SPACE_LOCATION};
+    const XrSpaceLocationFlags need = XR_SPACE_LOCATION_POSITION_VALID_BIT | XR_SPACE_LOCATION_ORIENTATION_VALID_BIT;
+    if (XR_FAILED(g_next.LocateSpace(app_proj->space, s->space, info->displayTime, &loc)) || (loc.locationFlags & need) != need)
+      return false;
+    to_ours = ToPose(loc.pose);
+    return true;
+  };
+  // 29.12: дълбочината на играта, само ако нещо се крие зад нея
+  D3D11Renderer::GameDepth depths_buf[2];
+  D3D11Renderer::GameDepth* depths = nullptr;
+  if (s->button_box_on && s->button_box.behind && app_proj && locate_game()) {
+    bool ok = true;
+    for (int i = 0; i < 2 && ok; ++i)
+      ok = FindGameDepth(app_proj->views[i], ComposePose(to_ours, ToPose(app_proj->views[i].pose)), &depths_buf[i]);
+    if (ok) depths = depths_buf;
+    if (s->game_depth != static_cast<int>(ok)) {
+      if (ok) {
+        D3D11_TEXTURE2D_DESC td;
+        depths_buf[0].texture->GetDesc(&td);
+        Log("game depth: %ux%u, array %u, samples %u, format %d, bind 0x%x, near %g, far %g, range %g..%g; things in the game cover the "
+            "button box", td.Width, td.Height, td.ArraySize, td.SampleDesc.Count, static_cast<int>(td.Format), td.BindFlags,
+            depths_buf[0].near_z, depths_buf[0].far_z, depths_buf[0].min_depth, depths_buf[0].max_depth);
+      } else {
+        Log("game depth: not given by this game (or D3D12): nothing covers the button box");
+      }
+      s->game_depth = ok;
+    }
+  }
   if (g_crop.Active() && s->composite && app_proj) {
     bool ok = FindGameImage(app_proj->views[0], &games_buf[0]) && FindGameImage(app_proj->views[1], &games_buf[1]);
-    // Позите, с които играта е рисувала, в нашето пространство (играта може да ползва друго, напр. LOCAL)
-    Pose to_ours{{0, 0, 0, 1}, {0, 0, 0}};
-    if (ok && app_proj->space != s->space) {
-      XrSpaceLocation loc{XR_TYPE_SPACE_LOCATION};
-      const XrSpaceLocationFlags need = XR_SPACE_LOCATION_POSITION_VALID_BIT | XR_SPACE_LOCATION_ORIENTATION_VALID_BIT;
-      ok = XR_SUCCEEDED(g_next.LocateSpace(app_proj->space, s->space, info->displayTime, &loc)) &&
-           (loc.locationFlags & need) == need;
-      if (ok) to_ours = ToPose(loc.pose);
-    }
+    ok = ok && locate_game();
     for (int i = 0; i < 2 && ok; ++i) game_poses[i] = ToXrPose(ComposePose(to_ours, ToPose(app_proj->views[i].pose)));
     if (ok) games = games_buf;
     if (static_cast<int>(ok) != s->composite_logged) {
@@ -2211,7 +2253,7 @@ XrResult EndFrame(XrSession session, const XrFrameEndInfo* info, double entered)
   bool ours = (wheel_on || hands_on || s->shifter_on || s->button_box_on || border_possible || games || s->renderer.HasHelmet() || s->overlay.open ||
                s->renderer.HasPanel()) &&
               RenderLayer(*s, info->displayTime, wheel_on, hands_on, app_fov, games, games ? game_poses : nullptr,
-                          layer, views);
+                          depths, layer, views);
   QueryPerformanceCounter(&t1);
   QueryPerformanceFrequency(&freq);
   if (ours) {
@@ -2438,6 +2480,29 @@ bool FindGameImage(const XrCompositionLayerProjectionView& v, D3D11Renderer::Gam
   out->height = v.subImage.imageRect.extent.height;
   out->slice = v.subImage.imageArrayIndex;
   return out->texture != nullptr && out->width > 0 && out->height > 0;
+}
+
+// Дълбочината за едно око, закачена от играта към нейния view; false = няма (или играта е на D3D12: там не е обвита).
+bool FindGameDepth(const XrCompositionLayerProjectionView& v, const Pose& pose, D3D11Renderer::GameDepth* out) {
+  const auto* n = static_cast<const XrBaseInStructure*>(v.next);
+  while (n && n->type != XR_TYPE_COMPOSITION_LAYER_DEPTH_INFO_KHR) n = n->next;
+  if (!n) return false;
+  const auto& d = *reinterpret_cast<const XrCompositionLayerDepthInfoKHR*>(n);
+  std::lock_guard<std::mutex> lock(g_sc_mutex);
+  auto it = g_app_swapchains.find(d.subImage.swapchain);
+  if (it == g_app_swapchains.end() || !it->second.images12.empty()) return false;
+  const AppSwapchain& a = it->second;
+  const uint32_t idx = a.released != UINT32_MAX ? a.released : a.acquired;
+  if (idx >= a.images.size() || !a.images[idx]) return false;
+  const XrRect2Di& r = d.subImage.imageRect;
+  if (r.extent.width <= 0 || r.extent.height <= 0) return false;
+  out->texture = a.images[idx];
+  out->x = r.offset.x, out->y = r.offset.y, out->width = r.extent.width, out->height = r.extent.height;
+  out->slice = d.subImage.imageArrayIndex;
+  out->min_depth = d.minDepth, out->max_depth = d.maxDepth, out->near_z = d.nearZ, out->far_z = d.farZ;
+  out->view_proj = Mul(ProjectionD3D({v.fov.angleLeft, v.fov.angleRight, v.fov.angleUp, v.fov.angleDown}, kNear, kFar),
+                       InversePoseMatrix(pose));
+  return true;
 }
 
 // --- Намалено поле на играта (fov_crop.h) ---

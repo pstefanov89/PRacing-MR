@@ -34,7 +34,7 @@ uint64_t BufBytes(ID3D11Buffer* b) {
 }  // namespace
 
 uint64_t D3D11Renderer::GpuBytes() const {
-  uint64_t n = ViewBytes(panel_srv_.Get()) + ViewBytes(helmet_srv_.Get()) + BufBytes(vb_.Get()) +
+  uint64_t n = ViewBytes(panel_srv_.Get()) + ViewBytes(helmet_srv_.Get()) + TexBytes(depth_copy_.Get()) + BufBytes(vb_.Get()) +
                BufBytes(cb_.Get()) + BufBytes(hand_vb_.Get());
   for (int t = 0; t < kTargets; ++t) {
     for (const auto& tex : textures_[t]) n += TexBytes(tex.Get());
@@ -51,6 +51,29 @@ const char kShader[] = R"(
 cbuffer C : register(b0) { row_major float4x4 mvp; float4 color; float4 eye; float4 extra; };
 float4 VSMain(float3 p : POSITION) : SV_Position { return mul(mvp, float4(p, 1)); }
 float4 PSMain() : SV_Target { return color; }
+
+// 29.12: предмет, който играта може да закрие: точката се проектира в картината на играта (своя поза и поле) и се
+// сравнява с нейната дълбочина. 1/z е линейно по дълбочината, затова обърната и безкрайна далечина излизат сами.
+cbuffer B : register(b1) { row_major float4x4 to_game; float4 rect; float4 range; float4 more; };
+Texture2DArray<float> game_depth : register(t3);
+struct BO { float4 pos : SV_Position; float4 g : TEXCOORD0; };
+BO VSBehind(float3 p : POSITION) {
+  BO o;
+  o.pos = mul(mvp, float4(p, 1));
+  o.g = mul(to_game, float4(p, 1));
+  return o;
+}
+float4 PSBehind(BO i) : SV_Target {
+  if (i.g.w > 0) {
+    float2 uv = float2(0.5 + 0.5 * i.g.x / i.g.w, 0.5 - 0.5 * i.g.y / i.g.w);
+    if (all(uv >= 0) && all(uv < 1)) {
+      float d = (game_depth.Load(int4(int2(rect.xy + uv * rect.zw), (int)more.x, 0)) - range.x) * range.y;
+      float inv_z = lerp(range.z, range.w, d);
+      if (inv_z * (i.g.w - more.y) > 1) discard;
+    }
+  }
+  return color;
+}
 
 // Картината на играта (намалено поле): цял „екран“ във viewport-а на нейната част; color = uv мащаб (xy) и отместване
 // (zw) в текстурата, eye.x = слоят на масива. Винаги плътна (alpha 1).
@@ -153,6 +176,11 @@ struct Constants {
   float eye[4];
   float extra[4];  // y: непрозрачност на панела (15.12)
 };
+struct BehindConstants {
+  Mat4 to_game;
+  float rect[4], range[4], more[4];
+};
+constexpr float kBehindSlackM = 0.01f;  // нещо от играта, което е наравно с предмета, не трепти през него
 constexpr UINT kHandStride = 2 * sizeof(Vec3);  // позиция + нормала
 static_assert(sizeof(Constants) % 16 == 0, "constant buffer size must be a multiple of 16");
 
@@ -240,6 +268,18 @@ bool D3D11Renderer::Init(ID3D11Device* device, bool own_device) {
   if (!pps || FAILED(device_->CreatePixelShader(pps->GetBufferPointer(), pps->GetBufferSize(), nullptr, &panel_ps_))) {
     Log("create overlay panel shader failed: no in-game overlay");
     panel_ps_.Reset();
+  }
+  auto bvs = Compile("VSBehind", "vs_4_0");
+  auto bps = Compile("PSBehind", "ps_4_0");
+  D3D11_BUFFER_DESC bcb{};
+  bcb.ByteWidth = sizeof(BehindConstants);
+  bcb.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+  if (!bvs || !bps ||
+      FAILED(device_->CreateVertexShader(bvs->GetBufferPointer(), bvs->GetBufferSize(), nullptr, &behind_vs_)) ||
+      FAILED(device_->CreatePixelShader(bps->GetBufferPointer(), bps->GetBufferSize(), nullptr, &behind_ps_)) ||
+      FAILED(device_->CreateBuffer(&bcb, nullptr, &behind_cb_))) {
+    Log("create depth shaders failed: the game cannot cover the button box");
+    behind_ps_.Reset();
   }
   auto gvs = Compile("VSGame", "vs_4_0");
   auto gps = Compile("PSGame", "ps_4_0");
@@ -531,7 +571,10 @@ void D3D11Renderer::Render(int target, uint32_t image, const Mat4* wheel_mvp, co
   const bool wheel = wheel_mvp && vb_;
   std::vector<Draw> objects;
   for (int i = 0; i < kObjects; ++i)
-    if (object_on_[i] && object_vb_[i]) objects.push_back({object_vb_[i].Get(), object_count_[i], object_mvp_[i]});
+    if (object_on_[i] && object_vb_[i]) {
+      objects.push_back({object_vb_[i].Get(), object_count_[i], object_mvp_[i]});
+      if (object_behind_[i] && depth_srv_) objects.back().behind = i;
+    }
   // Черната ивица извън ключа: маска от всичко в цвета на ключа (воланът, ръцете в режим „ключ“), после цял екран
   // най-отдолу (ключът се рисува върху нея; ивицата не пише дълбочина).
   const bool key_hands = hands && hand_mode_ == 0;
@@ -689,6 +732,90 @@ ID3D11ShaderResourceView* D3D11Renderer::GameSrv(const GameImage& game) {
   return srv.Get();
 }
 
+namespace {
+// Форматът за четене и общият (typeless) формат на текстура с дълбочина
+bool DepthFormats(DXGI_FORMAT f, DXGI_FORMAT* read, DXGI_FORMAT* family) {
+  switch (f) {
+    case DXGI_FORMAT_D32_FLOAT:
+    case DXGI_FORMAT_R32_FLOAT:
+    case DXGI_FORMAT_R32_TYPELESS: *read = DXGI_FORMAT_R32_FLOAT, *family = DXGI_FORMAT_R32_TYPELESS; return true;
+    case DXGI_FORMAT_D24_UNORM_S8_UINT:
+    case DXGI_FORMAT_R24G8_TYPELESS:
+      *read = DXGI_FORMAT_R24_UNORM_X8_TYPELESS, *family = DXGI_FORMAT_R24G8_TYPELESS;
+      return true;
+    case DXGI_FORMAT_D32_FLOAT_S8X24_UINT:
+    case DXGI_FORMAT_R32G8X24_TYPELESS:
+      *read = DXGI_FORMAT_R32_FLOAT_X8X24_TYPELESS, *family = DXGI_FORMAT_R32G8X24_TYPELESS;
+      return true;
+    case DXGI_FORMAT_D16_UNORM:
+    case DXGI_FORMAT_R16_TYPELESS: *read = DXGI_FORMAT_R16_UNORM, *family = DXGI_FORMAT_R16_TYPELESS; return true;
+    default: return false;
+  }
+}
+}  // namespace
+
+bool D3D11Renderer::SetGameDepth(const GameDepth* depth) {
+  depth_srv_ = nullptr;
+  if (!depth) return true;
+  if (!behind_ps_ || !depth->texture || depth->max_depth == depth->min_depth || !(depth->near_z > 0) || !(depth->far_z > 0))
+    return false;
+  depth_ = *depth;
+  for (const SrvEntry& e : depth_srvs_)
+    if (e.texture == depth->texture) {
+      depth_srv_ = e.srv.Get();
+      return true;
+    }
+  D3D11_TEXTURE2D_DESC td;
+  depth->texture->GetDesc(&td);
+  DXGI_FORMAT read, family;
+  if (td.SampleDesc.Count != 1 || !DepthFormats(td.Format, &read, &family) || td.Format == depth_failed_) {
+    if (td.Format != depth_failed_)
+      Log("game depth cannot be read: format %d, %u samples", static_cast<int>(td.Format), td.SampleDesc.Count);
+    depth_failed_ = td.Format;
+    return false;
+  }
+  D3D11_SHADER_RESOURCE_VIEW_DESC vd{};
+  vd.Format = read;
+  vd.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2DARRAY;
+  vd.Texture2DArray.MipLevels = 1;
+  vd.Texture2DArray.ArraySize = td.ArraySize;
+  if ((td.BindFlags & D3D11_BIND_SHADER_RESOURCE) && td.Format == family) {
+    ComPtr<ID3D11ShaderResourceView> srv;
+    if (SUCCEEDED(device_->CreateShaderResourceView(depth->texture, &vd, &srv))) {
+      if (depth_srvs_.size() > 16) depth_srvs_.erase(depth_srvs_.begin());
+      depth_srvs_.push_back({depth->texture, read, srv});
+      depth_srv_ = srv.Get();
+      return true;
+    }
+  }
+  // не е за четене от шейдър: копие (само частта за това око; дълбочина се копира цяла)
+  D3D11_TEXTURE2D_DESC have{};
+  if (depth_copy_) depth_copy_->GetDesc(&have);
+  if (!depth_copy_ || have.Width != td.Width || have.Height != td.Height || have.Format != family) {
+    depth_copy_.Reset();
+    depth_copy_srv_.Reset();
+    D3D11_TEXTURE2D_DESC cd{};
+    cd.Width = td.Width, cd.Height = td.Height;
+    cd.MipLevels = cd.ArraySize = cd.SampleDesc.Count = 1;
+    cd.Format = family;
+    // копие на дълбочина се иска и от двете страни да е дълбочина
+    cd.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_DEPTH_STENCIL;
+    vd.Texture2DArray.ArraySize = 1;
+    if (FAILED(device_->CreateTexture2D(&cd, nullptr, &depth_copy_)) ||
+        FAILED(device_->CreateShaderResourceView(depth_copy_.Get(), &vd, &depth_copy_srv_))) {
+      Log("game depth copy failed (%ux%u, format %d)", td.Width, td.Height, static_cast<int>(td.Format));
+      depth_copy_.Reset();
+      depth_failed_ = td.Format;
+      return false;
+    }
+  }
+  ctx_->CopySubresourceRegion(depth_copy_.Get(), 0, 0, 0, 0, depth->texture,
+                              D3D11CalcSubresource(0, depth->slice, td.MipLevels), nullptr);
+  depth_.slice = 0;
+  depth_srv_ = depth_copy_srv_.Get();
+  return true;
+}
+
 void D3D11Renderer::DrawGameUnder(ID3D11RenderTargetView* rtv, const GameImage& game, int width, int height) {
   ID3D11ShaderResourceView* srv = GameSrv(game);
   if (!srv) return;
@@ -825,11 +952,31 @@ void D3D11Renderer::DrawTo(ID3D11RenderTargetView* rtv, ID3D11DepthStencilView* 
       continue;
     }
     ctx_->IASetInputLayout(layout_.Get());  // само позицията (и при ръцете, където след нея има нормала)
-    ctx_->VSSetShader(vs_.Get(), nullptr, 0);
-    ctx_->PSSetShader(ps_.Get(), nullptr, 0);
+    if (d.behind >= 0) {
+      BehindConstants b{Mul(depth_.view_proj, object_world_[d.behind]),
+                        {static_cast<float>(depth_.x), static_cast<float>(depth_.y), static_cast<float>(depth_.width),
+                         static_cast<float>(depth_.height)},
+                        {depth_.min_depth, 1.0f / (depth_.max_depth - depth_.min_depth), 1.0f / depth_.near_z,
+                         1.0f / depth_.far_z},
+                        {static_cast<float>(depth_.slice), kBehindSlackM, 0, 0}};
+      ctx_->UpdateSubresource(behind_cb_.Get(), 0, nullptr, &b, 0, 0);
+      ID3D11Buffer* bc = behind_cb_.Get();
+      ctx_->VSSetConstantBuffers(1, 1, &bc);
+      ctx_->PSSetConstantBuffers(1, 1, &bc);
+      ctx_->PSSetShaderResources(3, 1, &depth_srv_);
+      ctx_->VSSetShader(behind_vs_.Get(), nullptr, 0);
+      ctx_->PSSetShader(behind_ps_.Get(), nullptr, 0);
+    } else {
+      ctx_->VSSetShader(vs_.Get(), nullptr, 0);
+      ctx_->PSSetShader(ps_.Get(), nullptr, 0);
+    }
     UINT stride = d.stride, offset = 0;
     ctx_->IASetVertexBuffers(0, 1, &d.vb, &stride, &offset);
     ctx_->Draw(d.count, 0);
+    if (d.behind >= 0) {  // играта пак ще рисува в нея
+      ID3D11ShaderResourceView* none = nullptr;
+      ctx_->PSSetShaderResources(3, 1, &none);
+    }
   }
   ctx_->OMSetRenderTargets(0, nullptr, nullptr);
 
