@@ -23,6 +23,15 @@ inline void PoseDelta(const Pose& a, const Pose& b, float* dpos_m, float* drot_d
   *drot_deg = 2.0f * std::acos(dot) * 57.2957795f;
 }
 
+// Накъде отива главата: позата след k пъти по толкова време, колкото е мярката на скоростта (vp, ос*ъгъл в радиани).
+inline Pose MoveOn(const Pose& p, const Vec3& vp, const Vec3& vr, float k) {
+  const float a = std::sqrt(vr.x * vr.x + vr.y * vr.y + vr.z * vr.z);
+  Pose r = p;
+  r.p = Add(p.p, Scale(vp, k));
+  if (a * k > 1e-7f) r.q = QuatMul(QuatAxisAngle(Scale(vr, 1.0f / a), a * k), p.q);
+  return r;
+}
+
 struct SpaceWatch {
   float jump_m = 0.05f;      // над 5 см за един кадър: скок (главата не се мести толкова за ~11 ms)
   float jump_deg = 15.0f;    // или над 15° за кадър
@@ -33,26 +42,58 @@ struct SpaceWatch {
   Pose last{};
   Pose prev{};               // позата преди последната (при скок: откъде)
   double last_t = -1;
+  // 29.12 (iRacing, лога на потребителя): нулиране с под 5 см и под 15° не се виждаше и воланът оставаше завъртян
+  // спрямо стаята. Около събитието се гледа и малкото: разликата от очакваната поза (движението от предишния кадър
+  // продължава), не от предишната. Сама главата не ускорява толкова за кадър.
+  bool step = false;         // малък скок (само заедно със събитие значи нещо)
+  bool slow = false;         // голяма дупка между двете пози
+  Pose expected{};           // къде щеше да е главата без скока
+  bool has_v = false;
+  Vec3 vp{0, 0, 0}, vr{0, 0, 0};  // за секунда
 
   // Нова поза (t_s: времето ѝ в секунди; < 0 = не се знае, без проверка); true = скок спрямо предишната
   // (dpos/drot казват колко).
   bool Update(const Pose& p, float* dpos_m, float* drot_deg, double t_s = -1) {
     *dpos_m = 0;
     *drot_deg = 0;
-    const bool slow = t_s >= 0 && last_t >= 0 && t_s - last_t > max_gap_s;
+    const double dt = t_s >= 0 && last_t >= 0 ? t_s - last_t : 0;
+    slow = dt > max_gap_s;
+    const bool step_before = step;
+    step = false;
     last_t = t_s;
     if (!has) {
       has = true;
       last = p;
+      has_v = false;
       return false;
     }
     PoseDelta(p, last, dpos_m, drot_deg);
     prev = last;
     last = p;
-    return !slow && (*dpos_m > jump_m || *drot_deg > jump_deg);
+    const bool jump = !slow && (*dpos_m > jump_m || *drot_deg > jump_deg);
+    expected = has_v && !slow && dt > 0 ? MoveOn(prev, vp, vr, static_cast<float>(dt)) : prev;
+    if (slow || dt <= 0) {
+      has_v = false;
+      return jump;
+    }
+    float ep = 0, er = 0;
+    PoseDelta(p, expected, &ep, &er);
+    const bool fast = dt <= 0.016;  // изпуснат кадър: грешката на очакваното е по-голяма
+    const bool twice = step_before;  // два поред: главата наистина тръгна, не е нулиране; скоростта се взима наново
+    step = has_v && !jump && !twice && (ep > (fast ? 0.008f : 0.015f) || er > (fast ? 1.5f : 3.0f));
+    if (!jump && !step) {  // при скок скоростта на главата остава старата
+      vp = Scale(Sub(p.p, prev.p), static_cast<float>(1.0 / dt));
+      Quat d = QuatMul(p.q, Quat{-prev.q.x, -prev.q.y, -prev.q.z, prev.q.w});
+      if (d.w < 0) d = {-d.x, -d.y, -d.z, -d.w};
+      const float n = std::sqrt(d.x * d.x + d.y * d.y + d.z * d.z);
+      const float a = 2.0f * std::atan2(n, d.w);
+      vr = n > 1e-7f ? Scale(Vec3{d.x, d.y, d.z}, a / n / static_cast<float>(dt)) : Vec3{0, 0, 0};
+      has_v = true;
+    }
+    return jump;
   }
 
-  void Reset() { has = false; }
+  void Reset() { has = has_v = step = slow = false; }
 };
 
 // 09.12 (AC): свалени и сложени очила -> Virtual Desktop нулира: STAGE (към него е воланът) се мести (238 мм), а

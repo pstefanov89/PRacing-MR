@@ -10,14 +10,36 @@ import datetime as dt
 import threading
 import uuid
 
-from . import fov, hands, layer_quality, report, settings, sysinfo
+from . import fov, hands, joystick, layer_quality, report, settings, sysinfo
+
+# За кой списък с данни е съгласието. 1 = до 0.19.x; 2 (24.12) = и видео паметта и базата. Ново поле за пращане:
+# нов номер тук, филтърът в payload, текстът в consent_dialog.NEW, README и инсталаторът.
+CONSENT = 2
+
+
+def ask_again(cfg) -> bool:
+    """Споделя, но още не е питан за новите данни."""
+    return cfg.telemetry is True and max(cfg.telemetry_level, cfg.telemetry_asked) < CONSENT
+
+
+def wheel_base(steering, devices) -> dict:
+    """Базата, избрана в Studio: името от Windows и VID:PID (само ако е включена). Без сериен номер."""
+    name = sysinfo.scrub(steering.device_name.strip())[:80]
+    if not name:
+        return {}
+    out = {"wheel_base": name}
+    dev = joystick.find_device(devices, steering.device_name, steering.device_id)
+    if dev and dev.name == steering.device_name:
+        out["wheel_base_id"] = f"{dev.vid:04X}:{dev.pid:04X}"
+    return out
 
 
 def new_install_id() -> str:
     return str(uuid.uuid4())
 
 
-def payload(cfg, version: str, data_dir=None) -> dict:
+def payload(cfg, version: str, data_dir=None, devices=(), level: int | None = None) -> dict:
+    """level: за кой списък (по подразбиране - за който човекът се е съгласил)."""
     d = data_dir or settings.data_dir()
     logs = [d / n for n in report.LOG_FILES]
     s: dict = {"beta": cfg.beta, "wheel_model": bool(cfg.model.path), "buttons_bound": len(cfg.buttons),
@@ -32,7 +54,12 @@ def payload(cfg, version: str, data_dir=None) -> dict:
     h = hands.load(d / "hands.ini")
     if h:
         s.update(hands_mode=h.mode)
-    return {"install_id": cfg.install_id, "version": version, "system": sysinfo.summary(version, logs),
+    system = sysinfo.summary(version, logs)
+    if (cfg.telemetry_level if level is None else level) >= 2:
+        system.update(wheel_base(cfg.steering, devices))
+    else:
+        system = {k: v for k, v in system.items() if not k.startswith("vram_")}
+    return {"install_id": cfg.install_id, "version": version, "system": system,
             "games": sorted(sysinfo.from_layer_logs(logs)["games"]), "settings": s}
 
 
@@ -43,12 +70,12 @@ def due(cfg, today: dt.date) -> bool:
 
 
 def send_if_due(cfg, version: str, save, post=report.post_json, today: dt.date | None = None,
-                data_dir=None) -> threading.Thread | None:
+                data_dir=None, devices=()) -> threading.Thread | None:
     """Пуска пращането във фонова нишка, ако е разрешено и днес не е пращано. save() записва датата."""
     today = today or dt.date.today()
     if not due(cfg, today):
         return None
-    body = payload(cfg, version, data_dir)
+    body = payload(cfg, version, data_dir, devices)
 
     def run():
         try:

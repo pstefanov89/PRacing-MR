@@ -127,6 +127,18 @@ class MeshView3D(QWidget):
         self.info = info
         self.update()
 
+    def fit(self, part: float = 0.9) -> None:
+        """Целият модел в средата, при сегашното завъртане: по-тясната посока заема part от прозореца."""
+        if not len(self.v):
+            return
+        xy = (self.v @ rotation(self.yaw, self.pitch).T)[:, :2]
+        lo, hi = xy.min(axis=0), xy.max(axis=0)
+        s = part * min(self.width() / max(hi[0] - lo[0], 1e-6), self.height() / max(hi[1] - lo[1], 1e-6))
+        self.zoom = s * self.extent / (0.45 * min(self.width(), self.height()))
+        mid = (lo + hi) / 2 * s
+        self.pan = QPointF(-mid[0], mid[1])
+        self.update()
+
     def set_view(self, name: str) -> None:
         self.yaw, self.pitch = VIEWS[name]
         self.zoom = 1.0

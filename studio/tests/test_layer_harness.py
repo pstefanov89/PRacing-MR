@@ -6,6 +6,7 @@ fov +-45 градуса. Моделът е "стрелка на часовник
 """
 import math
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -436,7 +437,8 @@ def test_layer_moves_old_txt_settings_to_ini(tmp_path):
     assert f["colors"] == [(0, 0, 255, 255), CLEAR]  # позата и цветът на ключа от старите файлове
     assert h.quit() == 0
     assert not list(data.glob("*.txt"))
-    assert (data / "layer.ini").read_text(encoding="ascii") == "[layer]\nmsaa = 1\nedge = 0\nkey = 0 0 255\nhide_hands = 1\n"
+    assert (data / "layer.ini").read_text(encoding="ascii") == "[layer]\nmsaa = 1\nedge = 0\nkey = 0 0 255\nhide_hands = 1\n" \
+        "recenter_headset = 0\n"   # 28.12: нов ред; включеното recenter_auto от стария файл не го пуска
     assert (data / "seat.ini").read_text(encoding="ascii") == "[seat]\nposition = 0.10000 1.30000 0.00000\nyaw = 4.000\n"
     assert (data / "fov.ini").read_text(encoding="ascii") == "[fov]\nouter = 1.0\n"
     log = (data / "layer.log").read_text(encoding="utf-8")
@@ -1265,12 +1267,16 @@ def test_hands_can_be_given_to_the_game(tmp_path):
     assert "the game gets them (hide_hands 0)" in (data / "layer.log").read_text(encoding="utf-8")
 
 
+SETTLE_MS = 3100   # 28.12: до 3 s от първата картина скокът е от зареждането (kSpaceSettle) и не се следва
+
+
 def test_wheel_stays_in_the_room_when_vd_resets_the_space(setup):
     # 09.12 (AC): свалени и сложени очила -> VD нулира, STAGE се мести с 238 мм (без поза в събитието), воланът
     # оставаше на старите координати. 11.12-15.12 нарочно не следвахме нулирането (воланът в кокпита); 15.12
     # потребителят: „махаме ресета от Meta бутона“ -> воланът пак остава в стаята, кокпитът се подравнява с бутона.
     h, data = setup
     h.frame([])
+    h.sleep(SETTLE_MS)
     assert h.cmd("recenter 0.1 -0.238 0 30 1") == "ok"
     h.frame([])
     h.frame([])
@@ -1287,6 +1293,7 @@ def test_space_jump_before_the_event_counts_too(setup):
     # в лога на AC скокът е 10 ms преди събитието
     h, data = setup
     h.frame([])
+    h.sleep(SETTLE_MS)
     h.cmd("recenter 0 -0.2 0 0 0")
     h.frame([])                                   # скокът: чака събитие
     assert placement.load(data / "wheel_pose.ini").y == pytest.approx(1.2)
@@ -1320,11 +1327,75 @@ def test_space_reset_moves_the_saved_pose_too(setup):
     (data / "wheel_pose_saved.ini").write_text(placement.format_placement(
         placement.WheelPlacement(x=0.3, y=1.1, z=-0.5)), encoding="utf-8")
     h.frame([])
+    h.sleep(SETTLE_MS)
     h.cmd("recenter 0 -0.2 0 0 1")
     h.frame([])
     assert h.quit() == 0
     saved = placement.load(data / "wheel_pose_saved.ini")
     assert (saved.x, saved.y, saved.z) == pytest.approx((0.3, 0.9, -0.5), abs=1e-3)
+
+
+def test_jump_while_the_game_loads_moves_nothing(setup):
+    # 28.12 (AC, лога на потребителя): с първата картина STAGE скочи с 1.26 м със събитие за нулиране; воланът отиде
+    # на 2.14 м височина и записаното място (Save) се развали. Скокът при старта не мести нищо.
+    h, data = setup
+    saved = placement.format_placement(placement.WheelPlacement(x=0.3, y=1.1, z=-0.5))
+    (data / "wheel_pose_saved.ini").write_text(saved, encoding="utf-8")
+    h.frame([])
+    h.cmd("recenter 0.3 1.2 0.2 15 1")
+    for _ in range(3):
+        h.frame([])
+    assert h.quit() == 0
+    p = placement.load(data / "wheel_pose.ini")
+    assert (p.x, p.y, p.z, p.yaw_deg) == pytest.approx((0.0, 1.2, Z, 0.0))
+    assert (data / "wheel_pose_saved.ini").read_text(encoding="utf-8") == saved
+    log = (data / "layer.log").read_text(encoding="utf-8")
+    assert "space reset while the game starts: the wheel stays" in log and "wheel follows" not in log
+
+
+def test_saved_position_survives_resets_with_one_recenter(setup):
+    # 28.12 (потребителят): „save съм веднъж правилно разположение, после ние трябва да го следваме“. Save, после
+    # пространството се мести и със събитие, и без; един Recenter от същото място връща волана точно спрямо човека,
+    # Load също, а файловете на Save не са пипани. Наклонът на волана (pitch) също остава.
+    from pracing_mr import bindings
+    h, data = setup
+    bit = {n: 1 << bindings.NAMES.index(n) for n in ("overlay", "menu_down", "menu_select", "recenter")}
+    placement.save(placement.WheelPlacement(0.0, 1.2, Z, 0.0, -12.0), data / "wheel_pose.ini")
+    block = h.studio
+    try:
+        write_angle(block, 0.0, mask=1)
+        h.sleep(1100)
+        h.frame([])
+        _press(h, block, bit["overlay"])
+        for _ in range(7):                       # -> Save this position
+            _press(h, block, bit["menu_down"])
+        _press(h, block, bit["menu_select"])
+        files = [(data / n).read_bytes() for n in ("wheel_pose_saved.ini", "seat_saved.ini")]
+        h.sleep(SETTLE_MS)
+        write_angle(block, 0.0, mask=1)
+        assert h.cmd("recenter 0.4 -0.3 0.1 0 1") == "ok"      # Meta: следва се
+        h.frame([])
+        h.frame([])
+        h.sleep(1600)                            # след прозореца на събитието (after_s)
+        write_angle(block, 0.0, mask=1)
+        assert h.cmd("recenter 0.1 0.5 0 30 0") == "ok"        # разместване без събитие: не се следва
+        h.frame([])
+        _press(h, block, bit["recenter"])
+        p = placement.load(data / "wheel_pose.ini")
+        _press(h, block, bit["menu_down"])       # -> Last saved position
+        _press(h, block, bit["menu_select"])
+        again = placement.load(data / "wheel_pose.ini")
+    finally:
+        block.close()
+    assert h.quit() == 0
+    # старото място, изместено с първото и после завъртяно на 30° и изместено с второто
+    c, s_ = math.cos(math.radians(30)), math.sin(math.radians(30))
+    x, z = 0.4, Z + 0.1
+    want = (x * c + z * s_ + 0.1, 1.2 - 0.3 + 0.5, -x * s_ + z * c)
+    for w in (p, again):
+        assert (w.x, w.y, w.z) == pytest.approx(want, abs=2e-3)
+        assert (w.yaw_deg, w.pitch_deg) == pytest.approx((30.0, -12.0), abs=0.1)
+    assert files == [(data / n).read_bytes() for n in ("wheel_pose_saved.ini", "seat_saved.ini")]
 
 
 def test_head_jump_without_space_event_does_not_move_the_wheel(setup):
@@ -1377,6 +1448,134 @@ def test_recenter_brings_the_wheel_back_to_the_seat(setup):
     assert "recenter (action): seat saved" in log and "recenter (action): wheel to the seat" in log
 
 
+def test_small_reset_is_followed_too(setup):
+    # 29.12 (iRacing, лога): нулиране с 3 см и 10° е под границите за скок (5 см, 15°); воланът оставаше завъртян
+    # спрямо стаята, а после Recenter го местеше още повече. Скокът е преди събитието, както в лога.
+    h, data = setup
+    for _ in range(4):
+        h.frame([])
+    h.sleep(SETTLE_MS)
+    for _ in range(4):
+        h.frame([])
+    c, s_ = math.cos(math.radians(10)), math.sin(math.radians(10))
+    h.cmd("recenter -0.03 0 0 -20 0")             # главата на стенда е на 30°: остава на 3 см и 10° от началото
+    h.frame([])
+    h.sleep(1100)                                # и не се брои към събитието
+    for _ in range(4):
+        h.frame([])
+    h.cmd(f"recenter {0.03 * c} 0 {0.03 * s_} -10 0")   # нулирането: началото пак е при главата
+    h.frame([])
+    h.cmd("spaceevent")
+    h.frame([])
+    assert h.quit() == 0
+    p = placement.load(data / "wheel_pose.ini")
+    assert (p.x, p.y, p.z, p.yaw_deg) == pytest.approx((-Z * s_ + 0.03 * c, 1.2, Z * c + 0.03 * s_, -10.0), abs=2e-3)
+
+
+def test_recenter_after_adjusting_in_the_overlay_keeps_the_adjusted_place(setup):
+    # 29.12 (потребителят): бутонът мести волана винаги, както в играта („работи само за фпс панела“ не го искаше),
+    # но спрямо мястото, от което е нагласен, а не спрямо старата седалка. Без Save.
+    from pracing_mr import bindings
+    h, data = setup
+    bit = {n: 1 << bindings.NAMES.index(n) for n in ("overlay", "menu_down", "menu_right", "recenter")}
+    block = h.studio
+    try:
+        write_angle(block, 0.0, mask=1)
+        h.sleep(1100)
+        _press(h, block, bit["recenter"])            # старата седалка
+        h.cmd("recenter 0.2 0 0 0 0")                # сяда другаде (на стенда: разместване без събитие)
+        h.frame([])
+        _press(h, block, bit["overlay"])
+        _press(h, block, bit["menu_down"])
+        _press(h, block, bit["menu_right"])          # Left / right: +5 мм
+        _press(h, block, bit["recenter"])
+        p = placement.load(data / "wheel_pose.ini")
+        assert (p.x, p.y, p.z) == pytest.approx((0.005, 1.2, Z), abs=1e-3)      # от същото място: не мърда
+        h.cmd("recenter 0.05 0 0 20 0")
+        h.frame([])
+        _press(h, block, bit["recenter"])
+    finally:
+        block.close()
+    assert h.quit() == 0
+    assert placement.load(data / "wheel_pose.ini").yaw_deg == pytest.approx(20.0, abs=0.1)
+
+
+def test_broken_old_save_is_not_loaded(tmp_path):
+    # 29.12 (лога): Save отпреди 28.12, развален от скоковете при зареждане: воланът отиде 1.1 m над главата
+    from pracing_mr import bindings
+    data = tmp_path / "PRacing-MR"
+    wheel_mesh.write_obj(hand_mesh("right"), data / "wheel.obj")
+    placement.save(placement.WheelPlacement(0.0, 1.2, Z, 0.0, 0.0), data / "wheel_pose.ini")
+    placement.save(placement.WheelPlacement(0.2, 3.2, 0.0, 0.0, 0.0), data / "wheel_pose_saved.ini")
+    h = Harness(tmp_path)
+    bit = {n: 1 << bindings.NAMES.index(n) for n in ("overlay", "menu_down", "menu_select", "recenter")}
+    (data / "seat.ini").unlink(missing_ok=True)
+    block = h.studio
+    try:
+        write_angle(block, 0.0, mask=1)
+        h.sleep(1100)
+        h.frame([])
+        _press(h, block, bit["overlay"])
+        for _ in range(9):                       # Recenter от overlay-а запомня седалката
+            _press(h, block, bit["menu_down"])
+        (data / "seat_saved.ini").unlink(missing_ok=True)
+        _press(h, block, bit["menu_select"])
+        (data / "seat_saved.ini").unlink(missing_ok=True)
+        for _ in range(11):                      # -> Last saved position
+            _press(h, block, bit["menu_down"])
+        _press(h, block, bit["menu_select"])
+    finally:
+        block.close()
+    assert h.quit() == 0
+    assert placement.load(data / "wheel_pose.ini").y == pytest.approx(1.2)
+    assert "out of reach, not loaded" in (data / "layer.log").read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("on", [True, False])
+def test_headset_reset_recenters_when_the_option_is_on(tmp_path, on):
+    # 28.12: отметката в Studio. Седнал е с 0.6 m встрани от седалката (на стенда: разместване без събитие), после
+    # задържа Meta. Вкл.: воланът идва при него; изкл.: остава на мястото си в стаята. Събитията са две през 0.9 s,
+    # както ги праща VD; скокът при зареждането не рецентрира и при включена отметка.
+    from pracing_mr import bindings
+    data = tmp_path / "PRacing-MR"
+    wheel_mesh.write_obj(hand_mesh("right"), data / "wheel.obj")
+    placement.save(placement.WheelPlacement(0.0, 1.2, Z, 0.0, 0.0), data / "wheel_pose.ini")
+    (data / "layer.ini").write_text(f"[layer]\nrecenter_headset = {int(on)}\n", encoding="utf-8")
+    h = Harness(tmp_path)   # layer.ini се чете при старта на играта: преди нея, не със setup
+    block = h.studio
+    try:
+        write_angle(block, 0.0, mask=1)
+        h.sleep(1100)
+        _press(h, block, 1 << bindings.NAMES.index("recenter"))   # седалката
+        h.cmd("spaceevent")                      # зареждането
+        h.frame([])
+        h.sleep(SETTLE_MS)
+        write_angle(block, 0.0, mask=1)
+        h.frame([])
+        assert "recenter (headset)" not in (data / "layer.log").read_text(encoding="utf-8")
+        h.cmd("recenter 0 0 -0.6 0 0")
+        h.frame([])
+        h.sleep(1600)                            # този скок да не се брои към събитието
+        write_angle(block, 0.0, mask=1)
+        assert h.cmd("recenter 0.1 -0.2 0 30 1") == "ok"
+        h.frame([])
+        h.frame([])
+        for _ in range(2):
+            h.sleep(900)
+            write_angle(block, 0.0, mask=1)
+            h.frame([])
+            h.cmd("spaceevent")
+            h.frame([])
+    finally:
+        block.close()
+    assert h.quit() == 0
+    p = placement.load(data / "wheel_pose.ini")
+    z = Z - 0.6 if on else Z                     # при човека / на старото място, после скокът на нулирането
+    c, s_ = math.cos(math.radians(30)), math.sin(math.radians(30))
+    assert (p.x, p.y, p.z) == pytest.approx((z * s_ + 0.1, 1.0, z * c), abs=2e-3)
+    assert ("recenter (headset): wheel to the seat" in (data / "layer.log").read_text(encoding="utf-8")) == on
+
+
 def test_headset_recenter_event_does_not_recenter_to_the_seat(setup):
     # 10.12 събитие от очилата + recenter_auto 1 (по подразбиране в layer.ini) водеше волана при седалката.
     # 11.12: вече не; старият layer.ini не пречи. 15.12: воланът следва нулирането (остава в стаята), но не отива
@@ -1389,6 +1588,8 @@ def test_headset_recenter_event_does_not_recenter_to_the_seat(setup):
         write_angle(block, 0.0, mask=1)
         h.sleep(1100)
         _press(h, block, 1 << bindings.NAMES.index("recenter"))   # седалката е запомнена
+        h.sleep(SETTLE_MS)
+        write_angle(block, 0.0, mask=1)
         assert h.cmd("recenter 0.1 -0.238 0 30 1") == "ok"
         h.frame([])
         h.frame([])
@@ -1616,3 +1817,185 @@ def test_button_box_linked_to_the_wheel_has_its_own_key_and_tab(setup):
     assert (data / "shifter.ini").read_bytes() == before
     assert placement.load(data / "wheel_pose.ini").x == pytest.approx(0.1)
     assert h.quit() == 0
+
+
+# ---------- панелът с производителността (perf.h, 24.12) ----------
+
+def _perf_ini(tmp_path, text):
+    data = tmp_path / "PRacing-MR"
+    data.mkdir(parents=True, exist_ok=True)
+    (data / "perf.ini").write_text("[perf]\n" + text, encoding="ascii")
+    return data
+
+
+def _frames(h, n, cpu_ms=2.0, period_ms=11.1111, skip=1, gpu=0) -> dict:
+    out = dict(kv.split("=", 1) for kv in h.cmd(f"frames {n} {cpu_ms} {period_ms} {skip} {gpu}").split())
+    return {k: tuple(float(x) for x in v.split(",")) if "," in v else v for k, v in out.items()}
+
+
+@pytest.mark.parametrize("d3d12", [False, True])
+def test_performance_panel_in_the_cockpit_and_on_the_head(tmp_path, d3d12):
+    # Главата на стенда е в (0, 1.2, 0), завъртяна на 30° наляво: седалката (няма записана) е тя. Панелът в кокпита
+    # на 0° и 1 м е точно пред нея, в стаята; закачен за главата е в пространството VIEW, пред погледа.
+    data = _perf_ini(tmp_path, "on = 1\ncockpit = 0 0 1\nhead = 0 0 1\nsize = 0.35\nopacity = 0.5\n")
+    # с поза на волана: иначе той се слага пред главата и това място става седалката
+    placement.save(placement.WheelPlacement(0.0, 1.2, Z, 0.0, 0.0), data / "wheel_pose.ini")
+    h = Harness(tmp_path, **({"HARNESS_D3D12": "1"} if d3d12 else {}))
+    h.cmd("appviews")
+    q = _frames(h, 60)
+    s, c = math.sin(math.radians(30)), math.cos(math.radians(30))
+    assert q["quad"] == "room"
+    assert q["pos"] == pytest.approx((-s, 1.2, -c), abs=1e-3) and q["normal"] == pytest.approx((s, 0, c), abs=1e-3)
+    assert q["size"][0] == pytest.approx(0.35, abs=1e-3)
+    # фонът: 0x16191E с alpha 0.5, умножен в линейно (runtime-ът смесва така); текстът е плътен
+    r, g, b, a = (int(v) for v in h.cmd("quadpixel 4 4").split(","))
+    assert a == 128 and 11 <= r <= 18 and r < g < b < 0x1E
+    row = [tuple(int(v) for v in h.cmd(f"quadpixel {x} 40").split(",")) for x in range(16, 60)]
+    # голямото число (fps); 27.12: беше бяло, вече е зелено, оранжево или червено според херците
+    assert max(p[3] for p in row) == 255 and max(max(p[:3]) for p in row) > 200
+    # Studio сменя файла, докато играта върви
+    _perf_ini(tmp_path, "on = 1\nfixed_to = head\nhead = 0 0 1\nsize = 0.35\nshow = fps\n")
+    small = _frames(h, 120)
+    assert small["quad"] == "view" and small["pos"] == pytest.approx((0, 0, -1), abs=1e-3)
+    assert small["size"][1] < q["size"][1] / 2                                  # само един ред
+    assert small["size"][0] < q["size"][0] / 2                                  # 27.12: и по-тесен
+    _perf_ini(tmp_path, "on = 0\n")
+    assert _frames(h, 60)["quad"] == "none"
+    assert h.quit() == 0
+    log = (data / "layer.log").read_text(encoding="utf-8")
+    assert "performance panel off" in log and "cannot" not in log and "rejected" not in log
+
+
+def test_small_performance_panel_says_who_limits_in_its_color(tmp_path):
+    # 27.12 (потребителят): кой бави е в цвета на CPU или GPU от графиката, а Small е само числото, без „fps“ и херци
+    data = _perf_ini(tmp_path, "on = 1\nsize = 0.35\nopacity = 1\nshow = fps limit\n")
+    placement.save(placement.WheelPlacement(0.0, 1.2, Z, 0.0, 0.0), data / "wheel_pose.ini")
+    h = Harness(tmp_path)
+    h.cmd("appviews")
+    q = _frames(h, 100, cpu_ms=14.5)
+    assert q["quad"] == "room"
+
+    def colors(x0, x1):
+        out = set()
+        for y in range(10, 62, 2):
+            for x in range(x0, x1):
+                v = h.cmd(f"quadpixel {x} {y}")
+                if not v.startswith("error"):
+                    out.add(tuple(int(c) for c in v.split(","))[:3])
+        return out
+    number, note = colors(14, 60), colors(100, 170)
+    # стендът пада на половин честота и според машината бави CPU (син) или GPU (оранжев): важното е, че не е бяло.
+    # Кой цвят за кого е: limiter в test_layer.cpp
+    assert {(0x1F, 0xA2, 0xF0), (0xFF, 0x7A, 0x2E)} & note
+    grey = {c for c in number | note | colors(60, 100) if max(c) - min(c) < 24 and min(c) > 0x60}
+    assert not grey                                                      # сивото „fps“ го няма
+    assert h.quit() == 0
+
+
+def test_performance_numbers_in_the_log(tmp_path):
+    # Редът „performance:“ на 900 кадъра: играта на стенда работи 6 ms на кадър при 90 Hz. На натоварена машина (CI)
+    # кадри може да се изпуснат: проверява се смисълът, не точните fps.
+    data = _perf_ini(tmp_path, "on = 1\n")
+    h = Harness(tmp_path)
+    h.cmd("appviews")
+    _frames(h, 905, cpu_ms=6, gpu=1)
+    assert h.quit() == 0
+    assert re.search(r"encoder -?\d+ %", (data / "layer.log").read_text(encoding="utf-8"))
+    line = next(x for x in (data / "layer.log").read_text(encoding="utf-8").splitlines() if "performance: 0" not in x
+                and "fps, 1% low" in x)
+    v = [float(x) for x in re.search(r"performance: ([\d.]+) fps, 1% low ([\d.]+), (\d+) Hz.*CPU ([\d.]+) ms \(([\d.]+) until the frame is sent\), "
+                                     r"GPU ([\d.]+) ms", line).groups()]
+    fps, low, hz, cpu, sent, gpu = v
+    assert hz == 90 and 20 < low <= fps <= 91
+    assert 5.9 <= cpu < 11 and 0 < sent <= cpu + 0.1 and 0 < gpu < 50
+
+
+def test_performance_panel_key_overlay_place_and_recenter(setup):
+    # Клавишът/бутонът включва панела и го записва; „Put it where I look“ го слага по погледа (по подразбиране е
+    # встрани); нулиране на пространството от VD: остава на мястото си спрямо седалката в стаята, като волана.
+    from pracing_mr import bindings, perf
+    h, data = setup
+    bit = {n: 1 << bindings.NAMES.index(n) for n in bindings.NAMES}
+    block = h.studio
+    write_angle(block, 0.0, mask=1)
+    h.sleep(1100)
+    h.cmd("appviews")
+    assert _frames(h, 3)["quad"] == "none"
+    _press(h, block, bit["perf_toggle"])
+    assert perf.load(data / "perf.ini").on
+    q = _frames(h, 60)
+    assert q["quad"] == "room" and q["ours"] == "1"        # над волана, отделен слой
+    _press(h, block, bit["overlay"])
+    _press(h, block, bit["menu_up"])                        # табовете
+    for _ in range(4):
+        _press(h, block, bit["menu_right"])                 # Hands, View, Panel, Stats
+    for _ in range(6):
+        _press(h, block, bit["menu_down"])
+    _press(h, block, bit["menu_select"])                    # Put it where I look
+    _press(h, block, bit["overlay"])
+    q = _frames(h, 5)
+    s, c = math.sin(math.radians(30)), math.cos(math.radians(30))
+    d = math.sqrt(0.43 ** 2 + 0.23 ** 2 + 0.75 ** 2)         # мястото по подразбиране: разстоянието остава
+    assert q["pos"] == pytest.approx((-d * s, 1.2, -d * c), abs=5e-3)
+    p = perf.load(data / "perf.ini")
+    assert (p.cockpit.x, p.cockpit.y, p.cockpit.z) == pytest.approx((0, 0, d), abs=5e-3) and not p.head
+    # след зареждането (kSpaceSettle)
+    h.sleep(SETTLE_MS)
+    write_angle(block, 0.0, mask=1)
+    # VD мести пространството с 0.1 м и 20°: новите координати на същото място в стаята
+    assert h.cmd("recenter 0.1 0 0 20 1") == "ok"
+    h.frame([])                                             # играта чете събитията тук
+    h.frame([])
+    q2 = _frames(h, 5)
+    a = math.radians(20)
+    x, z = q["pos"][0], q["pos"][2]
+    assert q2["pos"] == pytest.approx((x * math.cos(a) + z * math.sin(a) + 0.1, 1.2, -x * math.sin(a) + z * math.cos(a)),
+                                      abs=5e-3)
+    _press(h, block, bit["perf_toggle"])
+    assert _frames(h, 3)["quad"] == "none" and not perf.load(data / "perf.ini").on
+    assert h.quit() == 0
+    assert "performance panel placed where you look" in (data / "layer.log").read_text(encoding="utf-8")
+
+
+def test_runtime_that_refuses_the_performance_panel_keeps_the_wheel(tmp_path):
+    data = _perf_ini(tmp_path, "on = 1\n")
+    wheel_mesh.write_obj(hand_mesh("right"), data / "wheel.obj")
+    placement.save(placement.WheelPlacement(0.0, 1.2, Z, 0.0, 0.0), data / "wheel_pose.ini")
+    h = Harness(tmp_path, HARNESS_NO_QUAD="1")
+    h.cmd("appviews")
+    assert _frames(h, 90) == {"quad": "none", "ours": "1"}
+    assert lit(h.frame()) == ["right"]
+    assert h.quit() == 0
+    assert "off for this session" in (data / "layer.log").read_text(encoding="utf-8")
+
+
+def vram_line(tmp_path, msaa):
+    data = tmp_path / "PRacing-MR"
+    wheel_mesh.write_obj(hand_mesh("right"), data / "wheel.obj")
+    placement.save(placement.WheelPlacement(0.0, 1.2, Z, 0.0, 0.0), data / "wheel_pose.ini")
+    (data / "layer.ini").write_text(f"[layer]\nmsaa = {msaa}\n", encoding="ascii")
+    h = Harness(tmp_path)
+    h.frame([RIGHT])
+    h.sleep(5600)  # VramWatch мери на 5 s
+    h.frame([RIGHT])
+    assert h.quit() == 0
+    lines = [ln for ln in (data / "layer.log").read_text(encoding="utf-8").splitlines() if "vram: gpu" in ln]
+    assert lines, "no vram line"
+    return lines[-1]
+
+
+def test_vram_is_logged_for_studio(tmp_path):
+    from pracing_mr import sysinfo
+    plain = sysinfo.parse_vram(vram_line(tmp_path / "a", 1))
+    msaa = sysinfo.parse_vram(vram_line(tmp_path / "b", 4))
+    # Нашите байтове се броят винаги. Числата на картата: само при истинска карта. CI (21.12) рисува на WARP,
+    # софтуерната карта на Windows: тя казва 0 MB видео памет (тестът падна там с gpu 0).
+    assert plain["vram_pracing_mb"] > 0
+    if plain["vram_gpu_mb"] > 0 and plain["vram_game_mb"] > 0:
+        assert plain["vram_game_mb"] >= plain["vram_pracing_mb"]
+    # 512x512 на око: без MSAA поне целите (2 очи x 512x512x4 = 2 MB); 4x MSAA добавя поне цвета (2 x 4 MB).
+    # Измерено 21.12: 7 MB без MSAA, 17 MB с 4x (първо очаквах +14 с дълбочината; тя не е цялата 4x)
+    assert plain["vram_pracing_mb"] >= 2
+    assert msaa["vram_pracing_mb"] >= plain["vram_pracing_mb"] + 8
+    if plain.get("vram_all_mb", 0) > 0:  # броячите на Windows (на CI може да ги няма или да са 0)
+        assert plain["vram_all_mb"] >= plain["vram_game_mb"]

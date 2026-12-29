@@ -23,16 +23,18 @@ Download and news: **[pracinglab.com/en/pracing-mr](https://pracinglab.com/en/pr
 
 - **Your wheel, live:** the model follows the wheel angle from the base and turns with the real wheel.
 - **Wheel models from other people:** Studio shows the shared models with photos, downloads the ones you choose and
-  keeps them, so you can switch between wheels. **Share my model...** offers yours to everyone.
+  keeps them, so you can switch between wheels. Your own wheels are in the same list, with your names and notes for them
+  (the notes stay on your PC). **Share...** offers the chosen one to everyone.
 - **Your hands:** from the headset's hand tracking, either the real hands from the cameras or a Quest-style
   silhouette; margin and finger length can be tuned in the overlay.
 - **In-game overlay (Ctrl+F12):** move, tilt, turn and resize the wheel model while you sit in the car and look at
   the real wheel. Save a position and load it again later, or start over in front of you. The panel is
   semi-transparent, can be moved, and closes by itself when you stop pressing keys. Tab **View** sets the cropped
   field of view with a live preview and the resolution the game will render; it is saved for the next game start.
-- **Recenter like in the game:** sit, press Recenter, and the game's cockpit lines up with your wheel again. Put it
-  on the same wheel button you use to recenter the game. When Virtual Desktop resets the view (holding the Meta
-  button, or headset off and on), the wheel stays on the real one in your room.
+- **Recenter:** if the wheel is off, sit, press Recenter, and it comes back to where you saved it. You can put
+  it on the same wheel button you use to recenter the game. When Virtual Desktop resets the view (holding the Meta
+  button, or headset off and on), the wheel stays on the real one in your room. Or let the headset's reset recenter
+  the wheel too: one checkbox in Studio (**Cockpit view → Wheel → Position**), off by default.
 - **Shifter:** your H-pattern shifter stays in view next to the wheel. Turn it on in **Cockpit view → Shifter** and set
   its size there, or load a 3D model: your own or a shared one. Its place is set in the overlay. It is linked to the
   wheel, and its lever leans with your gear. In the overlay you choose if moving the wheel moves the whole cockpit.
@@ -41,10 +43,18 @@ Download and news: **[pracinglab.com/en/pracing-mr](https://pracinglab.com/en/pr
 - **Image and performance:** crop the game's field of view to save GPU (in Studio or in the overlay's View tab); in games with dynamic foveated rendering, move the sharp zone
   a bit down, where you really look while driving (nobody looks dead ahead; the headset has no eye
   tracking, so the game gets a fixed gaze, not a moving one); set antialiasing for the wheel and hands.
+- **Performance panel (Ctrl+Alt+F):** a small panel in the game with fps and 1% low, CPU and GPU frame time with
+  the headroom, what limits you when fps drops (CPU, GPU or the video encoding), a frame time graph with the limit of your headset (11.1 ms at
+  90 Hz), dropped frames, CPU and GPU load, clocks, GPU temperature and power (NVIDIA only for now), video memory,
+  resolution and Direct3D version. Every line can be turned on and off. The panel stays in the cockpit, so it is gone
+  when you turn away, or turns with your head. Set it in Studio (**Performance panel**, with a live
+  preview) or in the overlay's **Stats**
+  tab, which can also put it where you look and reset 1% low and dropped frames (for the last 30 s, 5 min or the whole session). When Virtual Desktop or SteamVR generate frames they do not tell the game:
+  the panel shows "half rate". The fps number is green when the game holds the headset's rate, orange a little below it,
+  red when it is far (at 90 Hz: 90-89, 88-86, 85 and less).
 - **Controls:** every action on a keyboard key or a button on your wheel or button box.
 
-Coming next: keyboard and mouse that show up when your hand comes near, a window to your legs
-and pedals, and a test drive cockpit to set everything up without a game.
+Coming next: keyboard and mouse that show up when your hand comes near, and a window to your legs and pedals.
 
 ## Getting started
 
@@ -67,7 +77,9 @@ and pedals, and a test drive cockpit to set everything up without a game.
    **Reset** to put the wheel in front of you, then move it onto the real one: **Ctrl+Up/Down** picks a row,
    **Ctrl+Left/Right** changes it (with Shift: finer steps), **Ctrl+Enter** presses a button. **Save** the position
    when it fits. You can also fine-tune it from **Cockpit view → Wheel → Position** in Studio.
-7. Later, sit the same way and press **Recenter** (**Ctrl+Alt+Space**) whenever the cockpit and the wheel are off.
+7. You do this once. Later, if the wheel is off, sit the same way, look straight ahead and press **Recenter**
+   (**Ctrl+Alt+Space**): the wheel comes back to where you saved it. Best is to give Recenter the same key or wheel
+   button that resets VR in your game (Studio, **Controls**), so both move together.
 
 Studio must be running while you drive: it sends the wheel angle to the game.
 
@@ -82,6 +94,7 @@ Studio must be running while you drive: it sends the wheel angle to the game.
 | Ctrl+Enter | Overlay: press the button (Save, Load, Recenter, Reset) |
 | Ctrl+Alt+M | Show / hide the wheel |
 | Ctrl+Alt+H | Show / hide the hands |
+| Ctrl+Alt+F | Show / hide the performance panel |
 | Ctrl+Alt+P | Pause the whole layer (the game exactly as without PRacing MR, to compare) |
 
 The hands' look, margin and finger length are in the overlay (tab **Hands**). The keys can be changed, or put on
@@ -198,15 +211,18 @@ page, with a box for each choice; both can be changed any time in Studio, **Abou
 
 - **Report a problem** sends what the form shows, only when you click Send, to `pracinglab.com` (stored privately),
   with a random installation number (the same as for usage data), so reports from the same PC can be told apart.
-- **Wheel models:** opening the list and downloading asks GitHub, nothing about you is sent. **Share my model...** sends
+- **Wheel models:** opening the list and downloading asks GitHub, nothing about you is sent. **Share...** sends
   what the form shows (model, photo, brand, model name, description; your name and e-mail only if you give them), only
   when you click Share. The e-mail stays private with the developer; the rest is public after a check.
   The models are in the [wheel-models](https://github.com/pstefanov89/PRacing-MR/tree/wheel-models) branch
   here. The place and time a phone saves in a photo are removed; the installation number is not sent.
-- **Anonymous usage data**, only if you say yes (in the installer, or Studio asks in a small window until you answer; About turns it off at any
-  time): once a day, a random installation number, the Studio version, your PC (Windows, CPU, GPU, RAM, OpenXR
-  runtime, headset), the games the layer ran in and the main PRacing MR settings. No name, no paths, no contact; your
-  IP address is not stored. **What is sent** in Studio shows the exact data.
+- **Anonymous usage data**, only if you say yes (in the installer, or Studio asks in a small window until you answer;
+  About turns it off at any time): once a day, a random installation number, the Studio version, your PC (Windows,
+  CPU, GPU, RAM, OpenXR runtime, headset), the name and model number of your wheel base, the games the layer ran in,
+  how much video memory (VRAM) was used in the car (all programs, the game, PRacing MR) and the main PRacing MR
+  settings. No name, no paths, no contact; your IP address is not stored. **What is sent** in Studio shows the exact
+  data. When something new is added to this list, Studio asks first; until you say yes, only what you agreed to is
+  sent.
 - **Update check** (on unless you turn it off: installer or About, "Check for updates when Studio starts"): at start,
   Studio asks GitHub for the latest releases and what is new in them (a plain request to `api.github.com`, nothing about you or your PC
   is sent). **Check for updates** in About works either way.
@@ -216,6 +232,7 @@ page, with a box for each choice; both can be changed any time in Studio, **Abou
 
 ## License
 
-Free and open source under the GNU GPL v3 ([LICENSE](LICENSE)).
+Free and open source under the GNU GPL v3 ([LICENSE](LICENSE)). The name and logo are not part of it:
+see [TRADEMARKS.md](TRADEMARKS.md).
 
 Made by Preslav at [PRacing Lab](https://www.pracinglab.com/).

@@ -1,5 +1,9 @@
 feature
 - Wheel models: a list of models shared by other people, with photos; download the ones you want and choose which to load
+- Your own wheels (the one in the game and the one before it) are in the same list: set the brand and model, add a note, delete or share them, with the buttons or a right click
+- One window for all models: open your own 3D file (it is in the list right away, marked as not saved), load (also with a double click), share, export; the page shows the name of the model
+- A wheel once imported with the wrong diameter: Studio says what the file itself says; one click fixes it, another keeps yours
+- Previous model only shows the old model; it goes into the game with Save to game. It also works right after a change, without Revert first
 - Share my model: offer your own wheel model to everyone, with brand, model, description and a photo
 - Loading another model keeps your own in the list as "My wheel", so you can always go back to it
 - A new wheel file sets its own diameter when the size is in the file; check it before you save

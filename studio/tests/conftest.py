@@ -26,3 +26,22 @@ def test_layer_keys(monkeypatch):
         winreg.DeleteKey(winreg.HKEY_CURRENT_USER, base)
     except OSError:
         pass
+
+
+@pytest.fixture(autouse=True, scope="session")
+def close_qt_at_the_end():
+    """27.12: test_model_library минаваше (25 passed), а процесът падаше след това (exit 139): останалите прозорци се
+    триеха при затварянето на Python, след Qt. Самото Studio излиза чисто (15 от 15 пробвани затваряния)."""
+    yield
+    widgets = sys.modules.get("PySide6.QtWidgets")
+    app = widgets.QApplication.instance() if widgets else None
+    if app is None:
+        return
+    import gc
+    from PySide6.QtCore import QCoreApplication, QEvent
+    for w in widgets.QApplication.topLevelWidgets():
+        w.close()
+        w.deleteLater()
+    QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
+    app.processEvents()
+    gc.collect()

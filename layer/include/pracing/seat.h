@@ -49,6 +49,56 @@ inline WheelPlacement RecenterPlacement(const SeatFrame& before, const SeatFrame
 // Седалката след изместване на пространството (тя е място в стаята, както воланът).
 inline SeatFrame ShiftSeat(const Pose& shift, const SeatFrame& s) { return SeatFromHead(ComposePose(shift, SeatPose(s))); }
 
+// Изместването на пространството от скока на главата (преди -> след), само по хоризонтала: нулирането не накланя
+// стаята. 28.12: с пълното завъртане наклонът на главата влизаше във волана (-7.4° стана -12.6° след един скок) и
+// мястото му спрямо седалката се разваляше; така воланът, седалката и записаното се местят като едно цяло.
+inline Pose LevelShift(const Pose& head_before, const Pose& head_after) {
+  return SeatShift(SeatFromHead(head_before), SeatFromHead(head_after));
+}
+
+// 28.12: седалката, с която се записва мястото (Save). Старата, ако главата е още при нея (рецентрирал е и после е
+// нагласил); иначе тя е от друго сядане и главата сега е по-вярна.
+inline SeatFrame SeatForSave(const SeatFrame& seat, bool valid, const Pose& head) {
+  float dp = 0, dr = 0;
+  const SeatFrame here = SeatFromHead(head);
+  PoseDelta(SeatPose(here), SeatPose(seat), &dp, &dr);
+  return valid && dp <= 0.10f && dr <= 10.0f ? seat : here;
+}
+
+// 29.12: кой малък скок (SpaceWatch::step) е нулиране. Само по събитието не стига: в лога на iRacing при зареждане
+// обикновеното движение на главата мина за скокове и воланът се завъртя с 20°. Нулирането слага началото при главата
+// (в лога: до 1 см и 1° след него), идва до ~40 ms от събитието и е едно на събитие.
+struct ResetSteps {
+  double before_s = 0.10, after_s = 0.05;
+  double event_at = -1e9, step_at = -1e9;
+  Pose pending{};
+
+  static bool AtOrigin(const Pose& head) {
+    const SeatFrame h = SeatFromHead(head);
+    return std::sqrt(h.p.x * h.p.x + h.p.z * h.p.z) <= 0.02f && std::fabs(h.yaw_deg) <= 3.0f;
+  }
+  bool OnStep(double now, const Pose& head, const Pose& shift, Pose* apply) {
+    if (!AtOrigin(head)) return false;
+    if (now - event_at <= after_s) {
+      event_at = -1e9;
+      *apply = shift;
+      return true;
+    }
+    pending = shift;
+    step_at = now;
+    return false;
+  }
+  bool OnEvent(double now, Pose* apply) {
+    if (now - step_at <= before_s) {
+      step_at = event_at = -1e9;
+      *apply = pending;
+      return true;
+    }
+    event_at = now;
+    return false;
+  }
+};
+
 inline std::string FormatSeat(const SeatFrame& s) {
   char buf[96];
   std::snprintf(buf, sizeof(buf), "position %.5f %.5f %.5f\nyaw %.3f\n", s.p.x, s.p.y, s.p.z, s.yaw_deg);

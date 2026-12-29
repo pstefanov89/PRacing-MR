@@ -297,7 +297,7 @@ def test_release_notes_only_the_changelog_lines():
     assert updates.release_notes(body) == ("Report a problem from Studio", "Uses REPORT_KEY")
     assert updates.release_notes(GENERATED) == ()          # само автоматичните бележки на GitHub: за програмисти
     assert updates.release_notes(None) == () and updates.release_notes("") == ()
-    many = "\n".join(f"- line {i}" for i in range(30))
+    many = "\n".join(f"- line {i}" for i in range(2 * updates.MAX_NOTES))
     assert len(updates.release_notes(many)) == updates.MAX_NOTES
 
 

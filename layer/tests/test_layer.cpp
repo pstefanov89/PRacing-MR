@@ -5,6 +5,7 @@
 #include <fstream>
 #include <iterator>
 #include <string>
+#include <tuple>
 #include <vector>
 
 #include "pracing/actions.h"
@@ -17,8 +18,10 @@
 #include "pracing/layer_quality.h"
 #include "pracing/obj_mesh.h"
 #include "pracing/overlay_menu.h"
+#include "pracing/perf.h"
 #include "pracing/seat.h"
 #include "pracing/shm_layout.h"
+#include "pracing/vram.h"
 #include "pracing/legacy_files.h"
 #include "pracing/space_watch.h"
 #include "pracing/wheel_angle.h"
@@ -542,10 +545,10 @@ int main(int argc, char** argv) {
     LayerQuality q;
     // 10.12: golden с edge (не по подразбиране, за да личи, че се чете); 12.12: и hide_hands 0
     // 17.12: recenter_auto е махнат (не се ползваше от 11.12)
-    CHECK(ParseLayerQuality(q_text, &q) && q.msaa == 2 && q.edge == 3 && !q.hide_hands);
+    CHECK(ParseLayerQuality(q_text, &q) && q.msaa == 2 && q.edge == 3 && !q.hide_hands && q.recenter_headset);
     LayerQuality q_def;
     CHECK(q_def.hide_hands);
-    CHECK(ParseLayerQuality("[layer]\nmsaa = 2\nrecenter_auto = 1\n", &q_def) && q_def.hide_hands);
+    CHECK(ParseLayerQuality("[layer]\nmsaa = 2\nrecenter_auto = 1\n", &q_def) && q_def.hide_hands && !q_def.recenter_headset);
     CHECK(FormatLayerQuality(q) == q_text);
     LayerQuality q_odd;
     CHECK(ParseLayerQuality("[layer]\nmsaa = 3\n", &q_odd) && q_odd.msaa == 2);
@@ -601,6 +604,7 @@ int main(int argc, char** argv) {
     // 16.12: hands_mode/border/запасът са махнати; пренаредените клавиши в golden са на hands_toggle и recenter
     CHECK(bb.keys[kActHandsToggle].ctrl && !bb.keys[kActHandsToggle].alt && bb.keys[kActHandsToggle].key == 'V');
     CHECK(bb.keys[kActPause].key == 0);  // none
+    CHECK(bb.keys[kActPerfToggle].key == vk::kF1 + 5);  // 24.12: ново действие, добавено и в golden файла
     CHECK(bb.keys[kActRecenter].alt && !bb.keys[kActRecenter].ctrl && bb.keys[kActRecenter].key == vk::kSpace);
     CHECK(FormatBindings(bb) == b_text);
     // по подразбиране: точно сегашните Ctrl+Alt клавиши (без махнатите A и O)
@@ -630,10 +634,11 @@ int main(int argc, char** argv) {
     // 16.12: махнатите действия (reload, border) в стар файл се пропускат като непознати
     CHECK(ParseBindings("[bindings]\nfuture_action = ctrl+Q\nreload = none\nborder = alt+B\npause = none\n", &keep_b));
     CHECK(keep_b.keys[kActPause].key == 0 && keep_b.keys[kActWheelToggle].key == 'M');  // липсващите: подразб.
-    // Recenter: Ctrl+Alt+Space. 26.12: последното вече е shifter_toggle (27.12: buttonbox_toggle); новите са само накрая, за да не се
-    // разместят битовете на старите в ShmBlock::actions
-    CHECK(std::string(ActionTable()[kActRecenter].name) == "recenter");
-    CHECK(std::string(ActionTable()[kActionCount - 1].name) == "buttonbox_toggle" && def.keys[kActButtonBoxToggle].key == 'B' && def.keys[kActShifterToggle].key == 'G');
+    // новите действия се добавят в края, старите битове остават: 24.12 perf_toggle, 26.12 shifter_toggle, 27.12
+    // buttonbox_toggle (29.12: след сливането са в реда, в който излизат)
+    CHECK(kActPerfToggle == 10 && FormatCombo(def.keys[kActPerfToggle]) == "ctrl+alt+F");
+    CHECK(kActRecenter == 9 && std::string(ActionTable()[kActRecenter].name) == "recenter");
+    CHECK(kActButtonBoxToggle == kActionCount - 1 && std::string(ActionTable()[kActButtonBoxToggle].name) == "buttonbox_toggle" && def.keys[kActButtonBoxToggle].key == 'B' && def.keys[kActShifterToggle].key == 'G');
     CHECK(def.keys[kActRecenter].key == vk::kSpace && def.keys[kActRecenter].ctrl && def.keys[kActRecenter].alt);
   }
 
@@ -781,6 +786,40 @@ int main(int argc, char** argv) {
       h2.p.z += 0.19f;
       CHECK(!st.Update(h2, &dp, &dr, 100.301) && dp > 0.18f);
       CHECK(!st.Update(h2, &dp, &dr, 100.312));                // следващият кадър: наравно с последната поза
+      // 29.12 (iRacing): нулиране с 3 см и 10° (под границите за скок) по време на завъртане на главата с 60°/s:
+      // малък скок, и изместването е точно неговото, без движението на главата. Самото движение не е скок.
+      SpaceWatch sm;
+      auto turned = [](float deg) { return Pose{QuatAxisAngle({0, 1, 0}, deg * kDegToRad), {0.0f, 1.1f, 0.0f}}; };
+      for (int i = 0; i < 20; ++i) CHECK(!sm.Update(turned(i * 0.66f), &dp, &dr, 5 + i * 0.011) && !sm.step);
+      const Pose reset{QuatAxisAngle({0, 1, 0}, 10 * kDegToRad), {0.03f, 0, 0}};
+      CHECK(!sm.Update(ComposePose(reset, turned(20 * 0.66f)), &dp, &dr, 5 + 20 * 0.011) && sm.step);
+      const Pose moved = LevelShift(sm.expected, sm.last);
+      NEAR(SeatFromHead(moved).yaw_deg, 10.0f, 0.05f);
+      NEAR(moved.p.x, 0.03f, 1e-3);
+      CHECK(!sm.Update(ComposePose(reset, turned(21 * 0.66f)), &dp, &dr, 5 + 21 * 0.011) && !sm.step);
+      // рязко тръгване на главата: най-много един кадър, после е движение (иначе воланът щеше да върви с нея)
+      SpaceWatch go;
+      int steps = 0;
+      for (int i = 0; i < 30; ++i) steps += (go.Update(turned(i < 10 ? 0 : (i - 10) * 4.0f), &dp, &dr, 5 + i * 0.011), go.step);
+      CHECK(steps == 1);
+      // малък скок е нулиране само до събитието, веднъж, и ако след него главата е в началото
+      ResetSteps rs;
+      Pose ap, o{{0, 0, 0, 1}, {0.004f, 1.2f, 0.006f}}, away{{0, 0, 0, 1}, {0.06f, 1.2f, 0}};
+      const Pose sh{QuatAxisAngle({0, 1, 0}, 8 * kDegToRad), {0.03f, 0, 0}};
+      CHECK(!rs.OnStep(10.00, o, sh, &ap) && rs.OnEvent(10.036, &ap) && std::fabs(ap.p.x - 0.03f) < 1e-6);
+      CHECK(!rs.OnStep(10.06, o, sh, &ap) && !rs.OnStep(10.09, o, sh, &ap));   // движението на главата след него: не
+      CHECK(!rs.OnEvent(12.0, &ap) && !rs.OnStep(12.01, away, sh, &ap) && rs.OnStep(12.02, o, sh, &ap));
+      CHECK(!rs.OnEvent(14.0, &ap) && !rs.OnStep(14.3, o, sh, &ap));           // далеч от събитието
+      // Ctrl+F9 и Windows казва, че Ctrl е пуснат: брои се за натиснат до следващото му натискане
+      CtrlLatch cl;
+      cl.Update(1.0, true), cl.Update(1.1, false), cl.Opened(1.2);
+      CHECK(cl.latched);
+      cl.Update(2.0, false);
+      CHECK(cl.latched);
+      cl.Update(2.1, true);
+      CHECK(!cl.latched);
+      cl.Update(2.2, false), cl.Opened(5.0);
+      CHECK(!cl.latched);                                      // отворен само с F9
     }
     // 09.12 (AC: свалени/сложени очила): STAGE се мести; воланът се мести със същото изместване, за да остане на
     // мястото си в стаята. Изместването е скокът на главата (истинската глава за кадър не мърда).
@@ -951,12 +990,13 @@ int main(int argc, char** argv) {
     m.Apply(k_down, t);  // Down / up
     m.Apply(k_left, t);
     NEAR(w.p.y, 0.995f, 1e-6);
-    m.Apply(k_down, t);  // Closer / farther: надясно = по-далеч (-Z при yaw 0)
+    m.Apply(k_down, t);  // 29.12: Farther / closer, надясно = по-близо (+Z при yaw 0); беше обратно
     m.Apply(k_right, t);
-    NEAR(w.p.z, -0.505f, 1e-6);
+    NEAR(w.p.z, -0.495f, 1e-6);
     m.Apply(k_down, t);  // Tilt
     m.Apply(k_right, t);
-    NEAR(w.pitch_deg, 1.0f, 1e-6);
+    NEAR(w.pitch_deg, -1.0f, 1e-6);  // 29.12: надясно = горният край назад, числото расте
+    CHECK(m.Lines(t)[5].value == "1.0\xC2\xB0");
     m.Apply(k_down, t);  // Turn: надясно -> yaw намалява (като „Turn right“), показва се +1.0°
     m.Apply(k_right, t);
     NEAR(w.yaw_deg, -1.0f, 1e-6);
@@ -1085,7 +1125,56 @@ int main(int argc, char** argv) {
     NEAR(panel.timeout_s, kMaxOverlayTimeoutS, 0);
     CHECK(!OverlayIdleExpired(10.0, 0.0, 15.0f) && OverlayIdleExpired(15.0, 0.0, 15.0f) &&
           !OverlayIdleExpired(1e6, 0.0, 0.0f));
-    m.Apply(k_down, t);  // табовете; надясно: обратно на Wheel (с превъртане)
+    m.Apply(k_down, t);  // табовете; надясно: Stats, Stats list и чак тогава обратно на Wheel (24.12: два нови таба)
+    m.Apply(k_right, t);
+    PerfConfig perf;
+    CHECK(m.tab == OverlayMenu::kTabStats && m.Rows().size() == 15);
+    m.Apply(k_down, t);
+    CHECK(m.Apply(k_right, t) == kOvNone);  // слоят не е дал настройките: нищо
+    t.perf = &perf;
+    CHECK(m.Lines(t)[1].label == "Show performance" && m.Lines(t)[1].value == "Off");
+    CHECK(m.Apply(k_enter, t) == kOvPerf && perf.on);
+    m.Apply(k_down, t);
+    CHECK(m.Lines(t)[2].value == "Medium");
+    CHECK(m.Apply(k_right, t) == kOvPerf && perf.show == kPerfFull);
+    CHECK(m.Apply(k_right, t) == kOvPerf && perf.show == kPerfSmall);
+    m.Apply(k_down, t);  // Stays in: двете места са отделни
+    m.Apply(k_down, t);
+    m.Apply(k_right, t);
+    NEAR(perf.cockpit.x, 0.44f, 1e-5);
+    m.Apply(k_up, t);
+    CHECK(m.Apply(k_enter, t) == kOvPerf && perf.head && m.Lines(t)[3].value == "My view (turns with me)");
+    m.Apply(k_down, t);
+    m.Apply(k_left, t);
+    NEAR(perf.front.x, 0.17f, 1e-5);
+    NEAR(perf.cockpit.x, 0.44f, 1e-5);
+    // 27.12: наклон и завъртане; 29.12: въртене, а наклонът надясно е назад
+    for (auto [at, v, by] : {std::tuple{8, &perf.front.tilt_deg, -1.0f}, {9, &perf.front.turn_deg, 1.0f}, {10, &perf.front.roll_deg, 1.0f}}) {
+      const int was_row = m.row;
+      m.row = at;
+      CHECK(m.Apply(k_right, t) == kOvPerf && *v == by && perf.cockpit.tilt_deg == 0);
+      m.row = was_row;
+    }
+    m.Apply(k_down, t);
+    m.Apply(k_down, t);
+    CHECK(m.Lines(t)[6].button && m.Apply(k_enter, t) == kOvPerfHere);
+    m.row = 13;  // 27.12: за колко време; после отначало (при изключен панел няма какво)
+    CHECK(m.Lines(t)[13].value == "Last 30 s" && m.Apply(k_enter, t) == kOvPerf && m.Lines(t)[13].value == "Last 5 min");
+    CHECK(m.Apply(k_right, t) == kOvPerf && perf.over == kPerfOverSession && m.Apply(k_right, t) == kOvPerf && perf.over == kPerfOver30s);
+    m.row = 14;
+    CHECK(m.Lines(t)[14].button && m.Apply(k_enter, t) == kOvPerfReset);
+    perf.on = false;
+    CHECK(m.Apply(k_enter, t) == kOvNone);
+    perf.on = true;
+    m.row = 6;
+    for (int i = 0; i < 6; ++i) m.Apply(k_up, t);  // табовете
+    m.Apply(k_right, t);
+    CHECK(m.tab == OverlayMenu::kTabStatsList && m.Rows().size() == kPerfItemCount + 1u);
+    m.Apply(k_up, t);  // последният ред: графиката
+    CHECK(m.Lines(t)[kPerfItemCount].label == "Frame time graph" && m.Lines(t)[kPerfItemCount].value == "Off");
+    CHECK(m.Apply(k_enter, t) == kOvPerf && perf.show == (kPerfSmall | PerfBit(kPerfGraph)));
+    CHECK(std::string(PerfViewName(perf.show)) == "Custom");
+    m.Apply(k_down, t);
     m.Apply(k_right, t);
     CHECK(m.tab == OverlayMenu::kTabWheel);
     // без поставен волан местенето не прави нищо; при ново отваряне показаните мм са от нула
@@ -1134,7 +1223,7 @@ int main(int argc, char** argv) {
     CHECK(ConvertLegacy("pracing-layer 1\nmsaa 1\nedge 1\nkey 0 0 180\nrecenter_auto 1\nhide_hands 1\nsoft 5\n", &ini));
     LayerQuality lq;
     CHECK(ParseLayerQuality(ini, &lq) &&
-          FormatLayerQuality(lq) == "[layer]\nmsaa = 1\nedge = 1\nkey = 0 0 180\nhide_hands = 1\n");
+          FormatLayerQuality(lq) == "[layer]\nmsaa = 1\nedge = 1\nkey = 0 0 180\nhide_hands = 1\nrecenter_headset = 0\n");
     CHECK(ConvertLegacy("pracing-seat 1\n0.07760 1.31953 -0.03228 4.050\n", &ini) &&
           ini == "[seat]\nposition = 0.07760 1.31953 -0.03228\nyaw = 4.050\n");
     CHECK(ConvertLegacy("pracing-wheel-pose 1\n0.05836 1.39159 -0.46987 4.917 -6.179 0.9700\n", &ini));
@@ -1305,6 +1394,352 @@ int main(int argc, char** argv) {
     m.tab = OverlayMenu::kTabButtonBox;
     m.SetObjects(true, false);
     CHECK(m.tab == OverlayMenu::kTabWheel);
+  }
+
+  // 24.12: панелът с производителността (perf.h); golden общ с studio/tests/test_perf.py
+  {
+    std::string p_path = path.substr(0, path.find_last_of("/\\") + 1) + "perf.ini";
+    std::ifstream perf_file(p_path, std::ios::binary);
+    std::string p_text((std::istreambuf_iterator<char>(perf_file)), {});
+    PerfConfig c;
+    CHECK(ParsePerf(p_text, &c) && FormatPerf(c) == p_text);
+    CHECK(c.on && c.head && c.cockpit.x == -0.45f && c.cockpit.tilt_deg == -12.5f && c.front.y == -0.08f && c.front.tilt_deg == 7 && c.cockpit.roll_deg == 20 && c.front.roll_deg == -3 && c.size_m == 0.35f && c.over == kPerfOver5min);
+    CHECK(!ParsePerf("[perf]\nover = 1h\n", &c));
+    CHECK(c.show == (PerfBit(kPerfFps) | PerfBit(kPerfCpuCore) | PerfBit(kPerfGpuTemp) | PerfBit(kPerfVram) |
+                     PerfBit(kPerfGraph)));
+    PerfConfig d;
+    CHECK(!d.on && !d.head && d.show == kPerfMedium);
+    CHECK(ParsePerf("[perf]\nshow = none\nsize = 500\ncockpit = 30.0 -15.0\nnew_key = a b c\n", &d) && d.show == 0 &&
+          d.size_m == kMaxPerfSize && d.cockpit.x == PerfConfig{}.cockpit.x);  // две числа: старите ъгли, пропускат се
+    CHECK(FormatPerf(d).find("show = none\n") != std::string::npos);
+    CHECK(ParsePerf("[perf]\nshow = fps from_the_future\n", &d) && d.show == PerfBit(kPerfFps));
+    CHECK(!ParsePerf("[perf]\nfixed_to = moon\n", &d) && !ParsePerf("[perf]\nhead = 1\n", &d) &&
+          !ParsePerf("[layer]\n", &d));
+
+    // мястото: 1 м вдясно, лицето (+Z) към човека
+    PerfConfig side;
+    side.cockpit = {1, 0, 0};
+    Pose lp = PerfLocalPose(side);
+    Vec3 face = Rotate(lp.q, {0, 0, 1});
+    NEAR(lp.p.x, 1.0f, 1e-5);
+    NEAR(lp.p.z, 0.0f, 1e-5);
+    NEAR(face.x, -1.0f, 1e-5);
+    // където и да е, без свой наклон гледа точно към човека и не е накривен
+    for (PerfPlace at : {PerfPlace{0.4f, -0.3f, 0.7f}, {-0.5f, 0.4f, 0.6f}, {0, 0.9f, 0.2f}, {0, 0, 1}}) {
+      side.cockpit = at;
+      lp = PerfLocalPose(side);
+      const float dist = std::sqrt(lp.p.x * lp.p.x + lp.p.y * lp.p.y + lp.p.z * lp.p.z);
+      face = Rotate(lp.q, {0, 0, 1});
+      NEAR(face.x, -lp.p.x / dist, 1e-5);
+      NEAR(face.y, -lp.p.y / dist, 1e-5);
+      NEAR(face.z, -lp.p.z / dist, 1e-5);
+      NEAR(Rotate(lp.q, {1, 0, 0}).y, 0, 1e-5);
+    }
+    side.cockpit = {0, 0, 1, 30, 0};   // обърнат надясно; после наклонен: горният край към човека
+    NEAR(Rotate(PerfLocalPose(side).q, {0, 0, 1}).x, -0.5f, 1e-5);
+    side.cockpit = {0, 0, 1, 0, 30};
+    NEAR(Rotate(PerfLocalPose(side).q, {0, 1, 0}).z, 0.5f, 1e-5);
+    // „където гледам“: седалка, завъртяна на 40°, глава, наведена напред и гледаща надолу и надясно: панелът
+    // излиза на същото разстояние по погледа; наклонът му остава
+    Pose sit{QuatAxisAngle({0, 1, 0}, 0.7f), {1, 1.2f, 2}};
+    Pose gaze{QuatMul(sit.q, QuatMul(QuatAxisAngle({0, 1, 0}, -0.5f), QuatAxisAngle({1, 0, 0}, -0.3f))),
+              {1.05f, 1.15f, 1.9f}};
+    PerfConfig here;
+    here.cockpit = {0, 0, 0.9f, 0, 12};
+    PlacePerfWhereLooking(&here, sit, gaze);
+    PerfConfig rolled;  // 29.12: + = по часовника за човека: горният край отива надясно
+    rolled.cockpit = {0, 0, 1};
+    rolled.cockpit.roll_deg = 90;
+    NEAR(Rotate(PerfLocalPose(rolled).q, {0, 1, 0}).x, 1.0f, 1e-5);
+    CHECK(!here.head && here.cockpit.x > 0 && here.cockpit.y < 0 && here.cockpit.tilt_deg == 12);
+    Vec3 got = ComposePose(sit, PerfLocalPose(here)).p, want = Add(gaze.p, Rotate(gaze.q, {0, 0, -0.9f}));
+    NEAR(got.x, want.x, 1e-3);
+    NEAR(got.y, want.y, 1e-3);
+    NEAR(got.z, want.z, 1e-3);
+    // 27.12 (потребителят): закачен за погледа остава там, в средата му; мястото в кокпита не се пипа
+    here.head = true;
+    here.front = {0.3f, 0.4f, 1.2f};
+    const float was_x = here.cockpit.x;
+    PlacePerfWhereLooking(&here, sit, gaze);
+    CHECK(here.head && here.front.x == 0 && here.front.y == 0 && here.cockpit.x == was_x);
+    NEAR(here.front.z, 1.3f, 1e-5);
+
+    // 90 Hz: 1000 кадъра по 11.1 ms, от тях 10 по 33.3 (по 2 изпуснати): 1% low = 30 fps
+    PerfHistory h;
+    for (int i = 0; i < 1000; ++i) {
+      const bool slow = i % 100 == 50;
+      h.Push({slow ? 33.333f : 11.111f, slow ? 30.0f : 6.0f, slow ? 3 : 1});
+      h.PushGpu(9.0f);
+    }
+    PerfNumbers n;
+    n.hz = 90;
+    FillPerfNumbers(h, &n);
+    NEAR(n.low, 30.0f, 0.1f);
+    CHECK(n.dropped == 20 && !n.half_rate && n.fps > 80 && n.fps < 91);
+    NEAR(n.gpu_ms, 9.0f, 1e-3);
+    CHECK(n.limiter == PerfLimiter::kNone && n.graph_cpu.size() == kPerfGraphFrames && n.graph_gpu.size() == kPerfGraphFrames);
+    CHECK(n.graph_dropped[kPerfGraphFrames - 50] && !n.graph_dropped[kPerfGraphFrames - 1]);  // най-старото е първо
+    // картата е работила за играта 45 % от времето: 9 ms са с паузите, чистите са под 5.5
+    PerfNumbers idle = n;
+    idle.game_gpu_share = 45;
+    FillPerfNumbers(h, &idle);
+    // 27.12: делът е от последната секунда (вътре има един двоен кадър), а fps вече е от половин: 0.45 * 11.36 ms
+    NEAR(idle.gpu_ms, 5.11f, 0.03f);
+    CHECK(idle.gpu_ms < 5.7f && idle.graph_gpu.back() < 5.7f);
+    // пръстенът се е превъртял: само последните кадри, в правилния ред
+    for (int i = 0; i < 5000; ++i) h.Push({10.0f, static_cast<float>(i), 1});
+    CHECK(h.Size() == 4500 && h.At(0).cpu_ms == 4999.0f && h.At(4499).cpu_ms == 500.0f);
+    // дълга дупка (зареждане): отначало, без „1 fps“
+    h.Push({4000.0f, 5.0f, 360});
+    CHECK(h.Size() == 0);
+    FillPerfNumbers(h, &n);
+    CHECK(n.fps == 0 && n.low == 0 && n.dropped == 0 && n.graph_cpu.empty());
+    // постоянно през едно опресняване: половин честота, а не изпуснати кадри
+    for (int i = 0; i < 200; ++i) h.Push({22.2f, 12.0f, i == 100 ? 4 : 2});
+    FillPerfNumbers(h, &n);
+    CHECK(n.half_rate && n.dropped == 2);
+    NEAR(n.fps, 45.0f, 0.2f);
+
+    CHECK(FindLimiter(8, 14, 11.1f, -1) == PerfLimiter::kGpu && FindLimiter(14, 8, 11.1f, 99) == PerfLimiter::kCpu);
+    // двамата над границата: времето на GPU включва чакането за CPU -> решава натоварването
+    CHECK(FindLimiter(14, 13.8f, 11.1f, 60) == PerfLimiter::kCpu && FindLimiter(14, 13.8f, 11.1f, 97) == PerfLimiter::kGpu);
+    CHECK(FindLimiter(0, 14, 11.1f, 99) == PerfLimiter::kUnknown);
+
+    // CPU времето. Една нишка: 6 ms работа, 3 ms чакане в xrWaitSwapchainImage, 2 ms след xrEndFrame
+    CpuFrameClock k;
+    k.WaitEnter(0);
+    k.WaitExit(0.001, 7);
+    k.BeginExit(0.001, 7);
+    k.Blocked(0.003, 7);
+    NEAR(k.EndEnter(0.010), 6.0f, 1e-3);
+    NEAR(k.SentMs(), 6.0f, 1e-3);  // 27.12: само до пращането на кадъра
+    k.WaitEnter(0.012);  // цялата работа на нишката: 11 - 3 = 8
+    k.WaitExit(0.020, 7);
+    k.BeginExit(0.020, 7);
+    NEAR(k.EndEnter(0.021), 8.0f, 1e-3);
+    NEAR(k.SentMs(), 1.0f, 1e-3);
+    // отделна нишка за рисуване (8): чака в runtime-а, но това не е чакане на нишка 7
+    k.WaitEnter(0.022);  // 7: 2 ms
+    k.WaitExit(0.030, 7);
+    k.BeginExit(0.030, 8);
+    k.Blocked(0.004, 8);
+    NEAR(k.EndEnter(0.039), 5.0f, 1e-3);
+
+    // 27.12: нашата работа в xrEndFrame (2 ms) не е време на играта
+    CpuFrameClock own;
+    own.WaitEnter(0);
+    own.WaitExit(0.001, 7);
+    own.BeginExit(0.001, 7);
+    own.EndEnter(0.005);
+    own.Blocked(0.002, 7);
+    own.WaitEnter(0.008);
+    own.WaitExit(0.010, 7);
+    own.BeginExit(0.010, 7);
+    NEAR(own.EndEnter(0.012), 5.0f, 1e-3);
+
+    // 27.12: времената са за последната четвърт секунда: скок се вижда веднага, fps остава спокойно
+    PerfHistory jump;
+    for (int i = 0; i < 300; ++i) {
+      jump.Push({11.111f, i < 270 ? 4.0f : 9.0f, 1});
+      jump.PushGpu(i < 270 ? 6.0f : 10.0f);
+    }
+    PerfNumbers jn;
+    jn.hz = 90;
+    FillPerfNumbers(jump, &jn);
+    NEAR(jn.cpu_ms, 9.0f, 1e-3);
+    NEAR(jn.gpu_ms, 10.0f, 1e-3);
+    NEAR(jn.fps, 90.0f, 0.1f);
+
+    // 27.12: 5 минути и цялата сесия. 10 мин при 90 Hz; първите 2 мин по един двоен кадър на 100, после гладко
+    PerfTotals sum;
+    auto drive = [&](int n, bool rough) {
+      for (int i = 0; i < n; ++i) sum.Push(rough && i % 100 == 50 ? PerfFrame{22.222f, 4, 2} : PerfFrame{11.111f, 4, 1});
+    };
+    float low5 = 0, low_all = 0;
+    int drop5 = 0, drop_all = 0;
+    drive(90, false);
+    sum.Get(kPerfOverSession, &low_all, &drop_all);
+    CHECK(low_all == 0 && drop_all == 0);  // под 100 кадъра няма 1% low
+    drive(10800, true);
+    drive(90, false);  // кадърът се брои секунда по-късно
+    sum.Get(kPerfOver5min, &low5, &drop5);
+    CHECK(drop5 == 108);
+    NEAR(low5, 45.0f, 0.2f);
+    drive(43200, false);
+    sum.Get(kPerfOver5min, &low5, &drop5);
+    sum.Get(kPerfOverSession, &low_all, &drop_all);
+    CHECK(drop5 == 0 && drop_all == 108);
+    NEAR(low5, 90.0f, 0.1f);
+    CHECK(low_all > 72 && low_all < 80);   // 108 двойни от 540-те най-бавни кадъра
+    drive(1000, false);
+    for (int i = 0; i < 3000; ++i) sum.Push({22.222f, 4, 2});  // минава на половината херци: не са изпуснати
+    sum.Get(kPerfOverSession, &low_all, &drop_all);
+    CHECK(drop_all < 108 + 12);
+    sum.Push({5000.0f, 4, 450});           // зареждане: не се брои и не нулира
+    drive(100, false);
+    int after = 0;
+    sum.Get(kPerfOverSession, &low_all, &after);
+    CHECK(after == drop_all);
+    sum.Clear();
+    sum.Get(kPerfOverSession, &low_all, &drop_all);
+    CHECK(low_all == 0 && drop_all == 0);
+
+    // 27.12: 70 fps при 4 ms CPU и 6 ms GPU: не е GPU, освен ако картата е пълна от другите програми; енкодерът
+    // се познава, мрежата не
+    PerfHistory vr;
+    for (int i = 0; i < 300; ++i) vr.Push({14.3f, 4.0f, 1}), vr.PushGpu(6.0f);
+    for (auto [gpu, enc, who] : {std::tuple{60.0f, 40.0f, PerfLimiter::kNone}, {60.0f, 98.0f, PerfLimiter::kEncoder},
+                                  {99.0f, 98.0f, PerfLimiter::kGpu}, {-1.0f, -1.0f, PerfLimiter::kNone}}) {
+      PerfNumbers v;
+      v.hz = 90, v.gpu_load = gpu, v.encoder_load = enc;
+      FillPerfNumbers(vr, &v);
+      CHECK(v.limiter == who);
+      v.hz = 70;  // същите кадри (69.9 fps) и толкова херци: никой не бави. Преди 72: по новите граници 70 от 72 е оранжево
+      FillPerfNumbers(vr, &v);
+      CHECK(v.limiter == PerfLimiter::kNone);
+    }
+
+    // 27.12: един изпуснат кадър: 88 в оранжево, докато е в средното (0.5 s), после 90 и веднага зелено (потребителят:
+    // оранжево 90 е бъг; преди цветът се задържаше 1 s); броят за 30 s остава
+    PerfHistory one;
+    PerfNumbers on;
+    on.hz = 90;
+    for (int i = 0; i < 300; ++i) one.Push({i == 299 ? 22.222f : 11.111f, 4.0f, i == 299 ? 2 : 1});
+    FillPerfNumbers(one, &on);
+    PerfConfig fps_only;
+    PerfText shown = MakePerfText(fps_only, on);
+    CHECK(shown.fps == "88" && shown.fps_tone == PerfTone::kWarn);
+    int green_90 = 0;
+    for (int i = 0; i < 95; ++i) {
+      one.Push({11.111f, 4.0f, 1});
+      FillPerfNumbers(one, &on);
+      shown = MakePerfText(fps_only, on);
+      CHECK((shown.fps == "90" || shown.fps == "89") == (shown.fps_tone == PerfTone::kGood));
+      green_90 += shown.fps == "90";
+    }
+    CHECK(green_90 > 45 && on.dropped == 1);
+
+    // 27.12: спайк на GPU, докато средното на Windows за секундата е още ниско: вижда се в числото, върха и графиката
+    PerfHistory spike;
+    for (int i = 0; i < 300; ++i) spike.Push({11.111f, 4.0f, 1}), spike.PushGpu(i < 290 ? 7.5f : i == 295 ? 24.0f : 15.0f);
+    PerfNumbers sp;
+    sp.hz = 90, sp.game_gpu_share = 68;    // 7.6 ms от 11.1
+    FillPerfNumbers(spike, &sp);
+    CHECK(sp.gpu_ms > 10.5f);              // преди: 7.6
+    NEAR(sp.gpu_max_ms, 24.0f, 0.5f);
+    NEAR(sp.cpu_max_ms, 4.0f, 1e-3);
+    // бави процесорът и картата чака половината време: паузите пак не се броят
+    PerfHistory starved;
+    for (int i = 0; i < 300; ++i) starved.Push({20.0f, 19.0f, 2}), starved.PushGpu(18.0f);
+    PerfNumbers st;
+    st.hz = 90, st.game_gpu_share = 40;
+    FillPerfNumbers(starved, &st);
+    NEAR(st.gpu_ms, 8.0f, 0.1f);
+
+    // 27.12, новите граници на потребителя (преди: 97 % и 85 %, половин честота оранжева): последното зелено, последното
+    // оранжево и първото червено за всички херци
+    for (auto [rate, green, orange, red] : {std::tuple{72, 71, 69, 68}, {80, 79, 77, 76}, {90, 89, 86, 85}, {96, 95, 92, 91},
+                                       {100, 99, 95, 94}, {120, 119, 114, 113}, {144, 143, 137, 136}}) {
+      const float r = static_cast<float>(rate);
+      auto tone = [&](int fps) { return FpsTone(static_cast<float>(fps), r, false); };
+      CHECK(tone(rate) == PerfTone::kGood && tone(green) == PerfTone::kGood && tone(green - 1) == PerfTone::kWarn);
+      CHECK(tone(orange) == PerfTone::kWarn && tone(red) == PerfTone::kBad && red == orange - 1);
+      CHECK(FpsTone(r / 2, r, true) == PerfTone::kGood &&
+            FpsTone(r / 2, r, false) == PerfTone::kBad && FpsTone(r / 3, r, true) == PerfTone::kBad);
+    }
+    // цветът е за числото, което се вижда: 88.6 се пише 89, а 89.98 Hz са 90
+    CHECK(FpsTone(88.6f, 90, false) == PerfTone::kGood && FpsTone(88.4f, 90, false) == PerfTone::kWarn &&
+          FpsTone(89, 89.98f, false) == PerfTone::kGood &&
+          FpsTone(60, 90, false) == PerfTone::kBad &&
+          FpsTone(0, 90, false) == PerfTone::kNormal && FpsTone(60, 0, false) == PerfTone::kNormal);
+
+    // текстът
+    PerfConfig all;
+    all.show = kPerfFull;
+    PerfNumbers x;
+    x.fps = 71.6f, x.low = 58, x.hz = 90, x.budget_ms = 11.111f, x.cpu_ms = 6.2f, x.gpu_ms = 13.9f;
+    x.limiter = PerfLimiter::kGpu;
+    x.cpu_load = 31, x.cpu_core = 88, x.cpu_ghz = 4.93f, x.vram_used_gb = 9.1f, x.vram_total_gb = 12;
+    x.width = 2064, x.height = 2208, x.dropped = 3;
+    PerfText t = MakePerfText(all, x);
+    CHECK(t.fps == "72" && t.fps_tone == PerfTone::kBad && t.hz == "90 Hz" && t.low == "1% low 58" && t.note == "GPU limit" &&
+          t.limiter == PerfLimiter::kGpu && t.graph);
+    CHECK(t.units.size() == 2 && t.units[0].time == "6.2 ms" && t.units[0].left == "44 % free");
+    CHECK(t.units[0].details == (std::vector<std::string>{"all 31 % \u00B7 top core 88 %", "4.9 GHz"}));
+    CHECK(t.units[1].time == "13.9 ms" && t.units[1].left == "-25 %" &&
+          t.units[1].details.empty());  // без GPU load/temp/power/clock: не се знаят
+    CHECK(t.cells.size() == 4 && t.cells[0].value == "9.1 / 12 GB" && t.cells[1].value == "3 in 30 s" &&
+          t.cells[2].value == "2064 \u00D7 2208" && t.cells[3].value == "D3D11");
+    x.half_rate = true;  // 45 fps: GPU не смогва -> не твърдим, че се генерират кадри; със запас: вероятно да
+    CHECK(MakePerfText(all, x).note == "GPU limit");
+    x.gpu_ms = 9, x.limiter = PerfLimiter::kNone;
+    CHECK(MakePerfText(all, x).note == "half rate" && MakePerfText(all, x).limiter == PerfLimiter::kNone);
+    x.half_rate = false;
+    // 27.12: пише се само под херците: и CPU над кадъра не пречи, ако играта ги държи (две нишки)
+    x.fps = 90, x.limiter = PerfLimiter::kCpu;
+    CHECK(MakePerfText(all, x).note.empty());
+    x.fps = 87;  // преди 80: по новите граници то е червено, а долу се иска оранжево
+    CHECK(MakePerfText(all, x).note == "CPU limit" && MakePerfText(all, x).limiter == PerfLimiter::kCpu);
+    x.limiter = PerfLimiter::kEncoder;
+    CHECK(MakePerfText(all, x).note == "Encoding limit");
+    x.limiter = PerfLimiter::kNone;  // под херците, но не знаем защо (напр. мрежата): нищо
+    CHECK(MakePerfText(all, x).note.empty() && MakePerfText(all, x).fps_tone == PerfTone::kWarn);
+    x.fps = 90;
+    CHECK(MakePerfText(all, x).note.empty());  // 27.12: „On target“ го няма: зеленото число го казва
+    all.show = PerfBit(kPerfCpuCore);
+    t = MakePerfText(all, x);
+    CHECK(!t.Header() && t.units.size() == 1 && t.units[0].time.empty() && t.units[0].details[0] == "top core 88 %");
+    all.show = 0;
+    t = MakePerfText(all, x);
+    CHECK(!t.Header() && t.units.empty() && t.cells.empty() && !t.graph);
+  }
+
+  // 28.12: скокът на пространството без наклона на главата (вж. LevelShift) и седалката за Save
+  {
+    WheelPlacement w{{0.11f, 0.958f, -0.32f}, -10.3f, -7.4f};
+    // главата гледа надолу, стаята скача: 1.18 м нагоре и 15° настрани, а в същия кадър главата кимва с 6°
+    const Pose turn{QuatAxisAngle({0, 1, 0}, 15 * kDegToRad), {0.3f, 1.18f, 0.2f}};
+    const Pose before{QuatAxisAngle({1, 0, 0}, -20 * kDegToRad), {0.0f, 0.05f, 0.0f}};
+    const Pose nod{QuatAxisAngle({1, 0, 0}, -26 * kDegToRad), before.p};
+    const Pose after = ComposePose(turn, nod);
+    const Pose level = LevelShift(before, after);
+    WheelPlacement moved = ShiftPlacement(level, w);
+    CHECK(std::fabs(moved.pitch_deg - w.pitch_deg) < 0.02f && std::fabs(moved.yaw_deg - (w.yaw_deg + 15)) < 0.05f);
+    CHECK(std::fabs(ShiftPlacement(SpaceShift(before, after), w).pitch_deg - w.pitch_deg) > 3);  // така беше
+    // седалката и воланът заедно: спрямо човека нищо не се мени
+    const SeatFrame seat = SeatFromHead(before);
+    WheelPlacement home = RecenterPlacement(ShiftSeat(level, seat), seat, moved);
+    CHECK(std::fabs(home.p.x - w.p.x) < 1e-4f && std::fabs(home.p.y - w.p.y) < 1e-4f && std::fabs(home.p.z - w.p.z) < 1e-4f);
+    // Save: близо до седалката остава тя, далеч (друго сядане) - главата сега
+    Pose near_seat = before, far_seat = before;
+    near_seat.p.x += 0.05f;
+    far_seat.p.x += 0.3f;
+    CHECK(SeatForSave(seat, true, near_seat).p.x == seat.p.x);
+    CHECK(std::fabs(SeatForSave(seat, true, far_seat).p.x - far_seat.p.x) < 1e-6f);
+    CHECK(std::fabs(SeatForSave(seat, false, near_seat).p.x - near_seat.p.x) < 1e-6f);
+  }
+
+  // 21.12: видео паметта (vram.h): размер на текстура и редът, който Studio чете (sysinfo.py, _VRAM)
+  {
+    // целта на едно око в лога на потребителя: 3072x3264 R8G8B8A8 (28) = 40108032 байта
+    CHECK(TextureBytes(3072, 3264, 1, 1, 1, 28) == 40108032ull);
+    CHECK(TextureBytes(3072, 3264, 1, 4, 1, 28) == 4 * 40108032ull);         // MSAA 4x
+    CHECK(TextureBytes(100, 100, 1, 1, 1, 61) == 10000ull);                   // R8 (маската)
+    CHECK(TextureBytes(100, 100, 1, 1, 1, 45) == 40000ull);                   // D24S8
+    CHECK(TextureBytes(4, 4, 1, 1, 3, 87) == (16ull + 4 + 1) * 4);            // B8G8R8A8 с mip нива
+    CHECK(TextureBytes(4, 4, 2, 1, 0, 2) == 16ull * 2 * 16);                  // масив, R32G32B32A32
+    VramStats v;
+    v.gpu = 12084ull << 20;
+    v.peak_all = 11000ull << 20;
+    v.peak_game = 9500ull << 20;
+    v.layer = 245ull << 20;
+    v.samples = 12;
+    v.all_known = true;
+    CHECK(FormatVram(v) ==
+          "vram: gpu 12084 MB; peak in the car: all programs 11000 MB, game 9500 MB, PRacing 245 MB (12 samples)");
+    v.all_known = false;
+    CHECK(FormatVram(v) == "vram: gpu 12084 MB; peak in the car: game 9500 MB, PRacing 245 MB (12 samples)");
+    CHECK(Mb((1u << 20) - 1) == 1 && Mb(1) == 0);
   }
 
   if (failures == 0) std::puts("layer tests passed");
