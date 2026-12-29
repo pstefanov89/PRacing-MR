@@ -26,6 +26,7 @@ enum Action {
   // (черната рамка е автоматична: само където играта рисува по-тясно поле)
   kActHandsToggle, kActPause,
   kActRecenter,  // 10.12: воланът при седалката (seat.h)
+  kActPerfToggle,  // 24.12: панелът с производителността (perf.h)
   kActShifterToggle,  // 26.12: скоростният лост (shifter.h); новите са само накрая: битовете на другите остават
   kActButtonBoxToggle,  // 27.12: бутон боксът (button_box.h)
   kActLegsToggle, kActLegsCompare,  // 27.12: отворът към краката (legs.h) и сравняването на седалките
@@ -58,9 +59,8 @@ inline const ActionInfo* ActionTable() {
       {"menu_down", {true, false, vk::kDown}},      {"menu_left", {true, false, vk::kLeft}},
       {"menu_right", {true, false, vk::kRight}},     {"menu_select", {true, false, vk::kReturn}},
       {"hands_toggle", {true, true, 'H'}},          {"pause", {true, true, 'P'}},
-      {"recenter", {true, true, vk::kSpace}},
-      {"shifter_toggle", {true, true, 'G'}},
-      {"buttonbox_toggle", {true, true, 'B'}},
+      {"recenter", {true, true, vk::kSpace}},       {"perf_toggle", {true, true, 'F'}},
+      {"shifter_toggle", {true, true, 'G'}},        {"buttonbox_toggle", {true, true, 'B'}},
       {"legs_toggle", {true, true, 'L'}},           {"legs_compare", {true, true, 'C'}},
   };
   return t;
@@ -133,6 +133,21 @@ inline bool ParseCombo(const std::string& text, KeyCombo* out) {
   *out = c;
   return true;
 }
+
+// 29.12 (потребителят): отваря overlay-а с Ctrl+F9 (клавишът му е F9), държи Ctrl и стрелките не работят, докато не
+// го пусне и натисне пак: след F9 Windows казва, че Ctrl е пуснат. Отворен с Ctrl = Ctrl се брои за натиснат до
+// следващото му истинско натискане или до затварянето.
+struct CtrlLatch {
+  bool latched = false, down = false;
+  double down_at = -1e9;
+  void Update(double now, bool ctrl) {
+    if (ctrl && !down) latched = false;
+    down = ctrl;
+    if (ctrl) down_at = now;
+  }
+  void Opened(double now) { latched = now - down_at <= 0.5; }
+  void Closed() { latched = false; }
+};
 
 struct Bindings {
   KeyCombo keys[kActionCount];

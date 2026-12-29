@@ -87,6 +87,8 @@ class Entry:
     date: str = ""
     obj_sha256: str = ""       # на wheel.obj.gz; "" = само на този компютър (мой)
     photo_sha256: str = ""
+    note: str = ""             # 27.12: от потребителя, само на този компютър (Library.set_label)
+    ready: bool = False        # 29.12: идва със Studio (Library.add_ready): само се зарежда и изнася
 
     @property
     def title(self) -> str:
@@ -94,7 +96,7 @@ class Entry:
 
     @property
     def mine(self) -> bool:
-        return not self.obj_sha256
+        return not self.obj_sha256 and not self.ready
 
 
 def clean(text, limit: int, lines: bool = False) -> str:
@@ -185,12 +187,17 @@ def _write(path: Path, data: bytes) -> None:
     os.replace(tmp, path)
 
 
+IN_GAME = "in-the-game"      # моделът в играта, когато го няма в списъка (Library.add_own)
+PREVIEW = "the-preview"     # 27.12: отворен файл, който още не е в играта (в Library.own)
+
+
 class Library:
     def __init__(self, root: Path | None = None, base: str = RAW, get=fetch, kind: Kind = WHEEL):
         self.kind = kind
         self.root = Path(root) if root else settings.data_dir() / kind.folder
         self.base, self.get = base, get
         self.cache = self.root / "_cache"
+        self.own: dict[str, tuple[Entry, Path, Path | None]] = {}      # 27.12: моделът в играта и предишният (add_own)
 
     # --- списъкът ---
     def cached(self) -> list[Entry]:
@@ -209,8 +216,52 @@ class Library:
         _write(self.cache / "index.json", data)
         return found
 
+    def add_own(self, mid: str, obj_path: Path, name: str, render=None) -> bool:
+        """27.12 (потребителят: „имам модели при мен, но не се появяват“): файл извън библиотеката, който и той е мой
+        модел. Показва се в списъка, без да се копира; False = няма го или вече е там."""
+        obj_path = Path(obj_path)
+        try:
+            data = obj_path.read_bytes()
+            if self.find(obj_path) or any(p.read_bytes() == data for _e, p, _f in self.own.values()):
+                return False
+            mesh = wheel_mesh.read_obj(obj_path)
+            e = Entry(mid, self.kind.mine, clean(name, LIMITS["model"]), size_mm=size_of(mesh, self.kind), triangles=len(mesh.faces),
+                      date=dt.date.fromtimestamp(obj_path.stat().st_mtime).isoformat())
+            photo = self.cache / f"own2-{hashlib.sha256(data).hexdigest()}.jpg"
+            if render and not photo.exists():
+                jpeg = render(obj_path)
+                if jpeg:
+                    for old in self.cache.glob("own*.jpg"):       # само на сегашните два; own- са отрязаните до 27.12
+                        if old not in {f for _e, _p, f in self.own.values()}:
+                            old.unlink(missing_ok=True)
+                    _write(photo, jpeg)
+        except (OSError, ValueError, IndexError):
+            return False
+        self.own[mid] = (e, obj_path, photo if photo.exists() else None)
+        return True
+
+    def add_ready(self, mid: str, mesh: wheel_mesh.Mesh, title: str, note: str = "", render=None) -> None:
+        """29.12 (потребителят: „менюто на бутон бокса е различно от това на волана“): готовите модели на Studio са в
+        същия списък. Файлът и картинката им се правят тук, в кеша."""
+        obj = self.cache / f"{mid}.obj"
+        obj.parent.mkdir(parents=True, exist_ok=True)
+        tmp = obj.with_suffix(".tmp")
+        wheel_mesh.write_obj(mesh, tmp)
+        os.replace(tmp, obj)
+        photo = self.cache / f"{mid}-{sha_of(obj)[:16]}.jpg"
+        if render and not photo.exists():
+            for old in self.cache.glob(f"{mid}-*.jpg"):      # с предишните размери
+                old.unlink(missing_ok=True)
+            jpeg = render(obj)
+            if jpeg:
+                _write(photo, jpeg)
+        e = Entry(mid, "", title, note, size_mm=size_of(mesh, self.kind), triangles=len(mesh.faces), ready=True)
+        self.own[mid] = (e, obj, photo if photo.exists() else None)
+
     def photo(self, e: Entry, online: bool = True) -> Path | None:
         """Снимката: от мрежата (кеш по SHA-256) или на моя модел. None = няма (още)."""
+        if e.id in self.own:
+            return self.own[e.id][2]
         if e.mine:
             p = self.folder(e.id) / "photo.jpg"
             return p if p.exists() else None
@@ -236,9 +287,63 @@ class Library:
         return self.root / mid
 
     def obj(self, mid: str) -> Path:
-        return self.folder(mid) / "wheel.obj"
+        return self.own[mid][1] if mid in self.own else self.folder(mid) / "wheel.obj"
 
     def installed(self) -> dict[str, Entry]:
+        found = {**{mid: e for mid, (e, _p, _f) in self.own.items()}, **self.stored()}
+        labels = self.labels()
+        for e in found.values():
+            d = labels.get(self._label_key(e), {}) if labels else {}
+            if e.mine and (d.get("brand") or d.get("model")):
+                e.brand, e.model = d["brand"], d["model"]
+            e.note = d.get("note", "")
+        return found
+
+    # --- 27.12 (потребителят): марка и модел на моите, бележка за всички; само на този компютър ---
+    def labels(self) -> dict[str, dict]:
+        try:
+            d = json.loads((self.root / "labels.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError, RecursionError):
+            return {}
+        return {k: self._label(v.get("brand"), v.get("model"), v.get("note")) for k, v in d.items() if isinstance(v, dict)} if isinstance(d, dict) else {}
+
+    @staticmethod
+    def _label(brand, model, note) -> dict[str, str]:
+        return {"brand": clean(brand, LIMITS["brand"]), "model": clean(model, LIMITS["model"]),
+                "note": clean(note, LIMITS["description"], True)}
+
+    def _label_key(self, e: Entry) -> str:
+        """Моят модел: по съдържанието на файла (същият е и в играта, и като предишен, и в списъка); чуждият: по id."""
+        return sha_of(self.obj(e.id)) if e.mine else e.id
+
+    def label(self, e: Entry) -> dict[str, str]:
+        return self.labels().get(self._label_key(e)) or self._label("", "", "")
+
+    def set_label(self, e: Entry, brand: str = "", model: str = "", note: str = "") -> None:
+        """Празни марка и модел: пак както е било."""
+        key, labels = self._label_key(e), self.labels()
+        if not key:
+            raise LibraryError("the model file is not there")
+        labels[key] = self._label(brand, model, note) if e.mine else self._label("", "", note)
+        if not any(labels[key].values()):
+            del labels[key]
+        self._write_labels(labels)
+
+    def _write_labels(self, labels: dict) -> None:
+        _write(self.root / "labels.json", json.dumps(labels, indent=2, ensure_ascii=False).encode("utf-8"))
+
+    def is_preview(self, mid: str) -> bool:
+        return mid == PREVIEW and mid in self.own
+
+    def carry_label(self, old: str, new: str) -> None:
+        """Същият волан, записан с други настройки (друг файл): името и бележката остават."""
+        labels = self.labels()
+        if old in labels and new and new not in labels:
+            labels[new] = labels[old]
+            self._write_labels(labels)
+
+    def stored(self) -> dict[str, Entry]:
+        """Само това, което е в папката на библиотеката."""
         out = {}
         for p in sorted(self.root.glob("*/model.json")):
             try:
@@ -263,6 +368,9 @@ class Library:
         return out
 
     def remove(self, mid: str) -> None:
+        if mid in self.own:
+            self.own.pop(mid)[1].unlink(missing_ok=True)
+            return
         shutil.rmtree(self.folder(mid), ignore_errors=True)
 
     def find(self, obj_path: Path) -> str:
@@ -271,26 +379,63 @@ class Library:
             want = Path(obj_path).read_bytes()
         except OSError:
             return ""
-        for mid in self.installed():
-            p = self.obj(mid)
+        for mid in self.stored():
+            p = self.folder(mid) / "wheel.obj"
             if p.stat().st_size == len(want) and p.read_bytes() == want:
                 return mid
         return ""
 
-    def keep(self, obj_path: Path, photo: bytes = b"") -> Entry | None:
-        """Моделът в играта като „My wheel“ в списъка, ако го няма там: зареждането на друг да не го изгуби."""
+    def keep(self, obj_path: Path, photo: bytes = b"", source: dict | None = None,
+             name: str = "") -> Entry | None:
+        """Моделът в играта като „My wheel“ в списъка, ако го няма там: зареждането на друг да не го изгуби.
+        source: файлът и настройките, от които е направен (само тук): споделя се без личния ореол."""
         obj_path = Path(obj_path)
         if not obj_path.exists() or self.find(obj_path):
             return None
         mesh = wheel_mesh.read_obj(obj_path)
         day = dt.date.today().isoformat()
-        e = Entry(f"my-{uuid.uuid4().hex[:8]}", self.kind.mine, day, size_mm=size_of(mesh, self.kind), triangles=len(mesh.faces),
+        e = Entry(f"my-{uuid.uuid4().hex[:8]}", self.kind.mine, clean(name, LIMITS["model"]) or day,
+                  size_mm=size_of(mesh, self.kind), triangles=len(mesh.faces),
                   date=day)
         _write(self.obj(e.id), obj_path.read_bytes())
         if photo:
             _write(self.folder(e.id) / "photo.jpg", photo)
+        if source:
+            _write(self.folder(e.id) / "source.json", json.dumps(source).encode("utf-8"))
         self._describe(e)
         return e
+
+    def replace(self, mid: str, obj_path: Path, source: dict, photo: bytes = b"") -> None:
+        """Моят модел в списъка, направен наново от същия файл (с верния диаметър); марката и бележката остават.
+        Ако същият вече е и друг ред, остава само той."""
+        old = self.stored()[mid]
+        was = self._label_key(old)
+        other = self.find(obj_path)
+        self.carry_label(was, sha_of(obj_path))
+        if other and other != mid:
+            self.remove(mid)
+            return
+        mesh = wheel_mesh.read_obj(obj_path)
+        _write(self.obj(mid), Path(obj_path).read_bytes())
+        if photo:
+            _write(self.folder(mid) / "photo.jpg", photo)
+        _write(self.folder(mid) / "source.json", json.dumps(source).encode("utf-8"))
+        old.size_mm, old.triangles = size_of(mesh, self.kind), len(mesh.faces)
+        self._describe(old)
+
+    def source(self, mid: str) -> dict | None:
+        try:
+            d = json.loads((self.folder(mid) / "source.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError, LibraryError, RecursionError):
+            return None
+        return d if isinstance(d, dict) else None
+
+
+def sha_of(path: Path) -> str:
+    try:
+        return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+    except OSError:
+        return ""
 
 
 def front_size(mesh: wheel_mesh.Mesh) -> float:

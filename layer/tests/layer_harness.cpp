@@ -21,6 +21,11 @@
 //   appinput [touch]  -> като игра с действия: свой набор (по желание с връзка за touch контролера), закача го през
 //                        слоя и после всеки frame вика xrSyncActions през слоя; печата
 //                        "appinput attach=.. sets=.. touch_bindings=.." (какво е стигнало до runtime-а)
+//   frames <n> <cpu_ms> <period_ms> [skip] [gpu] -> n кадъра като игра: xrWaitFrame (до следващия „vsync“), xrBeginFrame,
+//                        cpu_ms работа, xrEndFrame; skip = през колко опреснявания (2 = половин честота),
+//                        gpu = копия на текстура 4096x4096 (работа за картата). Печата
+//                        "quad=<none|view|room> pos=x,y,z normal=x,y,z size=w,h image=WxH" (панелът, perf.h)
+//   dumpquad <файл.ppm> -> картината на панела; "quadpixel x y" -> цветът ѝ в точка
 //   quit              -> затваря сесията и инстанцията, печата "bye"
 // HARNESS_D3D12=1 (16.12): играта е D3D12 (като AC EVO): XR_KHR_D3D12_enable, D3D12 устройство и опашка в сесията,
 // swapchain-ите са D3D12 ресурси. Стендът сам ги чете/пише през свой D3D11On12 (същите команди и проверки).
@@ -112,6 +117,9 @@ struct Captured {
   XrSwapchain swapchain = XR_NULL_HANDLE;
   XrPosef pose{};
   XrFovf fov{};
+  bool quad = false;  // панелът с производителността, над нашия слой
+  bool quad_view = false;
+  XrCompositionLayerQuad quad_layer{};
   unsigned long long app_flags = 0;  // флаговете на първия слой (на играта), както ги вижда runtime-ът
 } g_last;
 
@@ -328,6 +336,11 @@ XrResult XRAPI_CALL Rt_CreateSwapchain(XrSession, const XrSwapchainCreateInfo* c
     d.Format = DXGI_FORMAT_R8G8B8A8_TYPELESS;
     d.SampleDesc.Count = 1;
     d.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+    if (ci->format == DXGI_FORMAT_D32_FLOAT) {  // дълбочина (appdepth): за четене само ако играта го е поискала
+      d.Format = DXGI_FORMAT_R32_TYPELESS;
+      d.BindFlags = D3D11_BIND_DEPTH_STENCIL |
+                    (ci->usageFlags & XR_SWAPCHAIN_USAGE_SAMPLED_BIT ? D3D11_BIND_SHADER_RESOURCE : 0);
+    }
     ComPtr<ID3D11Texture2D> t;
     if (g_d3d12) {
       // като runtime с D3D12: ресурс в RENDER_TARGET (така го взима и връща приложението)
@@ -394,6 +407,30 @@ XrResult XRAPI_CALL Rt_ReleaseSwapchainImage(XrSwapchain sc, const XrSwapchainIm
   f.released = f.acquired;
   return XR_SUCCESS;
 }
+bool g_reject_quad = false;  // HARNESS_NO_QUAD=1: runtime, който не приема quad слоеве
+double g_period_s = 1.0 / 90;
+int g_skip = 1;
+double NowS() {
+  LARGE_INTEGER f, c;
+  QueryPerformanceFrequency(&f);
+  QueryPerformanceCounter(&c);
+  return static_cast<double>(c.QuadPart) / static_cast<double>(f.QuadPart);
+}
+// Като runtime: връща се на следващия „vsync“ (точно: Sleep закъснява с до 15 ms), с очакваното време на показване
+XrResult XRAPI_CALL Rt_WaitFrame(XrSession, const XrFrameWaitInfo*, XrFrameState* st) {
+  static double last = 0;
+  const double step = g_period_s * g_skip, now = NowS();
+  double next = last + step;
+  if (last <= 0) next = now + step;
+  while (next < now) next += step;
+  while (NowS() < next) YieldProcessor();
+  last = next;
+  st->predictedDisplayPeriod = static_cast<XrDuration>(g_period_s * 1e9);
+  st->predictedDisplayTime = static_cast<XrTime>(next * 1e9);
+  st->shouldRender = XR_TRUE;
+  return XR_SUCCESS;
+}
+XrResult XRAPI_CALL Rt_BeginFrame(XrSession, const XrFrameBeginInfo*) { return XR_SUCCESS; }
 XrResult XRAPI_CALL Rt_EndFrame(XrSession, const XrFrameEndInfo* info) {
   g_last = Captured{};
   g_last.layer_count = info->layerCount;
@@ -401,6 +438,19 @@ XrResult XRAPI_CALL Rt_EndFrame(XrSession, const XrFrameEndInfo* info) {
   if (info->layers[0]->type == XR_TYPE_COMPOSITION_LAYER_PROJECTION)
     g_last.app_flags = reinterpret_cast<const XrCompositionLayerProjection*>(info->layers[0])->layerFlags;
   const auto* last = info->layers[info->layerCount - 1];
+  if (last->type == XR_TYPE_COMPOSITION_LAYER_QUAD) {
+    g_last.quad_layer = *reinterpret_cast<const XrCompositionLayerQuad*>(last);
+    const auto it = g_swapchains.find(reinterpret_cast<uint64_t>(g_last.quad_layer.subImage.swapchain));
+    const XrRect2Di& rc = g_last.quad_layer.subImage.imageRect;
+    if (g_reject_quad || it == g_swapchains.end() || rc.extent.width > it->second.width ||
+        rc.extent.height > it->second.height)
+      return XR_ERROR_LAYER_INVALID;
+    g_last.quad = true;
+    g_last.quad_view = std::find(g_view_spaces.begin(), g_view_spaces.end(),
+                                 reinterpret_cast<uint64_t>(g_last.quad_layer.space)) != g_view_spaces.end();
+    if (info->layerCount == 1) return XR_SUCCESS;
+    last = info->layers[info->layerCount - 2];
+  }
   if (last->type == XR_TYPE_COMPOSITION_LAYER_PROJECTION) {
     const auto* proj = reinterpret_cast<const XrCompositionLayerProjection*>(last);
     if (proj->viewCount == 2 && g_swapchains.count(reinterpret_cast<uint64_t>(proj->views[0].subImage.swapchain))) {
@@ -451,6 +501,7 @@ XrResult XRAPI_CALL Rt_GetInstanceProcAddr(XrInstance, const char* name, PFN_xrV
       FN(LocateViews),            FN(EnumerateViewConfigurationViews), FN(EnumerateSwapchainFormats),
       FN(CreateSwapchain),        FN(DestroySwapchain),        FN(EnumerateSwapchainImages),
       FN(AcquireSwapchainImage),  FN(WaitSwapchainImage),      FN(ReleaseSwapchainImage),
+      FN(WaitFrame),              FN(BeginFrame),
       FN(EndFrame),               FN(GetInstanceProcAddr),     FN(CreateHandTrackerEXT),
       FN(DestroyHandTrackerEXT),  FN(LocateHandJointsEXT),     FN(StringToPath),
       FN(PathToString),           FN(SuggestInteractionProfileBindings), FN(CreateActionSpace),
@@ -576,6 +627,12 @@ int Fail(const char* what) {
 int main(int argc, char** argv) {
   if (argc < 2) return Fail("usage: layer_harness <XR_APILAYER_PRACINGLAB.dll>");
   LoadEyeFov();
+  {
+    char* env = nullptr;
+    size_t len = 0;
+    g_reject_quad = _dupenv_s(&env, &len, "HARNESS_NO_QUAD") == 0 && env && env[0] == '1';
+    std::free(env);
+  }
 
   D3D_FEATURE_LEVEL fl = D3D_FEATURE_LEVEL_11_0;
   {
@@ -828,6 +885,49 @@ int main(int argc, char** argv) {
         }
       }
       std::puts(ok ? "ok" : "error appsbs");
+    } else if (cmd == "appdepth") {
+      // Като игра с XR_KHR_composition_layer_depth: appdepth <ляво м> <дясно м> <near> <far> <sampled>: лявата и дясната
+      // половина на картината са на толкова метра; near/far 0 = безкрайност (обърната дълбочина: near > far)
+      float left = 1, right = 1, zn = 0.1f, zf = 100;
+      int sampled = 0;
+      in >> left >> right >> zn >> zf >> sampled;
+      static XrCompositionLayerDepthInfoKHR info[2];
+      XrSwapchainCreateInfo ci{XR_TYPE_SWAPCHAIN_CREATE_INFO};
+      ci.usageFlags = XR_SWAPCHAIN_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | (sampled ? XR_SWAPCHAIN_USAGE_SAMPLED_BIT : 0);
+      ci.format = DXGI_FORMAT_D32_FLOAT;
+      ci.sampleCount = 1;
+      ci.width = app_w;
+      ci.height = app_h;
+      ci.faceCount = ci.arraySize = ci.mipCount = 1;
+      XrSwapchain sc = XR_NULL_HANDLE;
+      bool ok = app_w > 0 && XR_SUCCEEDED(create_swapchain(session, &ci, &sc));
+      std::vector<ID3D11Texture2D*> imgs;
+      if (ok) imgs = AppImages(enum_images, sc);
+      uint32_t idx = 0;
+      ok = ok && !imgs.empty() && XR_SUCCEEDED(acquire_image(sc, nullptr, &idx));
+      if (ok) {
+        const float in_n = zn > 0 ? 1 / zn : 0, in_f = zf > 0 ? 1 / zf : 0;
+        std::vector<float> px(static_cast<size_t>(app_w) * app_h);
+        for (uint32_t y = 0; y < app_h; ++y)
+          for (uint32_t x = 0; x < app_w; ++x) px[y * app_w + x] = (1 / (x < app_w / 2 ? left : right) - in_n) / (in_f - in_n);
+        D3D11_TEXTURE2D_DESC d;
+        imgs[idx]->GetDesc(&d);
+        D3D11_SUBRESOURCE_DATA data{px.data(), app_w * 4, 0};
+        ComPtr<ID3D11Texture2D> src;
+        ok = SUCCEEDED(g_device->CreateTexture2D(&d, &data, &src));
+        if (ok) g_ctx->CopyResource(imgs[idx], src.Get());
+        XrSwapchainImageReleaseInfo ri{XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
+        release_image(sc, &ri);
+        for (int e = 0; e < 2; ++e) {
+          info[e] = {XR_TYPE_COMPOSITION_LAYER_DEPTH_INFO_KHR};
+          info[e].subImage.swapchain = sc;
+          info[e].subImage.imageRect = {{0, 0}, {static_cast<int32_t>(app_w), static_cast<int32_t>(app_h)}};
+          info[e].minDepth = 0, info[e].maxDepth = 1;
+          info[e].nearZ = zn > 0 ? zn : INFINITY, info[e].farZ = zf > 0 ? zf : INFINITY;
+          app_views[e].next = &info[e];
+        }
+      }
+      std::puts(ok ? "ok" : "error appdepth");
     } else if (cmd == "appsize") {
       // Играта избира малко по-друга резолюция от препоръчаната (свое закръгляне/мащаб): +dw, +dh пиксела
       int dw = 0, dh = 0;
@@ -918,6 +1018,64 @@ int main(int argc, char** argv) {
       std::string path;
       in >> path;
       std::puts(g_last.ours && DumpEye(g_last.swapchain, path) ? "ok" : "error dump");
+    } else if (cmd == "dumpquad") {
+      std::string path;
+      in >> path;
+      std::puts(g_last.quad && DumpEye(g_last.quad_layer.subImage.swapchain, path) ? "ok" : "error dumpquad");
+    } else if (cmd == "quadpixel") {
+      int x = 0, y = 0;
+      uint8_t c[4] = {};
+      in >> x >> y;
+      if (g_last.quad && ReadPixel(g_last.quad_layer.subImage.swapchain, x, y, c))
+        std::printf("%u,%u,%u,%u\n", c[0], c[1], c[2], c[3]);
+      else
+        std::puts("error quadpixel");
+    } else if (cmd == "frames") {
+      int n = 0;
+      double cpu_ms = 0, period_ms = 11.1;
+      g_skip = 1;
+      in >> n >> cpu_ms >> period_ms;
+      if (!(in >> g_skip)) g_skip = 1;
+      int gpu = 0;
+      if (!(in >> gpu)) gpu = 0;
+      ComPtr<ID3D11Texture2D> big[2];
+      if (gpu) {
+        D3D11_TEXTURE2D_DESC td{4096, 4096, 1, 1, DXGI_FORMAT_R8G8B8A8_UNORM, {1, 0}, D3D11_USAGE_DEFAULT,
+                                D3D11_BIND_RENDER_TARGET, 0, 0};
+        for (auto& b : big) g_device->CreateTexture2D(&td, nullptr, &b);
+      }
+      g_period_s = period_ms / 1000;
+      auto wait_frame = reinterpret_cast<PFN_xrWaitFrame>(get("xrWaitFrame"));
+      auto begin_frame = reinterpret_cast<PFN_xrBeginFrame>(get("xrBeginFrame"));
+      XrResult r = XR_SUCCESS;
+      for (int i = 0; i < n && XR_SUCCEEDED(r); ++i) {
+        XrFrameState st{XR_TYPE_FRAME_STATE};
+        r = wait_frame(session, nullptr, &st);
+        if (XR_SUCCEEDED(r)) r = begin_frame(session, nullptr);
+        const double until = NowS() + cpu_ms / 1000;
+        for (int k = 0; k < gpu; ++k) g_ctx->CopyResource(big[k & 1].Get(), big[1 - (k & 1)].Get());
+        g_ctx->Flush();
+        while (NowS() < until) YieldProcessor();
+        XrFrameEndInfo fei{XR_TYPE_FRAME_END_INFO};
+        fei.displayTime = time = st.predictedDisplayTime;
+        fei.environmentBlendMode = XR_ENVIRONMENT_BLEND_MODE_OPAQUE;
+        fei.layerCount = 1;
+        fei.layers = app_layers;
+        if (XR_SUCCEEDED(r)) r = end_frame(session, &fei);
+      }
+      if (XR_FAILED(r)) {
+        std::printf("error frames %d\n", static_cast<int>(r));
+      } else if (!g_last.quad) {
+        std::printf("quad=none ours=%d\n", g_last.ours ? 1 : 0);
+      } else {
+        const XrCompositionLayerQuad& q = g_last.quad_layer;
+        const Vec3 nrm = Rotate({q.pose.orientation.x, q.pose.orientation.y, q.pose.orientation.z, q.pose.orientation.w},
+                                {0, 0, 1});
+        std::printf("quad=%s ours=%d pos=%.4f,%.4f,%.4f normal=%.4f,%.4f,%.4f size=%.4f,%.4f image=%dx%d\n",
+                    g_last.quad_view ? "view" : "room", g_last.ours ? 1 : 0, q.pose.position.x, q.pose.position.y,
+                    q.pose.position.z, nrm.x, nrm.y, nrm.z, q.size.width, q.size.height,
+                    q.subImage.imageRect.extent.width, q.subImage.imageRect.extent.height);
+      }
     } else if (cmd == "hand" || cmd == "joint") {
       std::string side;
       in >> side;

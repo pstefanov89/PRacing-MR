@@ -5,6 +5,7 @@ The model is a simple box and lever from its sizes, or a 3D file: your own or on
 from __future__ import annotations
 
 import math
+import time
 from pathlib import Path
 
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDoubleSpinBox, QGridLayout, QHBoxLayout, QLabel, QSpinBox, QWidget)
@@ -27,9 +28,11 @@ class ShifterPanel(RigPanel):
     """Builds the sections and keeps them in step with StudioSettings.shifter and shifter.ini."""
 
     KIND, WHOLE = model_library.SHIFTER, "shifter_model.obj"
+    READY = {"ready-shifter": ("Simple box and lever", "For any H-pattern shifter: you set the sizes.")}
 
     def __init__(self, window, field):
         super().__init__(window, field)
+        self.finder: shifter.Finder | None = None
         self.sections: list[tuple[str, QWidget]] = [
             ("Input", self._input()), ("Model", self._model()), ("Position", self._position()),
             ("Visibility", self._visibility())]
@@ -49,6 +52,12 @@ class ShifterPanel(RigPanel):
         row.addWidget(self.device_combo, 1)
         row.addWidget(refresh)
         card.body.addWidget(self.field("Device", row))
+        self.find_button = theme.button("Find my shifter")
+        self.find_button.clicked.connect(self.on_find)
+        self.find_label = QLabel()
+        self.find_label.setWordWrap(True)
+        card.body.addWidget(self.find_button)
+        card.body.addWidget(self.find_label)
         self.first_spin = QSpinBox(minimum=1, maximum=27)
         self.reverse_spin = QSpinBox(minimum=1, maximum=32)
         for s in (self.first_spin, self.reverse_spin):
@@ -61,32 +70,22 @@ class ShifterPanel(RigPanel):
         self.gear_label = QLabel()
         card.body.addWidget(self.gear_label)
         card.body.addWidget(theme.hint("The model's lever leans with your gear, so it stays on the real one. Put it in "
-                                       "each gear: the name here must match. Without a device the lever stays straight."))
+                                       "each gear: the name here must match."))
         return section(card)
 
     def _model(self) -> QWidget:
-        view = theme.Card("Model")
+        form = theme.Card("Your shifter as a 3D model")
+        form.body.addWidget(self.model_row())
+        self.model_label = theme.hint("")
+        form.body.addWidget(self.model_label)
+        view = theme.Card()
         self.view = MeshView3D()
         self.view.setMinimumHeight(260)
         self.view.yaw, self.view.pitch = 35.0, 25.0       # the lever and two sides of the box
         view.body.addWidget(self.view)
-        self.model_label = theme.hint("")
-        view.body.addWidget(self.model_label)
-        row = QHBoxLayout()
-        self.file_button = theme.button("3D file...")
-        self.file_button.clicked.connect(lambda: self.on_file())
-        self.library_button = theme.button("Shifter models...")
-        self.library_button.setToolTip("Models shared by other people and the ones on this PC.")
-        self.library_button.clicked.connect(lambda: self.on_library())
-        self.share_button = theme.button("Share my model...")
-        self.share_button.setToolTip("Offers your shifter model to everyone, with a photo and a description.")
-        self.share_button.clicked.connect(lambda: self.on_share())
-        for b in (self.file_button, self.library_button, self.share_button):
-            row.addWidget(b)
-        view.body.addLayout(row)
         self.margin_spin = QDoubleSpinBox(minimum=0, maximum=20, singleStep=0.5, decimals=1, suffix=" mm")
         self.margin_spin.valueChanged.connect(self.on_size)
-        view.body.addWidget(self.field("Margin around it (only on this PC)", self.margin_spin))
+        form.body.addWidget(self.field("Margin around it (only on this PC)", self.margin_spin))
 
         self.file_card = theme.Card("Your 3D file")
         self.up_combo = QComboBox()
@@ -106,9 +105,6 @@ class ShifterPanel(RigPanel):
         self.file_card.body.addLayout(grid)
         self.file_card.body.addWidget(theme.hint("Everything above the box that belongs to the lever leans with the gear. "
                                                  "The knob is toward the top; the front of the shifter is away from you."))
-        self.simple_button = theme.button("Use the simple box instead")
-        self.simple_button.clicked.connect(lambda: self.on_simple())
-        view.body.addWidget(self.simple_button)
         card = self.size_card = theme.Card("Size of your shifter")
         grid = QGridLayout()
         grid.setHorizontalSpacing(14)
@@ -125,7 +121,7 @@ class ShifterPanel(RigPanel):
         card.body.addWidget(reset)
         card.body.addWidget(theme.hint("Measure it with a ruler. It is for a box with a straight lever (H-pattern, 6 "
                                        "gears and reverse)."))
-        return section(view, card, self.file_card)
+        return section(form, card, self.file_card, view)
 
     def _position(self) -> QWidget:
         card = theme.Card("Place")
@@ -185,7 +181,7 @@ class ShifterPanel(RigPanel):
         self.place_label.setText(f"From the wheel: {abs(p.x) * 1000:.0f} mm {'right' if p.x >= 0 else 'left'}, "
                                  f"{abs(p.y) * 1000:.0f} mm {'above' if p.y > 0 else 'below'}, "
                                  f"{abs(p.z) * 1000:.0f} mm {'closer' if p.z > 0 else 'farther'}. "
-                                 f"Turn {-p.yaw_deg + 0.0:.1f}°, tilt {p.pitch_deg:.1f}°, size {p.scale * 100:.1f} %")
+                                 f"Turn {-p.yaw_deg + 0.0:.1f}°, tilt {-p.pitch_deg + 0.0:.1f}°, size {p.scale * 100:.1f} %")
 
     def refresh_keys(self) -> None:
         keys = bindings.load(settings.bindings_path())
@@ -208,8 +204,47 @@ class ShifterPanel(RigPanel):
             self.device_combo.addItem(f"{c.device_name} (not connected)", (c.device_id, c.device_name))
             self.device_combo.setCurrentIndex(self.device_combo.count() - 1)
         self._loading = False
+        self.show_find()
+
+    def on_find(self) -> None:
+        self.win.refresh_devices()
+        self.finder = None if self.finder else shifter.Finder(self.win.engine.read_buttons())
+        self.show_find()
+
+    def show_find(self, note: str = "") -> None:
+        f, c = self.finder, self.cfg
+        self.find_button.setText("Cancel" if f else "Find my shifter")
+        self.find_label.setText("Now put it in reverse and hold it there..." if f and f.device >= 0 else
+                                "Put the lever in 1st gear and hold it there..." if f else note or (
+                                    "" if c.device_name else "No shifter chosen: the lever of the model does not move."))
+        self.find_label.setVisible(bool(self.find_label.text()))
+        self.find_label.setStyleSheet(f"color: {theme.WARN};" if f or not c.device_name else "")
+
+    def look_for_shifter(self) -> None:
+        f = self.finder
+        if not f or not f.feed(time.monotonic(), self.win.engine.read_buttons()):
+            return
+        c = self.cfg
+        if not f.done:
+            dev = next((d for d in self.win.devices if d.id == f.device), None)
+            if dev is None:
+                self.finder = None
+                self.show_find()
+                return
+            c.device_id, c.device_name, c.first_button = dev.id, dev.name, f.first
+        else:
+            c.reverse_button, self.finder = f.reverse, None
+        self._loading = True
+        self.first_spin.setValue(c.first_button)
+        self.reverse_spin.setValue(c.reverse_button)
+        self._loading = False
+        self.fill_devices(self.win.devices)
+        if not self.finder:
+            self.show_find("Found. The lever of the model follows yours.")
+        self.win.changed()
 
     def tick(self) -> None:
+        self.look_for_shifter()
         text = f"Gear now: {shifter.gear_text(self.win.engine.state.gear)}" if self.cfg.device_name else "Gear now: –"
         if text != self.gear_label.text():
             self.gear_label.setText(text)
@@ -222,6 +257,8 @@ class ShifterPanel(RigPanel):
     def on_device(self, _i) -> None:
         if not self._loading and self.device_combo.currentData() is not None:
             self.cfg.device_id, self.cfg.device_name = self.device_combo.currentData()
+            self.finder = None
+            self.show_find()
             self.win.changed()
 
     def on_input(self, *_) -> None:
@@ -273,11 +310,11 @@ class ShifterPanel(RigPanel):
     def show_model(self, note: str = "", bad: bool = False) -> None:
         """What is chosen, and the picture of what is in the game."""
         c = self.cfg
+        self.model_name.setText(self.title())
         self.size_card.setVisible(not c.path)
         self.file_card.setVisible(bool(c.path) and not c.ready)
-        self.simple_button.setVisible(bool(c.path))
-        self.model_label.setText(note or (Path(c.path).name if c.path and not c.ready else
-                                          "From Shifter models" if c.path else "A simple box and lever, from your sizes"))
+        self.model_label.setText(note)
+        self.model_label.setVisible(bool(note))
         self.model_label.setStyleSheet(f"color: {theme.WARN};" if bad else "")
         if not c.path:
             self.view.set_mesh(shifter.both_meshes(self.size))
@@ -297,7 +334,13 @@ class ShifterPanel(RigPanel):
     def import_values(self) -> dict:
         return {"up": self.up_combo.currentData(), **{k: s.value() for k, s in self.file_spins.items()}}
 
-    def simple_mesh(self) -> Mesh:
+    def ready_id(self) -> str:
+        return "ready-shifter"
+
+    def choose_ready(self, _mid: str) -> None:
+        pass            # there is only one
+
+    def ready_mesh(self, _mid: str) -> Mesh:
         size = self.size
         size.margin = 0.0
         return shifter.both_meshes(size)

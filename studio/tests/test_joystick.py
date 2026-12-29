@@ -61,6 +61,21 @@ def test_find_device_same_name_uses_saved_id():
     assert joystick.find_device(devs, "FANATEC Wheel", 5).id == 0  # номерът се е сменил: първият с това име
 
 
+def test_find_wheel():
+    """27.12: така Windows показа Fanatec базата на потребителя: три еднакви имена, първото без оси."""
+    dev = joystick.Device
+    fan = [dev(1, "FANATEC Wheel", 3767, 32, 0, {}), dev(4, "FANATEC Wheel", 3767, 32, 6, {}),
+           dev(5, "FANATEC Wheel", 3767, 32, 6, {})]
+    box, pedals = dev(0, "Button box", 1, 1, 0, {}), dev(2, "Pedals", 1, 2, 3, {})
+    find, first = joystick.find_wheel, joystick.first_wheel
+    assert first([box, *fan]).id == 4 and find(fan, "", 4) is None                      # за пръв път: нито кутията, нито онзи без оси
+    assert find(fan, "FANATEC Wheel", 5).id == 5                 # избраният не се сменя
+    assert find(fan, "FANATEC Wheel", 1).id == 4 and find(fan, "FANATEC Wheel", 9).id == 4     # номерата са сменени
+    assert find([box, pedals], "FANATEC Wheel", 2) is None       # изключен: педалите със същия номер не са волан
+    assert first([box]) is None and first([]) is None
+    assert find([box, pedals], "Button box", 0).id == 0          # изрично избран
+
+
 def test_source_reads_axis_and_unplug():
     api = FakeApi()
     dev = joystick.list_devices(api)[0]
@@ -78,3 +93,31 @@ def test_real_winmm_does_not_crash():
     # Истинският API: на машина без волан връща празен списък, но не гърми
     devs = joystick.list_devices()
     assert isinstance(devs, list)
+
+
+def test_windows_is_asked_by_one_thread_at_a_time():
+    # 29.12: краш на Studio в dinput.dll; двигателят и прозорецът питаха за устройствата едновременно
+    import threading
+    import time
+    inside, most = [0], [0]
+
+    def call(*_):
+        inside[0] += 1
+        most[0] = max(most[0], inside[0])
+        time.sleep(0.002)
+        inside[0] -= 1
+        return 0
+
+    class Dll:
+        joyGetPosEx = joyGetDevCapsW = joyGetNumDevs = staticmethod(call)
+
+    def api():
+        a = joystick.WinMM.__new__(joystick.WinMM)      # без winmm: различни обекти, един Windows
+        a._dll = Dll
+        return a
+
+    ts = [threading.Thread(target=lambda a=api(): [(a.pos(0), a.caps(0), a.num_devs()) for _ in range(10)])
+          for _ in range(3)]
+    [t.start() for t in ts]
+    [t.join() for t in ts]
+    assert most[0] == 1

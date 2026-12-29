@@ -71,6 +71,10 @@ def gaze_path() -> Path:
     return data_dir() / "gaze.ini"
 
 
+def perf_path() -> Path:
+    return data_dir() / "perf.ini"
+
+
 def layer_quality_path() -> Path:
     return data_dir() / "layer.ini"
 
@@ -187,6 +191,7 @@ class StudioSettings:
     model_prev: ModelSettings | None = None
     # 23.12: файл (пътят) -> {"settings": ModelSettings, "scale": мащабът от overlay-а}; само на този компютър
     model_memory: dict = field(default_factory=dict)
+    keep_size: list = field(default_factory=list)      # 27.12: файлове с нарочно друг диаметър (Keep ... mm)
     wheel_visible: bool = True
     hands_visible: bool = True
     shifter: ShifterSettings = field(default_factory=ShifterSettings)
@@ -203,6 +208,10 @@ class StudioSettings:
     telemetry: bool | None = None
     install_id: str = ""
     telemetry_sent: str = ""
+    # 24.12: за кой списък е съгласието (telemetry.CONSENT) и за кой последно е питан: новите данни тръгват чак
+    # след „да“ за тях; „не“ оставя старите, както са били
+    telemetry_level: int = 1
+    telemetry_asked: int = 1
     # 20.12: проверка за нова версия при старт (About; изборът и в инсталатора); бутонът в About работи винаги
     update_check: bool = True
     # 20.12: id на последния приложен избор от инсталатора (install_choices.py): прилага се веднъж
@@ -261,8 +270,12 @@ class StudioSettings:
         def maybe(src):
             return pick(ModelSettings, src) if isinstance(src, dict) else None
 
+        def whole(v):
+            return v if type(v) is int and v > 0 else 1
+
         return cls(steering=pick(SteeringSettings, d.get("steering")), model=pick(ModelSettings, d.get("model")),
                    model_live=maybe(d.get("model_live")), model_prev=maybe(d.get("model_prev")),
+                   keep_size=[k for k in d["keep_size"] if isinstance(k, str)] if isinstance(d.get("keep_size"), list) else [],
                    model_memory=dict(d["model_memory"]) if isinstance(d.get("model_memory"), dict) else {},
                    wheel_visible=bool(d.get("wheel_visible", True)),
                    hands_visible=bool(d.get("hands_visible", True)),
@@ -274,6 +287,7 @@ class StudioSettings:
                    beta=d.get("beta") is True,
                    telemetry=d.get("telemetry") if isinstance(d.get("telemetry"), bool) else None,
                    install_id=str(d.get("install_id") or ""), telemetry_sent=str(d.get("telemetry_sent") or ""),
+                   telemetry_level=whole(d.get("telemetry_level")), telemetry_asked=whole(d.get("telemetry_asked")),
                    update_check=d.get("update_check") is not False,
                    install_choices=str(d.get("install_choices") or ""))
 

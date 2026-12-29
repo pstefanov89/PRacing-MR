@@ -25,6 +25,7 @@ ACTIONS = [
     ("hands_toggle", "Show / hide hands", "ctrl+alt+H"),
     ("pause", "Pause the whole layer (compare with / without)", "ctrl+alt+P"),
     ("recenter", "Recenter: wheel back to your seat", "ctrl+alt+Space"),
+    ("perf_toggle", "Show / hide performance (fps, CPU, GPU)", "ctrl+alt+F"),   # 24.12
     # 26.12: скоростният лост; новите са само накрая (редът е номерът на бита)
     ("shifter_toggle", "Show / hide the shifter", "ctrl+alt+G"),
     ("buttonbox_toggle", "Show / hide the button box", "ctrl+alt+B"),      # 27.12

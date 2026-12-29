@@ -31,11 +31,15 @@ class BoxPlace:
     yaw_deg: float = 0.0
     pitch_deg: float = 0.0
     scale: float = 1.0
+    stretch: tuple = (1.0, 1.0, 1.0)    # 29.12: ширина, височина, дебелина спрямо файла: габаритите от overlay-а
+    resizable: bool = False             # проста кутия: overlay-ът показва габаритите
+    behind: bool = False                # нещата от играта пред бокса го закриват
 
 
 def format_place(p: BoxPlace) -> str:
     return ini_text(SECTION, f"position {p.x:.5f} {p.y:.5f} {p.z:.5f}\nyaw {p.yaw_deg:.3f}\npitch {p.pitch_deg:.3f}\n"
-                             f"scale {p.scale:.4f}\n")
+                             f"scale {p.scale:.4f}\nstretch {p.stretch[0]:.4f} {p.stretch[1]:.4f} {p.stretch[2]:.4f}\n"
+                             f"resizable {int(p.resizable)}\nbehind {int(p.behind)}\n")
 
 
 def parse_place(text: str) -> BoxPlace:
@@ -47,6 +51,14 @@ def parse_place(text: str) -> BoxPlace:
             if len(rest) < 3:
                 raise ValueError("position needs 3 values")
             p.x, p.y, p.z = (min(max(shifter._number(v), -1.5), 1.5) for v in rest[:3])
+        elif key == "stretch":
+            if len(rest) < 3:
+                raise ValueError("stretch needs 3 values")
+            p.stretch = tuple(min(max(shifter._number(v), 0.1), 10.0) for v in rest[:3])
+        elif key in ("resizable", "behind"):
+            if rest[0] not in ("0", "1"):
+                raise ValueError(f"{key} must be 0 or 1")
+            setattr(p, key, rest[0] == "1")
         elif key in ("yaw", "pitch", "scale"):
             lo, hi = shifter._LIMITS[key]
             setattr(p, key if key == "scale" else key + "_deg", min(max(shifter._number(rest[0]), lo), hi))
@@ -58,6 +70,14 @@ def load(path: str | Path) -> BoxPlace | None:
         return parse_place(Path(path).read_text(encoding="ascii"))
     except (OSError, ValueError, IndexError):
         return None
+
+
+def save(p: BoxPlace, path: str | Path) -> None:
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_bytes(format_place(p).encode("ascii"))
+    tmp.replace(path)
 
 
 @dataclass
@@ -82,6 +102,19 @@ def size_from_dict(d) -> BoxSize:
             lo, hi = SIZE_LIMITS[f.name]
             setattr(s, f.name, float(min(max(v, lo), hi)))
     return s
+
+
+def in_the_game(s: BoxSize, p: BoxPlace, roll_deg: float) -> BoxSize:
+    """Мерките, които се виждат: кутията от файла, разтеглена от overlay-а. Там дебелината е една, с копчетата."""
+    w, h, d = (k * p.scale for k in p.stretch)
+    if roll_deg in (90, -90):
+        w, h = h, w                 # осите на overlay-а са на монтираната кутия
+    m, thick = 2 * s.margin, s.depth + s.controls
+    k = max(thick * d + m * (d - 1), 1.0) / thick
+    got = {"width": s.width * w + m * (w - 1), "height": s.height * h + m * (h - 1), "depth": s.depth * k,
+           "controls": s.controls * k}
+    return BoxSize(margin=s.margin, **{key: round(min(max(v, SIZE_LIMITS[key][0]), SIZE_LIMITS[key][1]), 1)
+                                       for key, v in got.items()})
 
 
 def _plate(w: float, h: float, r: float, z0: float, z1: float, cx: float = 0, cy: float = 0):

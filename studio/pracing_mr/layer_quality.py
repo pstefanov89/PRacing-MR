@@ -29,11 +29,13 @@ class LayerQuality:
     edge: int = 0  # 10.12: с 3 розовото стана тъмнолилава линия, не изчезна
     key: tuple[int, int, int] = (128, 0, 128)  # 10.12: цветът на ключа, същият като Chroma key във VD
     hide_hands: bool = True  # 12.12: играта не вижда ръцете и жестовете от VD (layer game_hands.h)
+    recenter_headset: bool = False  # 28.12: нулиране от очилата (Meta) = и нашият Recenter
 
 
 def format_quality(q: LayerQuality) -> str:
     r, g, b = q.key
-    return ini_text(SECTION, f"msaa {q.msaa}\nedge {q.edge}\nkey {r} {g} {b}\nhide_hands {1 if q.hide_hands else 0}\n")
+    return ini_text(SECTION, f"msaa {q.msaa}\nedge {q.edge}\nkey {r} {g} {b}\nhide_hands {1 if q.hide_hands else 0}\n"
+                             f"recenter_headset {1 if q.recenter_headset else 0}\n")
 
 
 def parse_quality(text: str) -> LayerQuality:
@@ -57,6 +59,8 @@ def parse_quality(text: str) -> LayerQuality:
             q.edge = clamp_edge(round(v))
         elif key == "hide_hands":
             q.hide_hands = v != 0
+        elif key == "recenter_headset":
+            q.recenter_headset = v != 0
     return q
 
 

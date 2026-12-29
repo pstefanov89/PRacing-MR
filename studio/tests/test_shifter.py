@@ -128,6 +128,45 @@ def test_shifter_in_studio(tmp_path, monkeypatch):
         app.processEvents()
 
 
+def test_the_shifter_is_found_by_putting_it_in_gear(tmp_path, monkeypatch):
+    # 29.12 (потребителят): лостът не се накланяше, защото устройството не беше избрано
+    f = shifter.Finder({0: 0b100, 3: 0b1})                      # бутон, който стои натиснат, и лост в 3-та
+    assert not f.feed(0, {0: 0b100, 3: 0b1}) and not f.feed(9, {0: 0b100, 3: 0b1})
+    assert not f.feed(10, {0: 0b100, 3: 1 << 2}) and not f.feed(10.2, {0: 0b100, 3: 0})     # минава през друга
+    assert not f.feed(10.3, {0: 0b100, 3: 1 << 4}) and f.feed(10.9, {0: 0b100, 3: 1 << 4})
+    assert (f.device, f.first, f.done) == (3, 5, False)
+    assert not f.feed(12, {0: 0b110, 3: 1 << 4}) and not f.feed(15, {0: 0b110, 3: 1 << 4})  # чужд бутон, още е на 1-ва
+    assert not f.feed(16, {0: 0, 3: 1 << 10}) and f.feed(16.6, {0: 0, 3: 1 << 10}) and f.done and f.reverse == 11
+
+    pytest.importorskip("PySide6")
+    from PySide6.QtWidgets import QApplication
+    from pracing_mr.gui import MainWindow
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    app = QApplication.instance() or QApplication([])
+    cfg, api = StudioSettings(), FakeApi()
+    win = MainWindow(cfg, Engine(cfg, block=shm.SharedBlock(), api=api), settings_path=tmp_path / "studio.json")
+    try:
+        p = win.shifter_panel
+        clock = [0.0]
+        monkeypatch.setattr("pracing_mr.shifter_panel.time.monotonic", lambda: clock[0])
+        assert "No shifter chosen" in p.find_label.text()
+        p.on_find()
+        for text, bits in (("1st", 1 << 2), ("reverse", 1 << 8)):
+            assert text in p.find_label.text()
+            api.buttons[3] = bits
+            for _ in range(2):
+                p.tick()
+                clock[0] += 1
+        assert (cfg.shifter.device_id, cfg.shifter.first_button, cfg.shifter.reverse_button) == (3, 3, 9)
+        assert p.finder is None and "Found" in p.find_label.text() and p.device_combo.currentData()[0] == 3
+        win.engine.step()
+        p.tick()
+        assert p.gear_label.text() == "Gear now: reverse"
+    finally:
+        win.close()
+        app.processEvents()
+
+
 # --- готов 3D модел и споделяне (като при волана) ---
 
 def _export(tmp_path, scale=1.0, up="z", turn=0.0, extra=None):
@@ -236,13 +275,18 @@ def test_shifter_model_in_studio(tmp_path, monkeypatch):
         assert "cannot be loaded" in p.model_label.text() and (data / "shifter.obj").read_bytes() == mine
         p.on_file(str(_export(tmp_path, 1000)))
         p.jobs.wait()
+        dlg = p.on_library(sync=False)      # 29.12: същият прозорец като на волана: и моят в играта, и готовият
+        assert [dlg.list.item(i).text().split("\n")[0] for i in range(dlg.list.count())][0] == "Simple box and lever"
+        assert dlg.selected_id() == dlg.current == p.library().find(data / p.WHOLE)   # вече е запазен в списъка
+        dlg.close()
         # споделен модел: моят остава в списъка като „My shifter“ и се връща
         lib = p.library()
-        dlg = p.on_share()
+        lib.add_own(ml.IN_GAME, data / p.WHOLE, "x")
+        dlg = p.on_share(ml.IN_GAME if ml.IN_GAME in lib.own else next(iter(lib.stored())), lib)
         assert dlg.kind is ml.SHIFTER and dlg.windowTitle() == "Share your shifter model" and dlg.jpeg
         dlg.close()
-        own = next(iter(lib.installed().values()))      # запазен сам при избора на друг файл
-        p.load_shared(lib, own.id)
+        own = next(iter(lib.stored().values()))      # запазен сам при избора на друг файл
+        p.load_from_list(lib, own.id)
         p.jobs.wait()
         assert cfg.shifter.ready and p.file_card.isHidden()
         p.margin_spin.setValue(8)
@@ -251,9 +295,9 @@ def test_shifter_model_in_studio(tmp_path, monkeypatch):
         p.jobs.wait()
         wide = wheel_mesh.read_obj(data / "shifter.obj").vertices[:, 0]
         assert np.ptp(wide) * 1000 == pytest.approx(89 + 16, abs=3)
-        p.on_simple()
+        p.load_from_list(lib, "ready-shifter")
         assert not cfg.shifter.path and not p.size_card.isHidden()
-        assert [e.brand for e in lib.installed().values()] == ["My shifter"]       # не се трупа втори път
+        assert [e.brand for e in lib.stored().values()] == ["My shifter"]       # не се трупа втори път
         again = StudioSettings.from_dict(cfg.to_dict())
         assert again.shifter == cfg.shifter
     finally:
