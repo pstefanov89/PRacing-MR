@@ -1,4 +1,6 @@
 {
  "format": 1,
- "models": []
+ "models": [],
+ "shifters": [],
+ "buttonboxes": []
 }
