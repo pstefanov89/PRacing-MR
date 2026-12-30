@@ -11,6 +11,12 @@ Ctrl+F12 -> Hands -> „Margin around the arms“.
 - С ръкавици (заедно с 0е): изгубена ръка на волана пази и предмишницата си.
 - Прати `layer.log`: редовете „arms: ...“ казват в колко кадъра се е виждал лакътят и каква дължина дава.
 
+## 0з. Studio не се затваря само (30.12)
+Воланът и бутоните се четат от втори, малък PRacingStudio.exe (вижда се в Task Manager).
+- Studio отворено, няколко пъти пусни и спри играта; закачи и откачи уред. Studio трябва да остане отворено.
+- `%LOCALAPPDATA%\PRacing-MR\studio.log`: ред „controllers: stopped ... started again“ = помощникът е паднал и се е върнал.
+- Recenter: ако воланът застане накриво, запомни часа и прати `layer.log`: редът „recenter (...): head ...“ казва къде е била главата.
+
 ## 0е. Ръкавици, експериментално (24.12)
 „Inject“ след билда. Воланът да е наместен точно върху истинския. Studio -> Hands -> Gloves -> „Keep lost hands on the
 wheel (experimental)“ или Ctrl+F12 -> Hands -> „Gloves (experimental)“. Вид: истинските ръце. Запас: 6-10 мм.

@@ -617,6 +617,10 @@ bool LocateHead(Session& s, XrTime time, Pose* out) {
 // спрямо нея, на което е бил спрямо старата; новата седалка се запомня. Без стара седалка само се запомня.
 void Recenter(Session& s, const Pose& head, const char* why) {
   SeatFrame now_seat = SeatFromHead(head);
+  // 30.12: воланът отива толкова встрани, колкото главата е встрани от предишната седалка: това казва защо
+  Log("recenter (%s): head (%.3f, %.3f, %.3f), yaw %.1f; seat before (%.3f, %.3f, %.3f), yaw %.1f%s", why, now_seat.p.x,
+      now_seat.p.y, now_seat.p.z, now_seat.yaw_deg, s.seat.p.x, s.seat.p.y, s.seat.p.z, s.seat.yaw_deg,
+      s.seat_valid ? "" : " (none)");
   if (s.seat_valid && s.placed) {
     s.wheel = RecenterPlacement(s.seat, now_seat, s.wheel);
     SavePlacement(s);

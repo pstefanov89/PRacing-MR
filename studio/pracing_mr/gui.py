@@ -2143,6 +2143,8 @@ class MainWindow(QMainWindow):
         self._pool.shutdown(wait=True, cancel_futures=True)
         self.save_settings()
         self.engine.stop()
+        if hasattr(self.engine.api, "close"):    # помощният процес за волана (joy_process)
+            self.engine.api.close()
         super().closeEvent(event)
 
 
