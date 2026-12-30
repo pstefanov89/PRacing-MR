@@ -1,6 +1,19 @@
 {
  "format": 1,
- "models": [],
+ "models": [
+  {
+   "id": "simagic-neo-gt-db6d38",
+   "brand": "Simagic",
+   "model": "Neo GT",
+   "description": "",
+   "author": "Preslav",
+   "size_mm": 302.9,
+   "date": "2026-12-27",
+   "triangles": 37154,
+   "obj_sha256": "bcc2fd5ec6f25a294c41f289cd9f7ebf209e511813817b0383745fd010dae272",
+   "photo_sha256": "b008debc67f63e3bc510478a3e109cb0a7f8e90a13f843d7c3e14b361c2f35cc"
+  }
+ ],
  "shifters": [],
  "buttonboxes": []
 }
