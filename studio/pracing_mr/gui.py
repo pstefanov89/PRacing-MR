@@ -1567,6 +1567,8 @@ class MainWindow(QMainWindow):
             m = settings.StudioSettings.from_dict({"model_live": lib.source(mid)}).model_live
         dlg = ShareDialog(self, self.obj_to_share(lib.obj(mid), m), __version__,
                           name=f"{mine[mid].title} \u00b7 {mine[mid].size_mm:.0f} mm", known=lib.label(mine[mid]))
+        sha = model_library.sha_of(lib.obj(mid))
+        dlg.sent.connect(lambda gz: lib.mark_sent(sha, gz))
         dlg.setAttribute(Qt.WA_DeleteOnClose)
         dlg.open()
         return dlg

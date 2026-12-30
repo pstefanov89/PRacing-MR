@@ -76,7 +76,8 @@ Coming next: keyboard and mouse that show up when your hand comes near.
    base.
 4. **Cockpit view → Wheel → Model:** choose your wheel's 3D file, check its outer diameter and the preview.
    Then press **Save to game**. No file? Look in **Wheel models...** for your wheel: **Download**, **Load**, **Save to
-   game**. Each wheel remembers its settings, on your PC only. Not there either? See
+   game**. Each wheel remembers its settings, on your PC only. When a downloaded
+   model has a newer version, the list says **Update available**. Not there either? See
    [below](#no-model-of-your-wheel).
 5. In **Virtual Desktop**:
    - turn on passthrough with the **chroma key** colour R 128, G 0, B 128;

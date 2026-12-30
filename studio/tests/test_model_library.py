@@ -188,7 +188,8 @@ def test_dialog_new_version_and_offline(lib, site, tmp_path):
     site.publish()
     d = dlgs.LibraryDialog(None, lib, current="moza-ks-d4e5f6")
     d.jobs.wait()
-    assert d.selected_id() == "moza-ks-d4e5f6" and d.main_button.text() == "Download"
+    assert d.selected_id() == "moza-ks-d4e5f6" and d.main_button.text() == "Update"
+    assert d.state("moza-ks-d4e5f6") == "Update available" and "1 of yours has an update" in d.status.text()
     d.on_main()
     d.jobs.wait()
     assert d.main_button.text() == "Load" and d.main_button.isEnabled()
@@ -224,6 +225,37 @@ def test_share_needs_a_model_in_the_game(window):  # noqa: F811
     assert window.on_share_model() is None and "Save the preview" in window.model_state.text()
 
 
+def test_my_shared_model_is_shown_once(lib, site, tmp_path):
+    """30.12 (потребителят): „ако ги имаш локално да не ти ги показва два пъти“."""
+    QApplication.instance() or QApplication([])
+    mine = lib.keep(obj_file(tmp_path / "w.obj", 0.15))      # същият като споделения GT Neo
+    other = lib.keep(obj_file(tmp_path / "o.obj", 0.13))
+    d = dlgs.LibraryDialog(None, lib)
+    d.jobs.wait()
+    assert set(d.entries) == {mine.id, other.id, "moza-ks-d4e5f6"}
+    assert d.state(mine.id) == "On this PC, shared" and d.state(other.id) == "On this PC"
+    row = {d.list.item(i).data(0x100): i for i in range(d.list.count())}
+    d.list.setCurrentRow(row[mine.id])
+    assert d.share_button.isHidden()                          # вече е споделен
+    d.list.setCurrentRow(row[other.id])
+    assert not d.share_button.isHidden()
+    d.lib.remove(mine.id)                                     # без моя: пак се вижда споделеният
+    d.reload()
+    assert "simagic-gt-neo-a1b2c3" in d.entries
+    # същите размер и триъгълници, но друга форма: това е чужд модел и остава
+    m = ring(0.15)
+    m.vertices[:, 2] *= 1.1
+    wheel_mesh.write_obj(m, tmp_path / "x.obj")
+    lib.keep(tmp_path / "x.obj")
+    d.sync()
+    d.jobs.wait()
+    assert "simagic-gt-neo-a1b2c3" in d.entries and not d.twins
+    # споделен без ореола си: файлът е друг, но е запомнен при изпращането
+    lib.mark_sent(ml.sha_of(lib.obj(other.id)), site.rows[0]["obj_sha256"])
+    d.reload()
+    assert "simagic-gt-neo-a1b2c3" not in d.entries and d.twins == {other.id: "simagic-gt-neo-a1b2c3"}
+
+
 def test_share_dialog(tmp_path):
     QApplication.instance() or QApplication([])
     sent, fail = [], [True]
@@ -236,6 +268,8 @@ def test_share_dialog(tmp_path):
         sent.append(body)
         return {"ok": True}
     d = dlgs.ShareDialog(None, obj_file(tmp_path / "wheel.obj"), "0.22.0", send)
+    marks = []
+    d.sent.connect(marks.append)
     assert d.jpeg.startswith(b"\xff\xd8\xff") and not d.send_button.isEnabled()    # картинка на модела; без съгласие - не
     d.rights.setChecked(True)
     d.on_send()
@@ -249,10 +283,11 @@ def test_share_dialog(tmp_path):
     assert "cannot be opened" in d.status.text()
     d.on_send()
     d.jobs.wait()
-    assert "Not sent: no connection" in d.status.text() and d.send_button.isEnabled()
+    assert not marks and "Not sent: no connection" in d.status.text() and d.send_button.isEnabled()
     d.on_send()
     d.jobs.wait()
     assert (sent[0]["author"], sent[0]["email"]) == ("Ivan", "ivan@example.com")
+    assert marks == [hashlib.sha256(base64.b64decode(sent[0]["obj_gz"])).hexdigest()]
     assert sent[0]["brand"] == "Simagic" and "thank you" in d.status.text() and d.send_button.isHidden()
 
 

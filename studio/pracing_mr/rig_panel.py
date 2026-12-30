@@ -137,6 +137,8 @@ class RigPanel:
     def on_share(self, mid: str, lib) -> ShareDialog:
         e = lib.installed()[mid]
         dlg = ShareDialog(self.win, lib.obj(mid), __version__, name=e.title, known=lib.label(e), kind=self.KIND)
+        sha = model_library.sha_of(lib.obj(mid))
+        dlg.sent.connect(lambda gz: lib.mark_sent(sha, gz))
         dlg.setAttribute(Qt.WA_DeleteOnClose)
         dlg.open()
         return dlg
