@@ -26,6 +26,9 @@ inline std::wstring ShmName() {
 // Индекси на обекти във visible_mask. Огледало на shm.OBJ_*.
 constexpr unsigned kObjWheel = 0;
 constexpr unsigned kObjHands = 1;
+constexpr unsigned kObjShifter = 2;  // 26.12
+constexpr unsigned kObjButtonBox = 3;  // 27.12
+constexpr unsigned kObjLegs = 4;  // 27.12
 
 #pragma pack(push, 1)
 struct ShmBlock {
@@ -38,7 +41,7 @@ struct ShmBlock {
   float delay_ms;
   uint64_t visible_mask;
   uint32_t actions;  // битове на действията (actions.h), чиито бутони са натиснати (Studio чете уредите)
-  uint32_t reserved;
+  uint32_t gear;     // 26.12 (беше резерв, 0): включената предавка: 0 = никоя, 1..6, 7 = задна, 8 = няма избран лост (shifter.h)
 };
 #pragma pack(pop)
 static_assert(sizeof(ShmBlock) == 48, "ShmBlock layout must match Python (48 bytes)");

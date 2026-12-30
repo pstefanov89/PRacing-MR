@@ -16,6 +16,7 @@ from . import theme, updates
 class TestBuildsDialog(QDialog):
     __test__ = False
     install_requested = Signal(object)   # updates.Release
+    notes_requested = Signal(object)     # 27.12: по-нова официална версия: прозорчето „какво е ново“
 
     def __init__(self, parent, current: str, can_install: bool, fetch=None):
         super().__init__(parent)
@@ -75,9 +76,12 @@ class TestBuildsDialog(QDialog):
         mine = updates.test_number(self.current)
         self.status.setText(f"You are on a test build ({self.current})." if mine else f"You have {self.current}.")
         if stable:
-            # от тестова версия: винаги може обратно; иначе официалната е за „Check for updates“
+            # от тестова версия: винаги може обратно. 27.12 (потребителят): „пише, че има официална, но не мога да
+            # натисна нищо“: по-новата отваря същото прозорче като „Check for updates“
+            have, out = updates.version_key(self.current), updates.version_key(stable.version)
+            newer = bool(not mine and have and out and out > have)
             self._add(0, f"Official version {stable.version}", "The released version, for everyday use.", stable,
-                      "Go back" if mine else None)
+                      "Go back" if mine else "What's new" if newer else None, notes=newer)
         for b in builds:
             text = "\n".join(f"\u2022 {x}" for _v, lines in b.release.notes for x in lines[:4])
             same = b.release.version == self.current
@@ -86,7 +90,8 @@ class TestBuildsDialog(QDialog):
         if not builds:
             self.rows.insertWidget(self.rows.count() - 1, theme.hint("No test builds right now."))
 
-    def _add(self, key: int, title: str, text: str, rel, action: str | None, meta: str = "") -> None:
+    def _add(self, key: int, title: str, text: str, rel, action: str | None, meta: str = "",
+             notes: bool = False) -> None:
         card = theme.Card()
         top = QHBoxLayout()
         name = QLabel(title)
@@ -98,18 +103,18 @@ class TestBuildsDialog(QDialog):
             b = theme.button("Installed" if rel.version == self.current else "Released", "ghost")
             b.setEnabled(False)
         else:
-            b = theme.button(action if self.can_install and rel.installer_url else "Download", "accent")
-            b.clicked.connect(lambda: self._install(rel))
+            b = theme.button(action if notes or self.can_install and rel.installer_url else "Download", "accent")
+            b.clicked.connect(lambda: self._install(rel, self.notes_requested if notes else self.install_requested))
         self.buttons[key] = b
         top.addWidget(b, 0, Qt.AlignTop)
         card.body.addLayout(top)
         if meta:
             card.body.addWidget(theme.role(QLabel(meta), "muted"))
-        notes = theme.hint(text)
-        notes.setTextFormat(Qt.PlainText)
-        card.body.addWidget(notes)
+        about = theme.hint(text)
+        about.setTextFormat(Qt.PlainText)
+        card.body.addWidget(about)
         self.rows.insertWidget(self.rows.count() - 1, card)
 
-    def _install(self, rel) -> None:
+    def _install(self, rel, signal) -> None:
         self.accept()
-        self.install_requested.emit(rel)
+        signal.emit(rel)

@@ -26,6 +26,30 @@ class D3D11Renderer {
     }
   }
   bool SetGeometry(const std::vector<Vec3>& triangles);
+  // 26.12: други твърди предмети в цвета на ключа (скоростният лост: 0 кутията, 1 лостът; 2 бутон боксът). Празен списък = няма го.
+  static constexpr int kObjects = 4;  // 3 = отворът към краката (legs.h)
+  bool SetObjectGeometry(int object, const std::vector<Vec3>& triangles);
+  bool HasObject(int object) const { return object_vb_[object] != nullptr; }
+  // За следващия Render (по едно око); nullptr = без него.
+  void SetObjectMvp(int object, const Mat4* mvp) {
+    object_on_[object] = mvp != nullptr;
+    if (mvp) object_mvp_[object] = *mvp;
+  }
+  // 29.12 (потребителят: „ако има нещо в играта пред бутон бокса, да го закрива“): дълбочината на играта за окото,
+  // което следва (XR_KHR_composition_layer_depth). Действа само за предметите с SetObjectBehind.
+  struct GameDepth {
+    ID3D11Texture2D* texture = nullptr;
+    int x = 0, y = 0, width = 0, height = 0;  // imageRect
+    UINT slice = 0;
+    float min_depth = 0, max_depth = 1, near_z = 0, far_z = 0;  // от играта: може и обърнати, и безкрайност
+    Mat4 view_proj{};                         // STAGE -> картината на играта (ProjectionD3D: w = метри напред)
+  };
+  // nullptr = няма; false = тази текстура не може да се чете (тогава нищо не се закрива)
+  bool SetGameDepth(const GameDepth* depth);
+  void SetObjectBehind(int object, bool on, const Mat4& model) {
+    object_behind_[object] = on;
+    object_world_[object] = model;
+  }
   // Ръцете се сменят всеки кадър (в STAGE); празен списък = без ръце. normals: по една на връх (същия размер).
   bool SetHandGeometry(const std::vector<Vec3>& triangles, const std::vector<Vec3>& normals);
   bool HasHands() const { return hand_count_ > 0; }
@@ -115,6 +139,7 @@ class D3D11Renderer {
     float edge_px = 0;  // kSilhouette: дебелина на ръба в пиксели
     ID3D11ShaderResourceView* mask = nullptr;  // kSilhouette: маската
     float tangents[4] = {0, 0, 0, 0};          // kHelmet: тангентите на окото (ляво, дясно, горе, долу)
+    int behind = -1;                           // номерът на предмета, който играта може да закрие
   };
   void DrawTo(ID3D11RenderTargetView* rtv, ID3D11DepthStencilView* dsv, DXGI_FORMAT format,
               const std::vector<Draw>& draws, int width, int height, const float clear[4]);
@@ -166,7 +191,23 @@ class D3D11Renderer {
   ComPtr<ID3D11VertexShader> vs_;
   ComPtr<ID3D11PixelShader> ps_;
   ComPtr<ID3D11InputLayout> layout_;
+  bool MakeVertexBuffer(const std::vector<Vec3>& triangles, ComPtr<ID3D11Buffer>* out);
   ComPtr<ID3D11Buffer> vb_;
+  ComPtr<ID3D11Buffer> object_vb_[kObjects];
+  UINT object_count_[kObjects] = {};
+  Mat4 object_mvp_[kObjects] = {};
+  bool object_on_[kObjects] = {};
+  bool object_behind_[kObjects] = {};
+  Mat4 object_world_[kObjects] = {};
+  ComPtr<ID3D11VertexShader> behind_vs_;
+  ComPtr<ID3D11PixelShader> behind_ps_;
+  ComPtr<ID3D11Buffer> behind_cb_;
+  GameDepth depth_;
+  ID3D11ShaderResourceView* depth_srv_ = nullptr;  // за този Render; държи го depth_srvs_ или depth_copy_srv_
+  std::vector<SrvEntry> depth_srvs_;
+  ComPtr<ID3D11Texture2D> depth_copy_;             // когато текстурата на играта не е за четене от шейдър
+  ComPtr<ID3D11ShaderResourceView> depth_copy_srv_;
+  DXGI_FORMAT depth_failed_ = DXGI_FORMAT_UNKNOWN;
   ComPtr<ID3D11Buffer> cb_;
   ComPtr<ID3D11RasterizerState> raster_;
   UINT vertex_count_ = 0;

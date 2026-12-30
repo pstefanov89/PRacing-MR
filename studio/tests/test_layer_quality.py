@@ -17,6 +17,9 @@ def test_golden_roundtrip():
     # 17.12: recenter_auto е махнат (не се ползваше от 11.12): стар ред се пропуска
     old = lq.parse_quality("[layer]\nmsaa = 2\nrecenter_auto = 0\n")
     assert old.hide_hands and not hasattr(old, "recenter_auto")
+    # 28.12: опцията се върна като recenter_headset, изключена; старият ред (включен по подразбиране) не я пуска
+    assert not lq.parse_quality("[layer]\nrecenter_auto = 1\n").recenter_headset
+    assert lq.parse_quality(GOLDEN.read_text(encoding="ascii")).recenter_headset
     assert lq.format_quality(q) == text
 
 

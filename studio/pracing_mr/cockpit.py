@@ -1,6 +1,6 @@
 """The Cockpit page (11.12): the rig as objects on a map, and the panel of the chosen object.
 
-Each object (wheel, hands, and later shifter, button box, pedals, keyboard and mouse) is a tile on the map with an
+Each object (wheel, hands, shifter, button box, legs and pedals, and later keyboard and mouse) is a tile on the map with an
 on/off switch and a short status. A click opens its panel on the right with sections (Input, Model, Position,
 Visibility...). Objects that are not built yet are shown dimmed as "Coming soon", without a switch.
 """
@@ -28,17 +28,11 @@ class RigObject:
 OBJECTS = (
     RigObject("wheel", "Wheel", True),
     RigObject("hands", "Hands", True, compact=True),
-    RigObject("buttonbox", "Button box", False,
-              "Its own 3D model, linked to the wheel, so it moves with it when you recenter. Usually on the other "
-              "side of the wheel from the shifter.", compact=True),
-    RigObject("shifter", "Shifter", False,
-              "Always visible while you drive a manual car; turned on and off here or with a wheel button.",
-              compact=True),
+    RigObject("buttonbox", "Button box", True, compact=True),    # 27.12: buttonbox_panel.py
+    RigObject("shifter", "Shifter", True, compact=True),     # 26.12: H-лост (shifter_panel.py)
     # 11.12 (потребителят): не само педалите, а и ти със седалката: играта маха тялото, когато ръцете и воланът са
     # скрити, и надолу няма крака
-    RigObject("legs", "Legs & pedals", False,
-              "A window to the real room where your legs, the seat and the pedals are, drawn with the controllers "
-              "(like Desk Portal in Virtual Desktop). Look down and you see yourself, not an empty seat."),
+    RigObject("legs", "Legs & pedals", True),    # 27.12: legs_panel.py
     RigObject("keyboard", "Keyboard", False,
               "Your own 3D model, or a box drawn with the controllers. Shown only when your hand comes near, so it "
               "is out of the way in a race.", compact=True),
