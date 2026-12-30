@@ -276,6 +276,8 @@ struct Session {
   RecenterFollow recenter;        // воланът остава на мястото си в стаята при нулиране (FollowSpaceShift)
   uint64_t space_events_seen = 0;
   float turn_zero = 0;             // 29.12: посоката на седалката за Turn в overlay-а (не се мени, докато се нагласява)
+  double recenter_done = -1;       // след Recenter: главата в лога още три пъти (играта може да я взема по-късно)
+  int recenter_notes = 0;
   bool adjust_seat = false;        // воланът е местен от overlay-а: седалката да е откъдето е нагласен
   ResetSteps reset_steps;
   CtrlLatch ctrl;
@@ -1761,7 +1763,17 @@ bool RenderLayer(Session& s, XrTime time, bool wheel_on, bool hands_on, const Xr
       Recenter(s, now_head, s.recenter_requested ? "action" : "headset");
       s.recenter_requested = false;
       s.recenter_at = -1;
+      s.recenter_done = NowSeconds();
+      s.recenter_notes = 0;
     }
+  }
+  if (constexpr double kNotes[] = {0.1, 0.3, 1.0}; s.recenter_done >= 0 && NowSeconds() - s.recenter_done >= kNotes[s.recenter_notes]) {
+    Pose now_head;
+    if (LocateHead(s, time, &now_head)) {
+      const SeatFrame h = SeatFromHead(now_head);
+      Log("recenter +%.1f s: head (%.3f, %.3f, %.3f), yaw %.1f", kNotes[s.recenter_notes], h.p.x, h.p.y, h.p.z, h.yaw_deg);
+    }
+    if (++s.recenter_notes == 3) s.recenter_done = -1;
   }
   // 29.12: нагласен е от друго място, без Save: иначе следващият Recenter го мести с разликата до старата седалка
   if (s.adjust_seat && s.placed) {
@@ -2810,9 +2822,32 @@ void LoadFovCrop() {
         g_crop.window[2], g_crop.window[3], g_display.valid ? "" : "; display fov unknown until the first run");
 }
 
+// 30.12 (потребителят: „слоят се мърда различно от игровия“, един бутон за двата Recenter): само за лога. Казва дали
+// играта прави ново пространство при своя recenter (и с каква поза) или го смята вътре в себе си.
+const char* SpaceTypeName(XrReferenceSpaceType t) {
+  return t == XR_REFERENCE_SPACE_TYPE_STAGE ? "STAGE" : t == XR_REFERENCE_SPACE_TYPE_LOCAL ? "LOCAL"
+         : t == XR_REFERENCE_SPACE_TYPE_VIEW ? "VIEW" : "other";
+}
+
+std::atomic<int> g_space_logs{0};   // игра, която прави пространство на всеки кадър, да не пълни лога
+
+XrResult XRAPI_CALL Hook_xrCreateReferenceSpace(XrSession session, const XrReferenceSpaceCreateInfo* info, XrSpace* space) {
+  const XrResult r = g_next.CreateReferenceSpace(session, info, space);
+  if (XR_SUCCEEDED(r) && info && space && g_space_logs.fetch_add(1) < 200) {
+    const Pose p = ToPose(info->poseInReferenceSpace);
+    Log("game space %llx: %s, origin (%.3f, %.3f, %.3f), yaw %.1f", (unsigned long long)(uintptr_t)*space,
+        SpaceTypeName(info->referenceSpaceType), p.p.x, p.p.y, p.p.z, SeatFromHead(p).yaw_deg);
+  }
+  return r;
+}
+
+std::atomic<uintptr_t> g_game_view_space{0};
+
 XrResult XRAPI_CALL Hook_xrLocateViews(XrSession session, const XrViewLocateInfo* info, XrViewState* state,
                                        uint32_t capacity, uint32_t* count, XrView* views) {
   XrResult r = g_next.LocateViews(session, info, state, capacity, count, views);
+  if (const uintptr_t sp = info ? (uintptr_t)info->space : 0; sp && g_game_view_space.exchange(sp) != sp && g_space_logs.fetch_add(1) < 200)
+    Log("game draws in space %llx", (unsigned long long)sp);
   if (XR_SUCCEEDED(r) && views && capacity && g_crop.Active() &&
       info->viewConfigurationType == XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO) {
     for (uint32_t i = 0; i < *count && i < capacity; ++i) {
@@ -3211,6 +3246,7 @@ XrResult XRAPI_CALL Layer_xrGetInstanceProcAddr(XrInstance instance, const char*
     else if (n == "xrWaitSwapchainImage") *fn = reinterpret_cast<PFN_xrVoidFunction>(&Hook_xrWaitSwapchainImage);
     else if (n == "xrPollEvent" && g_next.PollEvent) *fn = reinterpret_cast<PFN_xrVoidFunction>(&Hook_xrPollEvent);
     else if (n == "xrDestroyInstance") *fn = reinterpret_cast<PFN_xrVoidFunction>(&Hook_xrDestroyInstance);
+    else if (n == "xrCreateReferenceSpace") *fn = reinterpret_cast<PFN_xrVoidFunction>(&Hook_xrCreateReferenceSpace);
     else if (n == "xrLocateViews") *fn = reinterpret_cast<PFN_xrVoidFunction>(&Hook_xrLocateViews);
     else if (n == "xrCreateSwapchain") *fn = reinterpret_cast<PFN_xrVoidFunction>(&Hook_xrCreateSwapchain);
     else if (n == "xrDestroySwapchain") *fn = reinterpret_cast<PFN_xrVoidFunction>(&Hook_xrDestroySwapchain);

@@ -1561,6 +1561,9 @@ def test_recenter_brings_the_wheel_back_to_the_seat(setup):
         h.frame([])
         assert placement.load(data / "wheel_pose.ini").y == pytest.approx(1.2)
         _press(h, block, rc)
+        h.sleep(1100)
+        for _ in range(3):
+            h.frame([])
     finally:
         block.close()
     assert h.quit() == 0
@@ -1570,6 +1573,7 @@ def test_recenter_brings_the_wheel_back_to_the_seat(setup):
     assert (p.x, p.y, p.z) == pytest.approx((Z * s_ + 0.1, 1.2 - 0.238, Z * c), abs=1e-3)
     assert p.yaw_deg == pytest.approx(30.0, abs=0.1)
     log = (data / "layer.log").read_text(encoding="utf-8")
+    assert log.count("recenter +") >= 3        # 30.12: главата и малко след натискането
     assert "recenter (action): seat saved" in log and "recenter (action): wheel to the seat" in log
 
 
