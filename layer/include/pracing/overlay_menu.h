@@ -112,6 +112,10 @@ struct OverlayTarget {
   float* hand_finger_m = nullptr;  // 16.12: дължина на пръстите (HandStyle::finger_m)
   float min_finger_m = -0.02f, max_finger_m = 0.01f;
   bool* gloves = nullptr;  // 24.12: ръкавици, експериментално (HandStyle::gloves)
+  bool* arms = nullptr;    // 30.12: целите ръце, експериментално (HandStyle::arms)
+  float* arm_margin_m = nullptr;
+  float min_arm_margin_m = -0.015f, max_arm_margin_m = 0.04f;
+  int arms_state = 0;  // 0 = може, 1 = чак след рестарт на играта, 2 = няма проследяване на тялото
   PanelPlace* panel = nullptr;
   PerfConfig* perf = nullptr;  // 24.12: панелът с производителността
   bool has_saved = false;  // има записана поза (Save): Load я връща
@@ -171,7 +175,7 @@ enum OverlayChange : unsigned {
 enum class OvRow {
   kTabs,
   kShowWheel, kSide, kHeight, kDistance, kTilt, kTurn, kWheelScale, kSave, kLoad, kRecenter, kPlaceFront,
-  kShowHands, kHandLook, kHandMargin, kHandFinger, kGloves,
+  kShowHands, kHandLook, kHandMargin, kHandFinger, kGloves, kArms, kArmMargin,
   kPanelSide, kPanelHeight, kPanelDistance, kPanelSize, kPanelOpacity, kPanelTimeout,
   kFovOuter, kFovInner, kFovTop, kFovBottom, kFovResolution, kFovSave, kFovUndo,
   // предметите до волана: табът казва кой е (лостът или бутон боксът)
@@ -203,6 +207,11 @@ class OverlayMenu {
     if (has_button_box) t.push_back(kTabButtonBox);
     if (has_legs) t.push_back(kTabLegs);
     return t;
+  }
+  bool arms_on = false;  // 30.12: редът с дебелината на ръцете
+  void SetArms(bool on) {
+    arms_on = on;
+    row = (std::min)(row, static_cast<int>(Rows().size()) - 1);
   }
   void SetBoxResizable(bool on) {
     box_resizable = on;
@@ -236,9 +245,12 @@ class OverlayMenu {
   void Toggle() { open ? Close() : Open(); }
 
   std::vector<OvRow> Rows() const {
-    if (tab == kTabHands)
-      return {OvRow::kTabs, OvRow::kShowHands, OvRow::kHandLook, OvRow::kHandMargin, OvRow::kHandFinger,
-              OvRow::kGloves};
+    if (tab == kTabHands) {
+      std::vector<OvRow> r = {OvRow::kTabs,       OvRow::kShowHands, OvRow::kHandLook, OvRow::kHandMargin,
+                              OvRow::kHandFinger, OvRow::kGloves,    OvRow::kArms};
+      if (arms_on) r.push_back(OvRow::kArmMargin);
+      return r;
+    }
     if (tab == kTabView)
       return {OvRow::kTabs,      OvRow::kFovOuter,      OvRow::kFovInner, OvRow::kFovTop,
               OvRow::kFovBottom, OvRow::kFovResolution, OvRow::kFovSave,  OvRow::kFovUndo};
@@ -325,7 +337,7 @@ class OverlayMenu {
       const OvRow r = Current();
       if (r == OvRow::kShowWheel || r == OvRow::kShowHands || r == OvRow::kHandLook || r == OvRow::kSave ||
           r == OvRow::kLoad || r == OvRow::kRecenter || r == OvRow::kPlaceFront || r == OvRow::kFovSave ||
-          r == OvRow::kFovUndo || r == OvRow::kGloves || r == OvRow::kShowObject || r == OvRow::kObjectReset || r == OvRow::kMoveAll || r == OvRow::kBoxBehind ||
+          r == OvRow::kFovUndo || r == OvRow::kGloves || r == OvRow::kArms || r == OvRow::kShowObject || r == OvRow::kObjectReset || r == OvRow::kMoveAll || r == OvRow::kBoxBehind ||
           r == OvRow::kLegsCompare || r == OvRow::kPerfOn || r == OvRow::kPerfView || r == OvRow::kPerfFixed ||
           r == OvRow::kPerfHere || r == OvRow::kPerfOver || r == OvRow::kPerfReset || ItemOf(r) >= 0)
         dir = 1;
@@ -397,6 +409,15 @@ class OverlayMenu {
       case OvRow::kGloves:
         if (!t.gloves) return kOvNone;
         *t.gloves = !*t.gloves;
+        return kOvHands;
+      case OvRow::kArms:
+        if (!t.arms) return kOvNone;
+        *t.arms = !*t.arms;
+        SetArms(*t.arms);
+        return kOvHands;
+      case OvRow::kArmMargin:
+        if (!t.arm_margin_m) return kOvNone;
+        *t.arm_margin_m = std::clamp(*t.arm_margin_m + StepMargin(k.fine) * dir, t.min_arm_margin_m, t.max_arm_margin_m);
         return kOvHands;
       case OvRow::kFovOuter:
       case OvRow::kFovInner:
@@ -602,6 +623,13 @@ class OverlayMenu {
           l = Line("Gloves (experimental)",
                    !t.gloves || !*t.gloves ? "Off" : *t.hand_mode == 1 ? "On (real hands only)" : "On");
           break;
+        case OvRow::kArms:
+          l = Line("Show my arms (experimental)", !t.arms || !*t.arms   ? "Off"
+                                                  : t.arms_state == 1 ? "After a game restart"
+                                                  : t.arms_state == 2 ? "Not available"
+                                                                      : "On");
+          break;
+        case OvRow::kArmMargin: l = Line("Margin around the arms", Mm(t.arm_margin_m ? *t.arm_margin_m : 0.0f, false)); break;
         case OvRow::kMoveAll: l = Line("Moving it moves", t.panel->move_all ? "The whole cockpit" : "Only the wheel"); break;
         case OvRow::kShowObject: l = Line(tab == kTabLegs ? "Show my legs and pedals" : tab == kTabButtonBox ? "Show the button box" : "Show the shifter", ShownOf(t) && *ShownOf(t) ? "On" : "Off"); break;
         case OvRow::kObjectSide: l = Line(tab == kTabLegs ? "Opening: left / right" : "Left / right of the wheel", Mm(PlaceOf(t).p.x)); break;

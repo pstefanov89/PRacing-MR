@@ -18,6 +18,7 @@ def test_golden_roundtrip():
     assert s.hold_ms == 450  # v0.9.8: задържане при изгубена ръка (ръкавици)
     assert s.finger_mm == pytest.approx(-4.5)  # 16.12: дължина на пръстите
     assert s.gloves is True  # 24.12: ръкавици (експериментално)
+    assert s.arms is True and s.arm_margin_mm == pytest.approx(12.5)  # 30.12: целите ръце (експериментално)
     assert hands.format_style(s) == text
 
 
@@ -53,7 +54,8 @@ def test_save_load(tmp_path):
     # защото плътните виртуални ръце не харесаха в очилата; v0.5: 0.30 за силуета като на Quest)
     assert p.read_text(encoding="ascii") == ("[hands]\nmargin_mm = 7.5\nmode = passthrough\n"
                                              "color = 210 214 222\nopacity = 0.30\nhold_ms = 300\nfinger_mm = 0.0\n"  # v0.9.8: + hold_ms; 16.12: + finger_mm
-                                             "gloves = 0\n")  # 24.12: + gloves, изключено
+                                             "gloves = 0\n"  # 24.12: + gloves, изключено
+                                             "arms = 0\narm_margin_mm = 5.0\n")  # 30.12: + целите ръце, изключени
     assert hands.load(p).margin_mm == 7.5
     assert not (tmp_path / "sub" / "hands.tmp").exists()
 
@@ -80,3 +82,13 @@ def test_gloves_off_by_default_and_in_old_files():
     assert hands.HandStyle().gloves is False
     assert hands.parse_style("[hands]\nmargin_mm = 4.0\n").gloves is False
     assert hands.parse_style("[hands]\ngloves = 1\n").gloves is True
+
+
+def test_arms_off_by_default_and_margin_clamped():
+    # 30.12: експериментално; файл отпреди това = изключено, 5 мм (както в C++)
+    old = hands.parse_style("[hands]\nmargin_mm = 4.0\n")
+    assert (hands.HandStyle().arms, old.arms, old.arm_margin_mm) == (False, False, 5.0)
+    assert hands.parse_style("[hands]\narms = 1\n").arms is True
+    assert hands.parse_style("[hands]\narm_margin_mm = -99\n").arm_margin_mm == hands.MIN_ARM_MARGIN_MM
+    assert hands.parse_style("[hands]\narm_margin_mm = 99\n").arm_margin_mm == hands.MAX_ARM_MARGIN_MM
+    assert "arm_margin_mm = 0.0\n" in hands.format_style(hands.HandStyle(arm_margin_mm=-0.0))

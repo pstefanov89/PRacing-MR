@@ -48,6 +48,7 @@
 #include "pracing/fov_border.h"
 #include "pracing/fov_crop.h"
 #include "pracing/gaze.h"
+#include "pracing/arms.h"
 #include "pracing/glove_hold.h"
 #include "pracing/hand_mesh.h"
 #include "pracing/helmet.h"
@@ -88,6 +89,9 @@ std::atomic<uint64_t> g_space_events{0};  // събития за смяна на
 FovCrop g_crop;  // намалено поле на играта (fov_crop.h), от fov.ini при старта
 DisplayFov g_display;  // полето на очите от предишното пускане (display_fov.ini), за резолюцията при прозорец
 bool g_hand_ext = false;  // XR_EXT_hand_tracking е включено в инстанцията (от нас или от приложението)
+bool g_body_ext = false;  // XR_FB_body_tracking: само ако целите ръце са били включени при старта (arms.h)
+enum ArmsState { kArmsReady = 0, kArmsNeedRestart = 1, kArmsMissing = 2 };
+int g_arms_state = kArmsNeedRestart;  // за overlay-а (OverlayTarget::arms_state)
 
 struct NextFns {
   PFN_xrDestroyInstance DestroyInstance;
@@ -112,6 +116,10 @@ struct NextFns {
   PFN_xrCreateHandTrackerEXT CreateHandTrackerEXT;
   PFN_xrDestroyHandTrackerEXT DestroyHandTrackerEXT;
   PFN_xrLocateHandJointsEXT LocateHandJointsEXT;
+  // по избор (XR_FB_body_tracking)
+  PFN_xrCreateBodyTrackerFB CreateBodyTrackerFB;
+  PFN_xrDestroyBodyTrackerFB DestroyBodyTrackerFB;
+  PFN_xrLocateBodyJointsFB LocateBodyJointsFB;
   // Производителност (perf.h); по желание
   PFN_xrGetInstanceProperties GetInstanceProperties;
   PFN_xrWaitFrame WaitFrame;
@@ -164,6 +172,12 @@ bool LoadAllNext() {
                  LoadNext("xrDestroyHandTrackerEXT", &g_next.DestroyHandTrackerEXT) &&
                  LoadNext("xrLocateHandJointsEXT", &g_next.LocateHandJointsEXT);
     if (!hands) g_hand_ext = false;
+  }
+  if (ok && g_body_ext) {
+    bool body = LoadNext("xrCreateBodyTrackerFB", &g_next.CreateBodyTrackerFB) &&
+                LoadNext("xrDestroyBodyTrackerFB", &g_next.DestroyBodyTrackerFB) &&
+                LoadNext("xrLocateBodyJointsFB", &g_next.LocateBodyJointsFB);
+    if (!body) g_body_ext = false, g_arms_state = kArmsMissing;
   }
   // за погледа: без тях погледът просто не се емулира (тихо: не всеки runtime ги дава през слоя)
   auto opt = [](const char* name, auto* fn) {
@@ -343,6 +357,13 @@ struct Session {
   bool glove_on[2] = {false, false};
   double glove_since[2] = {0, 0}, glove_total_s[2] = {0, 0};
   int glove_n[2] = {0, 0};
+  // Целите ръце (arms.h); за лога: в колко кадъра с ръка се вижда и лакътят, и какви дължини дава проследяването
+  XrBodyTrackerFB body_tracker = XR_NULL_HANDLE;
+  ArmHold arm[2];
+  struct ArmLog {
+    int hand = 0, drawn = 0, live = 0, upper = 0;
+    float fore_sum = 0, fore_min = 1, fore_max = 0, upper_sum = 0, apart_max = 0;
+  } arm_log[2];
   int gesture_changes[2] = {0, 0};  // ръцете за играта: колко пъти е сменяно (за лога)
   // 24.12: панелът с производителността (perf.h): свой малък quad слой, картината се сменя два пъти в секунда
   PerfConfig perf;
@@ -693,6 +714,7 @@ void LoadHandStyle(Session& s) {
   if (ReadFile(path, &text) && ParseHandStyle(text, &s.hand_style))
     Log("hands: margin %.1f mm, hold %d ms, fingers %+.1f mm, gloves %s", s.hand_style.margin_m * 1000.0f,
         s.hand_style.hold_ms, s.hand_style.finger_m * 1000.0f, s.hand_style.gloves ? "on" : "off");
+  if (s.hand_style.arms) Log("arms: on, margin %.1f mm", s.hand_style.arm_margin_m * 1000.0f);
   ApplyHandLook(s);
 }
 
@@ -832,7 +854,30 @@ void WatchFiles(Session& s) {
 }
 
 // Проследяване на ръцете: два tracker-а, ако runtime-ът и системата го поддържат.
+// 30.12: целите ръце (arms.h). Без проследяване на тялото остават само китките, както досега.
+void InitArms(Session& s, XrSystemId system) {
+  if (!g_body_ext) return;
+  XrSystemBodyTrackingPropertiesFB bt{XR_TYPE_SYSTEM_BODY_TRACKING_PROPERTIES_FB};
+  XrSystemProperties props{XR_TYPE_SYSTEM_PROPERTIES};
+  props.next = &bt;
+  if (XR_FAILED(g_next.GetSystemProperties(g_instance, system, &props)) || !bt.supportsBodyTracking) {
+    Log("arms: no body tracking from the headset");
+    return;
+  }
+  XrBodyTrackerCreateInfoFB ci{XR_TYPE_BODY_TRACKER_CREATE_INFO_FB};
+  ci.bodyJointSet = XR_BODY_JOINT_SET_DEFAULT_FB;
+  XrResult r = g_next.CreateBodyTrackerFB(s.handle, &ci, &s.body_tracker);
+  if (XR_FAILED(r)) {
+    Log("xrCreateBodyTrackerFB failed (%d): no arms", static_cast<int>(r));
+    s.body_tracker = XR_NULL_HANDLE;
+    return;
+  }
+  g_arms_state = kArmsReady;
+  Log("arms: ready");
+}
+
 void InitHands(Session& s, XrSystemId system) {
+  if (g_body_ext) g_arms_state = kArmsMissing;  // до InitArms
   if (!g_hand_ext) {
     Log("hand tracking: not available in this runtime");
     return;
@@ -855,6 +900,7 @@ void InitHands(Session& s, XrSystemId system) {
     }
   }
   LoadHandStyle(s);
+  InitArms(s, system);
   LoadPanelPlace(s);
   {
     WheelPlacement saved;
@@ -886,10 +932,72 @@ void HoldGlove(Session& s, int h, double now, JointSample (&joints)[kHandJoints]
   }
 }
 
+// Лакътят, рамото и китката на двете ръце от проследяването на тялото; без него всичко остава невалидно.
+void LocateArms(Session& s, XrTime time, ArmPoints (&arm)[2]) {
+  XrBodyJointsLocateInfoFB li{XR_TYPE_BODY_JOINTS_LOCATE_INFO_FB};
+  li.baseSpace = s.space;
+  li.time = time;
+  XrBodyJointLocationFB locs[XR_BODY_JOINT_COUNT_FB] = {};
+  XrBodyJointLocationsFB out{XR_TYPE_BODY_JOINT_LOCATIONS_FB};
+  out.jointCount = XR_BODY_JOINT_COUNT_FB;
+  out.jointLocations = locs;
+  if (XR_FAILED(g_next.LocateBodyJointsFB(s.body_tracker, &li, &out)) || !out.isActive) return;
+  auto get = [&](int joint, Vec3* p) {
+    // VDXR пише позата само ако и мястото, и посоката са валидни
+    constexpr XrSpaceLocationFlags kBoth = XR_SPACE_LOCATION_POSITION_VALID_BIT | XR_SPACE_LOCATION_ORIENTATION_VALID_BIT;
+    const XrVector3f& v = locs[joint].pose.position;
+    *p = {v.x, v.y, v.z};
+    return (locs[joint].locationFlags & kBoth) == kBoth;
+  };
+  const int wrist[2] = {XR_BODY_JOINT_LEFT_HAND_WRIST_FB, XR_BODY_JOINT_RIGHT_HAND_WRIST_FB};
+  const int elbow[2] = {XR_BODY_JOINT_LEFT_ARM_LOWER_FB, XR_BODY_JOINT_RIGHT_ARM_LOWER_FB};
+  const int shoulder[2] = {XR_BODY_JOINT_LEFT_ARM_UPPER_FB, XR_BODY_JOINT_RIGHT_ARM_UPPER_FB};
+  for (int h = 0; h < 2; ++h) {
+    arm[h].wrist_ok = get(wrist[h], &arm[h].wrist);
+    arm[h].elbow_ok = get(elbow[h], &arm[h].elbow);
+    arm[h].shoulder_ok = get(shoulder[h], &arm[h].shoulder);
+  }
+}
+
+// Ръката от китката нататък, към нарисуваната ръка. seen: очилата виждат китката в този кадър.
+void DrawArm(Session& s, int h, double now, const ArmPoints& body, bool seen, const JointSample (&joints)[kHandJoints]) {
+  Session::ArmLog& l = s.arm_log[h];
+  ++l.hand;
+  ArmShape shape;
+  if (!s.arm[h].Update(now, body, seen, joints[kWrist].p, &shape)) return;
+  AppendArm(s.hand_tris, joints, shape, s.hand_style, &s.hand_normals);
+  ++l.drawn;
+  if (!s.arm[h].Live()) return;
+  const float fore = s.arm[h].ForearmM(), upper = s.arm[h].UpperM();
+  if (++l.live == 1)
+    Log("arms: %s elbow found, %.1f cm from the wrist, shoulder %.1f cm further", h ? "right" : "left", fore * 100, upper * 100);
+  l.fore_sum += fore;
+  l.fore_min = (std::min)(l.fore_min, fore);
+  l.fore_max = (std::max)(l.fore_max, fore);
+  if (upper > 0) ++l.upper, l.upper_sum += upper;
+  l.apart_max = (std::max)(l.apart_max, hand_detail::Length(Sub(body.wrist, joints[kWrist].p)));
+}
+
+// Краят на сесията: за настройване на праговете в arms.h след проба с очилата
+void LogArms(Session& s) {
+  for (int h = 0; h < 2; ++h) {
+    const Session::ArmLog& l = s.arm_log[h];
+    if (!l.hand) continue;
+    Log("arms: %s shown in %d of %d frames with a hand (%d from the last good elbow); forearm %.1f cm (%.1f-%.1f), "
+        "upper arm %.1f cm in %d; body wrist up to %.1f cm from the hand's",
+        h ? "right" : "left", l.drawn, l.hand, l.drawn - l.live, l.live ? l.fore_sum / l.live * 100 : 0.0f,
+        l.live ? l.fore_min * 100 : 0.0f, l.fore_max * 100, l.upper ? l.upper_sum / l.upper * 100 : 0.0f, l.upper,
+        l.apart_max * 100);
+  }
+}
+
 // Ставите на двете ръце за времето на кадъра -> меш в s.hand_tris (в STAGE).
 void UpdateHands(Session& s, XrTime time) {
   s.hand_tris.clear();
   s.hand_normals.clear();
+  const bool arms = s.hand_style.arms && s.body_tracker != XR_NULL_HANDLE;
+  ArmPoints body[2];
+  if (arms) LocateArms(s, time, body);
   for (int h = 0; h < 2; ++h) {
     if (s.hand_trackers[h] == XR_NULL_HANDLE) continue;
     XrHandJointsLocateInfoEXT li{XR_TYPE_HAND_JOINTS_LOCATE_INFO_EXT};
@@ -913,6 +1021,7 @@ void UpdateHands(Session& s, XrTime time) {
     s.hand_result[h] = static_cast<int>(r);
     s.hand_valid[h] = valid;
     const double now = NowSeconds();
+    const bool seen = joints[kWrist].valid;  // преди ръкавиците и задържането
     HoldGlove(s, h, now, joints);
     // Задържане: изгубена ръка или отделна става остават на последното си място до hold_ms
     const double hold = s.hand_style.hold_ms * 1e-3;
@@ -942,6 +1051,7 @@ void UpdateHands(Session& s, XrTime time) {
     }
     if (shown == 0) continue;
     AppendHand(s.hand_tris, joints, s.hand_style, &s.hand_normals);  // без китка (и задържана) AppendHand не рисува
+    if (arms && joints[kWrist].valid) DrawArm(s, h, now, body[h], seen, joints);
   }
   if (!s.renderer.SetHandGeometry(s.hand_tris, s.hand_normals)) s.hand_tris.clear();
 }
@@ -977,6 +1087,9 @@ void DestroyResources(Session& s) {
         s.glove_total_s[0], s.glove_n[1], s.glove_total_s[1]);
   s.vram.Stop();
   if (s.vram.Stats().samples > 0) Log("%s", FormatVram(s.vram.Stats()).c_str());
+  LogArms(s);
+  if (s.body_tracker != XR_NULL_HANDLE) g_next.DestroyBodyTrackerFB(s.body_tracker);
+  s.body_tracker = XR_NULL_HANDLE;
   for (XrHandTrackerEXT& t : s.hand_trackers) {
     if (t != XR_NULL_HANDLE) g_next.DestroyHandTrackerEXT(t);
     t = XR_NULL_HANDLE;
@@ -1222,6 +1335,11 @@ OverlayTarget OverlayTargetOf(Session& s) {
   t.min_finger_m = kMinFingerM;
   t.max_finger_m = kMaxFingerM;
   t.gloves = &s.hand_style.gloves;
+  t.arms = &s.hand_style.arms;
+  t.arm_margin_m = &s.hand_style.arm_margin_m;
+  t.min_arm_margin_m = kMinArmMarginM;
+  t.max_arm_margin_m = kMaxArmMarginM;
+  t.arms_state = g_arms_state;
   if (s.overlay.has_shifter) {
     t.shifter = &s.shifter;
     t.shifter_visible = &s.shifter_visible;
@@ -1342,6 +1460,7 @@ void HandleHotkeys(Session& s, double now) {
   }
   // табовете Shifter и Button box: само когато предметът е включен в Studio и има модел
   s.overlay.SetBoxResizable(s.button_box.resizable);
+  s.overlay.SetArms(s.hand_style.arms);
   s.overlay.SetObjects(s.angle.ObjectVisible(now, kObjShifter) && s.renderer.HasObject(0),
                        s.angle.ObjectVisible(now, kObjButtonBox) && s.renderer.HasObject(2), legs_here);
   if (pressed(kActPerfToggle)) {
@@ -3126,6 +3245,13 @@ XrResult XRAPI_CALL Layer_xrGetInstanceProcAddr(XrInstance instance, const char*
   return g_next_gipa(instance, name, fn);
 }
 
+// Включени ли са целите ръце (hands.ini) при старта на играта: само тогава се иска проследяване на тялото.
+bool ArmsWanted() {
+  std::string text;
+  HandStyle style;
+  return ReadFile(DataPath("hands.ini"), &text) && ParseHandStyle(text, &style) && style.arms;
+}
+
 XrResult XRAPI_CALL Layer_xrCreateApiLayerInstance(const XrInstanceCreateInfo* info, const XrApiLayerCreateInfo* layer_info,
                                                    XrInstance* instance) {
   if (!layer_info || !layer_info->nextInfo) return XR_ERROR_INITIALIZATION_FAILED;
@@ -3134,11 +3260,12 @@ XrResult XRAPI_CALL Layer_xrCreateApiLayerInstance(const XrInstanceCreateInfo* i
   next_info.nextInfo = layer_info->nextInfo->next;
   auto create = layer_info->nextInfo->nextCreateApiLayerInstance;
 
-  bool d3d11 = false, d3d12 = false, app_hands = false;
+  bool d3d11 = false, d3d12 = false, app_hands = false, app_body = false;
   for (uint32_t i = 0; i < info->enabledExtensionCount; ++i) {
     if (std::strcmp(info->enabledExtensionNames[i], XR_KHR_D3D11_ENABLE_EXTENSION_NAME) == 0) d3d11 = true;
     if (std::strcmp(info->enabledExtensionNames[i], XR_KHR_D3D12_ENABLE_EXTENSION_NAME) == 0) d3d12 = true;
     if (std::strcmp(info->enabledExtensionNames[i], XR_EXT_HAND_TRACKING_EXTENSION_NAME) == 0) app_hands = true;
+    if (std::strcmp(info->enabledExtensionNames[i], XR_FB_BODY_TRACKING_EXTENSION_NAME) == 0) app_body = true;
   }
   g_app_gaze_ext = false;
   std::string app_exts;
@@ -3157,13 +3284,28 @@ XrResult XRAPI_CALL Layer_xrCreateApiLayerInstance(const XrInstanceCreateInfo* i
   XrResult r = XR_ERROR_INITIALIZATION_FAILED;
   bool created = false;
   g_hand_ext = app_hands;
-  if ((d3d11 || d3d12) && !app_hands && !hands_off) {
-    std::vector<const char*> exts(info->enabledExtensionNames, info->enabledExtensionNames + info->enabledExtensionCount);
-    exts.push_back(XR_EXT_HAND_TRACKING_EXTENSION_NAME);
-    XrInstanceCreateInfo with_hands = *info;
-    with_hands.enabledExtensionCount = static_cast<uint32_t>(exts.size());
-    with_hands.enabledExtensionNames = exts.data();
-    r = create(&with_hands, &next_info, instance);
+  auto create_with = [&](std::vector<const char*> more) {
+    more.insert(more.begin(), info->enabledExtensionNames, info->enabledExtensionNames + info->enabledExtensionCount);
+    XrInstanceCreateInfo ci = *info;
+    ci.enabledExtensionCount = static_cast<uint32_t>(more.size());
+    ci.enabledExtensionNames = more.data();
+    return create(&ci, &next_info, instance);
+  };
+  const bool add_hands = (d3d11 || d3d12) && !app_hands && !hands_off;
+  // 30.12: целите ръце искат и XR_FB_body_tracking. Само ако са включени: при останалите нищо не се променя.
+  const bool want_arms = (d3d11 || d3d12) && !hands_off && ArmsWanted();
+  g_body_ext = want_arms && app_body;
+  if (want_arms && !app_body) {
+    std::vector<const char*> more{XR_FB_BODY_TRACKING_EXTENSION_NAME};
+    if (add_hands) more.push_back(XR_EXT_HAND_TRACKING_EXTENSION_NAME);
+    r = create_with(more);
+    created = g_body_ext = XR_SUCCEEDED(r);
+    if (created) g_hand_ext = app_hands || add_hands;
+    else Log("runtime refused %s (%d): no arms", XR_FB_BODY_TRACKING_EXTENSION_NAME, static_cast<int>(r));
+  }
+  g_arms_state = !want_arms ? kArmsNeedRestart : g_body_ext ? kArmsReady : kArmsMissing;
+  if (!created && add_hands) {
+    r = create_with({XR_EXT_HAND_TRACKING_EXTENSION_NAME});
     created = g_hand_ext = XR_SUCCEEDED(r);
     if (!created)
       Log("runtime refused %s (%d): no hands", XR_EXT_HAND_TRACKING_EXTENSION_NAME, static_cast<int>(r));

@@ -56,7 +56,11 @@ struct HandStyle {
   // 24.12: ръкавици (експериментално): изгубена ръка, която държи волана, остава на него и завива с него
   // (glove_hold.h). Само при истинските ръце.
   bool gloves = false;
+  // 30.12: целите ръце до раменете (експериментално, arms.h). Включва се при старта на играта.
+  bool arms = false;
+  float arm_margin_m = 0.005f;  // добавка към полуширината на ръката: ръкав; под 0 = по-тънка
 };
+constexpr float kMinArmMarginM = -0.015f, kMaxArmMarginM = 0.040f;
 constexpr float kMinFingerM = -0.020f, kMaxFingerM = 0.010f;
 constexpr float kMinFingerBoneM = 0.002f;  // последната кост не става по-къса от това
 constexpr int kMaxHandHoldMs = 2000;
@@ -76,13 +80,16 @@ inline const char* HandModeName(int m) { return m == kHandSilhouette ? "silhouet
 //   hold_ms = 300
 //   finger_mm = -4.0
 //   gloves = 0
+//   arms = 0
+//   arm_margin_mm = 5.0
 inline std::string FormatHandStyle(const HandStyle& s) {
-  char buf[240];
+  char buf[300];
   std::snprintf(buf, sizeof(buf),
                 "margin_mm %.1f\nmode %s\ncolor %d %d %d\nopacity %.2f\nhold_ms %d\nfinger_mm %.1f\n"
-                "gloves %d\n",
+                "gloves %d\narms %d\narm_margin_mm %.1f\n",
                 s.margin_m * 1000.0f, HandModeName(s.mode), s.color[0], s.color[1], s.color[2], s.opacity,
-                s.hold_ms, s.finger_m * 1000.0f + 0.0f, s.gloves ? 1 : 0);
+                s.hold_ms, s.finger_m * 1000.0f + 0.0f, s.gloves ? 1 : 0, s.arms ? 1 : 0,
+                s.arm_margin_m * 1000.0f + 0.0f);
   return IniText("hands", buf);
 }
 
@@ -113,6 +120,8 @@ inline bool ParseHandStyle(const std::string& text, HandStyle* out) {
       if (key == "opacity") s.opacity = std::clamp(v, kMinHandOpacity, kMaxHandOpacity);
       if (key == "finger_mm") s.finger_m = std::clamp(v / 1000.0f, kMinFingerM, kMaxFingerM);
       if (key == "gloves") s.gloves = v != 0;
+      if (key == "arms") s.arms = v != 0;
+      if (key == "arm_margin_mm") s.arm_margin_m = std::clamp(v / 1000.0f, kMinArmMarginM, kMaxArmMarginM);
       if (key == "hold_ms") s.hold_ms = std::clamp(static_cast<int>(std::lround(v)), 0, kMaxHandHoldMs);
     }
   }

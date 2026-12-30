@@ -1045,6 +1045,18 @@ class MainWindow(QMainWindow):
                                          "sees it again. Only for real hands, not for the silhouette. The wheel model "
                                          "must sit on the real wheel."))
 
+        # 30.12: целите ръце до раменете (идея на потребителя): изрезката свършваше на китките
+        arms = theme.Card("Arms")
+        self.arms_check = QCheckBox("Show my arms (experimental)")
+        self.arms_check.toggled.connect(self.on_arms_changed)
+        arms.body.addWidget(self.arms_check)
+        self.arm_margin_spin = QDoubleSpinBox(minimum=hands.MIN_ARM_MARGIN_MM, maximum=hands.MAX_ARM_MARGIN_MM,
+                                              singleStep=1.0, decimals=1, suffix=" mm")
+        self.arm_margin_spin.valueChanged.connect(self.on_hands_style_changed)
+        arms.body.addWidget(field("Margin around the arms", self.arm_margin_spin))
+        arms.body.addWidget(theme.hint("Your arms up to the shoulders, not only the hands. Works from the next start of "
+                                       "the game. For thick sleeves use a bigger margin."))
+
         look = theme.Card("Silhouette look")
         self.hands_color = hands.HandStyle().color
         self.hands_color_button = theme.button("")
@@ -1058,7 +1070,7 @@ class MainWindow(QMainWindow):
         grid.addWidget(field("Fill inside", self.hands_opacity_spin), 0, 1)
         look.body.addLayout(grid)
         look.body.addWidget(theme.hint("Only for the silhouette: the real hands come from the camera."))
-        return [("Look", section(box, gloves, look)), ("Visibility", section(vis))]
+        return [("Look", section(box, gloves, arms, look)), ("Visibility", section(vis))]
 
     def on_hide_hands_changed(self, on: bool) -> None:
         if not self._loading:
@@ -1162,7 +1174,8 @@ class MainWindow(QMainWindow):
                                opacity=self.hands_opacity_spin.value() / 100.0,
                                hold_ms=self.hands_hold_spin.value(),
                                finger_mm=float(self.hands_finger_spin.value()),
-                               gloves=self.gloves_check.isChecked())
+                               gloves=self.gloves_check.isChecked(), arms=self.arms_check.isChecked(),
+                               arm_margin_mm=float(self.arm_margin_spin.value()))
 
     def _hands_file_mtime(self):
         try:
@@ -1182,6 +1195,9 @@ class MainWindow(QMainWindow):
         self.hands_hold_spin.setValue(hs.hold_ms)
         self.hands_finger_spin.setValue(hs.finger_mm)
         self.gloves_check.setChecked(hs.gloves)
+        self.arms_check.setChecked(hs.arms)
+        self.arm_margin_spin.setValue(hs.arm_margin_mm)
+        self.arm_margin_spin.setEnabled(hs.arms)
         self.set_hands_color(hs.color)
         virtual = hs.mode != "passthrough"
         self.hands_color_button.setEnabled(virtual)
@@ -1190,12 +1206,18 @@ class MainWindow(QMainWindow):
         self._hands_mtime = self._hands_file_mtime()
         self._loading = was
 
+    def on_arms_changed(self, on: bool) -> None:
+        self.on_hands_style_changed()
+        if on and not self._loading:   # слоят иска проследяване на тялото само при старта на играта
+            self.note_restart("my arms")
+
     def on_hands_style_changed(self, *_args) -> None:
         """Всички настройки на ръцете отиват заедно в hands.ini (слоят го следи)."""
         virtual = self.hands_mode_combo.currentData() != "passthrough"
         self.hands_color_button.setEnabled(virtual)
         self.hands_opacity_spin.setEnabled(virtual)
         self.gloves_check.setEnabled(not virtual)
+        self.arm_margin_spin.setEnabled(self.arms_check.isChecked())
         if not self._loading:
             hands.save(self.hands_style_from_widgets(), settings.hands_path())
             self._hands_mtime = self._hands_file_mtime()

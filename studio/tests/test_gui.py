@@ -298,6 +298,28 @@ def test_gloves_checkbox(window):
     assert not box.isChecked()
 
 
+def test_arms_checkbox(window, monkeypatch):
+    # 30.12: изключена, пише „experimental“; работи и при силует. Пусната игра: чак след рестарт
+    from pracing_mr import hands
+    box, margin = window.arms_check, window.arm_margin_spin
+    assert not box.isChecked() and "experimental" in box.text() and not margin.isEnabled() and margin.value() == 5.0
+    monkeypatch.setattr(settings, "game_running", lambda: False)
+    box.setChecked(True)
+    assert hands.load(settings.hands_path()) == hands.HandStyle(arms=True)
+    assert margin.isEnabled() and window.restart_banner.isHidden()
+    margin.setValue(12.0)
+    window.hands_mode_combo.setCurrentIndex(window.hands_mode_combo.findData("silhouette"))
+    assert box.isEnabled() and hands.load(settings.hands_path()).arm_margin_mm == 12.0
+    monkeypatch.setattr(settings, "game_running", lambda: True)
+    box.setChecked(False)
+    assert window.restart_banner.isHidden()   # изключването важи веднага
+    box.setChecked(True)
+    assert not window.restart_banner.isHidden() and "my arms" in window.restart_banner.text()
+    hands.save(hands.HandStyle(), settings.hands_path())  # изключено от overlay-а в играта
+    window._load_hands_widgets()
+    assert not box.isChecked() and not margin.isEnabled() and margin.value() == 5.0
+
+
 def test_layer_quality_controls(window):
     from pracing_mr import layer_quality as lq
     assert window.layer_msaa_combo.currentData() == 4

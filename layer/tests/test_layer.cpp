@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "pracing/actions.h"
+#include "pracing/arms.h"
 #include "pracing/game_hands.h"
 #include "pracing/fov_border.h"
 #include "pracing/fov_crop.h"
@@ -403,6 +404,13 @@ int main(int argc, char** argv) {
   CHECK(hs.gloves && !HandStyle{}.gloves);
   HandStyle no_gloves;
   CHECK(ParseHandStyle("[hands]\nmargin_mm = 5.0\n", &no_gloves) && !no_gloves.gloves);
+  // 30.12: + arms, arm_margin_mm (целите ръце, експериментално); стар файл = изключено, 5 мм
+  CHECK(hs.arms && !HandStyle{}.arms && !no_gloves.arms);
+  NEAR(hs.arm_margin_m, 0.0125f, 1e-6);
+  NEAR(no_gloves.arm_margin_m, 0.005f, 1e-6);
+  HandStyle arm_style;
+  CHECK(ParseHandStyle("[hands]\narm_margin_mm = 99\n", &arm_style) && arm_style.arm_margin_m == kMaxArmMarginM);
+  CHECK(ParseHandStyle("[hands]\narm_margin_mm = -99\n", &arm_style) && arm_style.arm_margin_m == kMinArmMarginM);
   HandStyle legacy;  // 17.12: старото mode virtual (v0.4) вече не се чете: .ini файловете са само от v0.14
   CHECK(!ParseHandStyle("[hands]\nmode = virtual\n", &legacy));
   CHECK(ParseHandStyle("[hands]\nopacity = 1.00\n", &legacy));
@@ -974,6 +982,9 @@ int main(int argc, char** argv) {
     t.hand_finger_m = &finger;
     bool gloves = false;
     t.gloves = &gloves;
+    bool arms = false;
+    float arm_margin = 0.005f;
+    t.arms = &arms, t.arm_margin_m = &arm_margin;
     PanelPlace panel;
     t.panel = &panel;
     OverlayMenu m;
@@ -1032,8 +1043,8 @@ int main(int argc, char** argv) {
     CHECK(m.Current() == OvRow::kPlaceFront);
     m.Apply(k_down, t);
     m.Apply(k_right, t);  // таб Hands
-    // 16.12: 5 реда (+ Finger length); 24.12: 6 (+ Gloves)
-    CHECK(m.tab == OverlayMenu::kTabHands && m.Rows().size() == 6 && m.Lines(t)[0].label == "Hands");
+    // 16.12: 5 реда (+ Finger length); 24.12: 6 (+ Gloves); 30.12: 7 (+ Show my arms)
+    CHECK(m.tab == OverlayMenu::kTabHands && m.Rows().size() == 7 && m.Lines(t)[0].label == "Hands");
     m.Apply(k_down, t);
     m.Apply(k_down, t);  // Look
     CHECK(m.Apply(k_right, t) == kOvHands && mode == 1 && m.Lines(t)[2].value == "Silhouette");
@@ -1059,6 +1070,27 @@ int main(int argc, char** argv) {
     CHECK(m.Lines(t)[5].value == "On");
     mode = 1;
     CHECK(m.Apply(k_right, t) == kOvHands && !gloves);
+    // 30.12: Show my arms (experimental): вкл./изкл.; дебелината е отделен ред, само докато са включени
+    m.Apply(k_down, t);
+    CHECK(m.Lines(t)[6].label == "Show my arms (experimental)" && m.Lines(t)[6].value == "Off");
+    OverlayKeys k_select;
+    k_select.select = true;
+    CHECK(m.Apply(k_select, t) == kOvHands && arms && m.Lines(t)[6].value == "On" && m.Rows().size() == 8);
+    t.arms_state = 1;
+    CHECK(m.Lines(t)[6].value == "After a game restart");
+    t.arms_state = 2;
+    CHECK(m.Lines(t)[6].value == "Not available");
+    t.arms_state = 0;
+    m.Apply(k_down, t);
+    CHECK(m.Apply(k_right, t) == kOvHands && m.Lines(t)[7].label == "Margin around the arms" && m.Lines(t)[7].value == "6.0 mm");
+    for (int i = 0; i < 100; ++i) m.Apply(k_left, t);
+    NEAR(arm_margin, t.min_arm_margin_m, 1e-6);
+    for (int i = 0; i < 100; ++i) m.Apply(k_right, t);
+    NEAR(arm_margin, t.max_arm_margin_m, 1e-6);
+    m.SetArms(false);  // Studio ги е изключило, докато този ред е избран
+    CHECK(m.Current() == OvRow::kArms && m.Rows().size() == 7);
+    m.SetArms(true);
+    CHECK(m.Apply(k_left, t) == kOvHands && !arms && m.Current() == OvRow::kArms);
     m.Apply(k_down, t);  // табовете; надясно: View (17.12)
     m.Apply(k_right, t);
     {
@@ -1374,6 +1406,110 @@ int main(int argc, char** argv) {
     now += 2;
     lost();
     CHECK(!step(0));
+  }
+
+  // 30.12: целите ръце (arms.h)
+  {
+    using hand_detail::Length;
+    double now = 50;
+    ArmHold hold;
+    ArmShape shape;
+    const Vec3 wrist{-0.2f, 1.0f, -0.4f}, fore{-0.05f, -0.2f, 0.15f}, upper{0.02f, 0.2f, 0.2f};  // 25 и 28 см
+    const Vec3 shift{0.3f, -1.1f, 0.2f};  // тялото в друго пространство (LOCAL): важи само спрямо китката му
+    auto body = [&](Vec3 at) {
+      ArmPoints p;
+      p.wrist = Add(at, shift), p.elbow = Add(p.wrist, fore), p.shoulder = Add(p.elbow, upper);
+      p.wrist_ok = p.elbow_ok = p.shoulder_ok = true;
+      return p;
+    };
+    auto dist = [](Vec3 a, Vec3 b) { return hand_detail::Length(Sub(a, b)); };
+    auto step = [&](const ArmPoints& p, bool seen, Vec3 at) {
+      now += 1.0 / 90;
+      return hold.Update(now, p, seen, at, &shape);
+    };
+    const Vec3 elbow = Add(wrist, fore), shoulder = Add(elbow, upper);
+    CHECK(!step(ArmPoints{}, true, wrist) && !step(ArmPoints{}, false, wrist));  // няма тяло: само ръката
+    CHECK(step(body(wrist), true, wrist) && hold.Live() && shape.has_shoulder);
+    CHECK(dist(shape.elbow, elbow) < 1e-4f && dist(shape.shoulder, shoulder) < 1e-4f);
+    NEAR(hold.ForearmM(), Length(fore), 1e-4);
+
+    // Изгубена ръка, която се държи за волана, а той я мести: тялото праща лакътя на 54 см, важи последният добър
+    ArmPoints lost = body(wrist);
+    lost.elbow = Add(lost.wrist, {0, -0.5f, 0.2f});
+    const Vec3 moved = Add(wrist, {0.1f, 0.05f, 0});
+    bool all = true;
+    for (int i = 0; i < 90 * 5; ++i) all &= step(lost, false, moved) && !hold.Live();
+    CHECK(all && dist(shape.shoulder, shoulder) < 1e-4f);
+    NEAR(dist(shape.elbow, moved), Length(fore), 1e-4);  // толкова дълга, колкото беше, и сочи към стария лакът
+    NEAR(dist(shape.elbow, elbow), std::fabs(dist(moved, elbow) - Length(fore)), 1e-4);
+
+    // Ръката пак се вижда, а лакътят още е грешен: стои 0.5 s, после остава само ръката; добър лакът: веднага
+    int shown = 0;
+    for (int i = 0; i < 90; ++i) shown += step(lost, true, moved);
+    CHECK(shown >= 44 && shown <= 46);
+    CHECK(!step(lost, false, moved));
+    CHECK(step(body(moved), true, moved) && hold.Live());
+
+    // Рамо, което не се вижда или е невъзможно далеч: само до лакътя. Невалидна китка или лакът: не се учи
+    ArmPoints p = body(wrist);
+    p.shoulder = Add(p.elbow, {0, 0.6f, 0});
+    CHECK(step(p, true, wrist) && !shape.has_shoulder && hold.UpperM() == 0);
+    p = body(wrist), p.shoulder_ok = false;
+    CHECK(step(p, true, wrist) && !shape.has_shoulder);
+    p = body(wrist), p.elbow_ok = false;
+    CHECK(step(p, true, wrist) && !hold.Live());
+    p = body(wrist), p.wrist_ok = false;
+    CHECK(step(p, true, wrist) && !hold.Live());
+    now += 2;  // свалени очила, скрити ръце: старият лакът не важи
+    CHECK(!step(lost, false, wrist));
+
+    // Мешът: китката е по-широка, отколкото дебела, и лежи в равнината на дланта (тук XY); лакътят е кръгъл
+    JointSample spread[kHandJoints];
+    MakeTestHand({0, 1, 0}, true, spread);  // китката е на (0, 0.955, 0)
+    HandStyle thick;
+    thick.arm_margin_m = 0;
+    ArmShape arm;
+    arm.elbow = {0, 0.705f, 0};
+    std::vector<Vec3> tris, normals;
+    auto build = [&]() {
+      tris.clear(), normals.clear();
+      const size_t n = AppendArm(tris, spread, arm, thick, &normals);
+      CHECK(tris.size() == 3 * n && normals.size() == tris.size());
+      for (const Vec3& v : normals) all &= std::fabs(Length(v) - 1) < 1e-3f;
+      return n;
+    };
+    auto half = [&](float y, bool depth) {
+      float m = 0;
+      for (const Vec3& v : tris)
+        if (std::fabs(v.y - y) < 0.002f) m = (std::max)(m, std::fabs(depth ? v.z : v.x));
+      return m;
+    };
+    const size_t to_elbow = build();
+    CHECK(to_elbow > 0 && all);
+    NEAR(half(0.955f, false), 0.030f, 0.0005);
+    NEAR(half(0.955f, true), 0.021f, 0.0005);
+    NEAR(half(0.705f, false), 0.045f, 0.0005);
+    NEAR(half(0.705f, true), 0.045f, 0.0005);
+    float low = 9, high = -9;
+    for (const Vec3& v : tris) low = (std::min)(low, v.y), high = (std::max)(high, v.y);
+    NEAR(low, 0.705f - 0.045f, 0.001);
+    NEAR(high, 0.955f, 0.001);  // към дланта не стърчи нищо
+    thick.arm_margin_m = 0.01f;
+    build();
+    NEAR(half(0.955f, false), 0.040f, 0.0005);
+    thick.arm_margin_m = kMinArmMarginM;
+    build();
+    NEAR(half(0.955f, true), arm_detail::kMinArmM, 0.0005);  // не изчезва
+    arm.shoulder = {0.2f, 0.9f, 0.1f}, arm.has_shoulder = true;
+    thick.arm_margin_m = 0;
+    CHECK(build() > to_elbow && all);
+    float right = 0;
+    for (const Vec3& v : tris) right = (std::max)(right, v.x);
+    NEAR(right, 0.2f + 0.055f, 0.001);
+    arm.elbow = spread[kWrist].p;  // няма посока
+    CHECK(build() == 0);
+    arm.elbow = {0, 0.705f, 0}, spread[kWrist].valid = false;
+    CHECK(build() == 0);
   }
 
   {  // 26.12: скоростният лост (shifter.h)

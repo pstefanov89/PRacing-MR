@@ -138,6 +138,11 @@ class Harness:
         arg = "off" if center is None else " ".join(str(c) for c in center)
         assert self.cmd(f"hand {side} {arg}") == "ok"
 
+    def arm(self, side: str, elbow=None, shoulder=()) -> None:
+        """Лакътят (и рамото) от проследяването на тялото; без лакът: няма данни за тази ръка."""
+        arg = "off" if elbow is None else " ".join(str(c) for c in (*elbow, *shoulder))
+        assert self.cmd(f"arm {side} {arg}") == "ok"
+
     def joint(self, side: str, index: int) -> tuple[float, float, float]:
         x, y, z, _r = (float(v) for v in self.cmd(f"joint {side} {index}").split())
         return x, y, z
@@ -1130,6 +1135,77 @@ def test_gloves_off_or_silhouette_hand_disappears(setup, style):
     assert h.frame([GRIP_HAND])["colors"] == [CLEAR]
     assert h.quit() == 0
     assert "lost on the wheel" not in (data / "layer.log").read_text(encoding="utf-8")
+
+
+# --- Целите ръце (30.12, arms.h): лакътят и рамото от XR_FB_body_tracking ---
+ARM_HAND, ARM_ELBOW, ARM_SHOULDER = (-0.2, 1.3, -0.5), (-0.25, 1.01, -0.5), (-0.02, 0.86, -0.5)  # 25 и 27.5 см
+FOREARM, UPPER_ARM = (-0.225, 1.13, -0.5), (-0.135, 0.935, -0.5)
+
+
+def arms_setup(tmp_path, arms=True, env=None, **style):
+    data = tmp_path / "PRacing-MR"
+    wheel_mesh.write_obj(hand_mesh("right"), data / "wheel.obj")
+    placement.save(placement.WheelPlacement(0.0, 1.2, Z, 0.0, 0.0), data / "wheel_pose.ini")
+    hands.save(hands.HandStyle(arms=arms, **style), data / "hands.ini")  # преди старта на „играта“
+    return Harness(tmp_path, **(env or {})), data
+
+
+def test_arms_from_the_hand_to_the_shoulder(tmp_path):
+    h, data = arms_setup(tmp_path)
+    h.hand("left", ARM_HAND)
+    assert h.frame([ARM_HAND, FOREARM, UPPER_ARM])["colors"] == [KEY, CLEAR, CLEAR]  # още няма данни за тялото
+    h.arm("left", ARM_ELBOW, ARM_SHOULDER)
+    assert h.frame([ARM_HAND, FOREARM, UPPER_ARM])["colors"] == [KEY, KEY, KEY]
+    h.arm("left", ARM_ELBOW)  # рамото не се вижда: до лакътя
+    assert h.frame([FOREARM, ARM_ELBOW, UPPER_ARM])["colors"] == [KEY, KEY, CLEAR]
+    hands.save(hands.HandStyle(arms=False), data / "hands.ini")
+    h.sleep(700)
+    assert h.frame([ARM_HAND, FOREARM])["colors"] == [KEY, CLEAR]
+    hands.save(hands.HandStyle(arms=True), data / "hands.ini")  # включена при старта: сега важи веднага
+    h.sleep(700)
+    assert h.frame([ARM_HAND, FOREARM])["colors"] == [KEY, KEY]
+    assert h.quit() == 0  # и проследяването на тялото е освободено (live_trackers=0)
+    log = (data / "layer.log").read_text(encoding="utf-8")
+    for expected in ["arms: ready", "arms: left elbow found, 25.0 cm from the wrist, shoulder 27.5 cm further",
+                     "arms: left shown in 3 of 4 frames with a hand (0 from the last good elbow)"]:
+        assert expected in log, expected
+
+
+def test_arms_in_the_silhouette(tmp_path):
+    h, _data = arms_setup(tmp_path, mode="silhouette")
+    h.hand("left", ARM_HAND)
+    h.arm("left", ARM_ELBOW, ARM_SHOULDER)
+    forearm, upper, outside = h.frame([FOREARM, UPPER_ARM, (-0.4, 1.13, -0.5)])["colors"]
+    assert forearm not in (KEY, CLEAR) and upper not in (KEY, CLEAR) and outside == CLEAR
+    assert h.quit() == 0
+
+
+def test_arm_of_a_lost_hand_stays_with_the_gloves(tmp_path):
+    # Изгубена ръка: Virtual Desktop праща лакътя другаде. Ръкавиците държат ръката, а тя пази последния добър лакът
+    h, data = arms_setup(tmp_path)
+    elbow = (GRIP_HAND[0] - 0.02, GRIP_HAND[1] - 0.28, Z)
+    h.arm("left", elbow)
+    hold_wheel_then_lose_it(h, data, gloves=True, arms=True)
+    middle = (GRIP_HAND[0] - 0.01, GRIP_HAND[1] - 0.16, Z)
+    assert h.frame([GRIP_HAND, middle])["colors"] == [KEY, KEY]
+    h.arm("left", (0.3, 0.7, Z))
+    assert h.frame([GRIP_HAND, middle, (0.15, 0.85, Z)])["colors"] == [KEY, KEY, CLEAR]
+    h.hand("left", ARM_HAND)  # пак се вижда, другаде, и лакътят е верен
+    h.arm("left", ARM_ELBOW)
+    assert h.frame([ARM_HAND, FOREARM, middle])["colors"] == [KEY, KEY, CLEAR]
+    assert h.quit() == 0
+
+
+@pytest.mark.parametrize("arms", [False, True])
+def test_no_arms_keeps_the_hands_as_before(tmp_path, arms):
+    # Изключени: слоят изобщо не иска проследяване на тялото. Включени, но runtime-ът го няма: остават китките
+    h, data = arms_setup(tmp_path, arms=arms, env={"HARNESS_NO_BODY_EXT": "1"})
+    h.hand("left", ARM_HAND)
+    h.arm("left", ARM_ELBOW, ARM_SHOULDER)
+    assert h.frame([ARM_HAND, FOREARM])["colors"] == [KEY, CLEAR]
+    assert h.quit() == 0
+    log = (data / "layer.log").read_text(encoding="utf-8")
+    assert ("runtime refused XR_FB_body_tracking" in log) == arms and "hand tracking: ready" in log
 
 
 def test_fov_crop_outer_inner_separately(tmp_path):
