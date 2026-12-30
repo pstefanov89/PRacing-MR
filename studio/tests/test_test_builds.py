@@ -86,6 +86,18 @@ def test_go_back_and_newer_build_of_the_same(dialog):
     assert dialog("0.19.1", can=False).buttons[13].text() == "Download"  # портабъл: страницата
 
 
+def test_newer_official_opens_whats_new(dialog):
+    """27.12 (потребителят): пишеше, че има официална версия, а бутонът беше сив."""
+    for can in (True, False):       # и копие, което не се обновява само: прозорчето казва какво да се направи
+        d, got, installed = dialog("0.18.0", can=can), [], []
+        d.notes_requested.connect(got.append)
+        d.install_requested.connect(installed.append)
+        assert d.buttons[0].text() == "What's new" and d.buttons[0].isEnabled()
+        d.buttons[0].click()
+        assert [r.version for r in got] == ["0.19.1"] and not installed and not d.isVisible()
+    assert not dialog("0.19.2").buttons[0].isEnabled()      # по-стара официална не се предлага
+
+
 def test_no_internet_says_so(dialog):
     def fail():
         raise OSError("offline")

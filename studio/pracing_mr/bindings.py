@@ -25,6 +25,12 @@ ACTIONS = [
     ("hands_toggle", "Show / hide hands", "ctrl+alt+H"),
     ("pause", "Pause the whole layer (compare with / without)", "ctrl+alt+P"),
     ("recenter", "Recenter: wheel back to your seat", "ctrl+alt+Space"),
+    ("perf_toggle", "Show / hide performance (fps, CPU, GPU)", "ctrl+alt+F"),   # 24.12
+    # 26.12: скоростният лост; новите са само накрая (редът е номерът на бита)
+    ("shifter_toggle", "Show / hide the shifter", "ctrl+alt+G"),
+    ("buttonbox_toggle", "Show / hide the button box", "ctrl+alt+B"),      # 27.12
+    ("legs_toggle", "Show / hide my legs and pedals", "ctrl+alt+L"),
+    ("legs_compare", "Compare the car seat with yours", "ctrl+alt+C"),
 ]
 NAMES = [a[0] for a in ACTIONS]
 # 16.12: стрелките на overlay-а не се показват в Controls (потребителят: само шум); клавишите им остават
@@ -110,6 +116,6 @@ def actions_mask(buttons: dict[str, ButtonBinding], pressed: dict[int, int], dev
         if not b or not 1 <= b.button <= 32:
             continue
         dev = find_device(devices, b.device, b.device_id)
-        if dev is not None and (pressed.get(dev.id, 0) >> (b.button - 1)) & 1:
+        if dev is not None and dev.name == b.device and (pressed.get(dev.id, 0) >> (b.button - 1)) & 1:
             mask |= 1 << i
     return mask

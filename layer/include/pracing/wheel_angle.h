@@ -46,6 +46,8 @@ class WheelAngle {
   }
 
   // Действията, чиито бутони Studio вижда натиснати (ShmBlock::actions); 0, ако Studio не е живо.
+  // 26.12: предавката на скоростния лост (ShmBlock::gear); 8 = няма лост (kGearNone); 0 без пресни данни или при непозната.
+  int Gear(double now_s) const { return Fresh(now_s) && last_.gear <= 8 ? static_cast<int>(last_.gear) : 0; }
   uint32_t Actions(double now_s) const { return Fresh(now_s) ? last_.actions : 0u; }
 
  private:

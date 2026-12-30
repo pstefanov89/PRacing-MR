@@ -102,6 +102,7 @@ class MeshView3D(QWidget):
         self.zoom = 1.0
         self.extent = 0.17
         self.info = ""
+        self.hud = True                   # 22.12: False = само моделът (картинка за библиотеката)
         self.busy = ""
         self._drag = None
         self.pan = QPointF(0, 0)          # 11.12: отместване на картинката (пиксели), десният бутон
@@ -124,6 +125,18 @@ class MeshView3D(QWidget):
         self.vn = vertex_normals(self.v, self.f) if len(self.f) else self.v
         self.coarse_vn = vertex_normals(*self.coarse) if len(self.coarse[1]) else self.coarse[0]
         self.info = info
+        self.update()
+
+    def fit(self, part: float = 0.9) -> None:
+        """Целият модел в средата, при сегашното завъртане: по-тясната посока заема part от прозореца."""
+        if not len(self.v):
+            return
+        xy = (self.v @ rotation(self.yaw, self.pitch).T)[:, :2]
+        lo, hi = xy.min(axis=0), xy.max(axis=0)
+        s = part * min(self.width() / max(hi[0] - lo[0], 1e-6), self.height() / max(hi[1] - lo[1], 1e-6))
+        self.zoom = s * self.extent / (0.45 * min(self.width(), self.height()))
+        mid = (lo + hi) / 2 * s
+        self.pan = QPointF(-mid[0], mid[1])
         self.update()
 
     def set_view(self, name: str) -> None:
@@ -183,6 +196,8 @@ class MeshView3D(QWidget):
                 p.setPen(QPen(col, 1))      # контур в същия цвят: без пукнатини между триъгълниците
                 p.setBrush(col)
                 p.drawPolygon(QPolygonF([QPointF(sx[a], sy[a]), QPointF(sx[b], sy[b]), QPointF(sx[c], sy[c])]))
+            if not self.hud:
+                return
             # 04.12: оста на въртене (началото на меша, по z), най-отгоре: къде ще се върти воланът
             ax = np.array([[0.0, 0.0, 0.06], [0.0, 0.0, -0.2]]) @ rotation(self.yaw, self.pitch).T
             p.setPen(QPen(QColor(255, 220, 60), 2, Qt.DashLine))

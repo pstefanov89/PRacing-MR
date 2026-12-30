@@ -44,7 +44,7 @@ def test_migrate_user_files(tmp_path):
     assert sorted(done) == sorted(OLD)
     assert not any((tmp_path / f"{n}.txt").exists() for n in OLD) and (tmp_path / "license.txt").exists()
     layer = (tmp_path / "layer.ini").read_text(encoding="utf-8")
-    assert layer == "[layer]\nmsaa = 1\nedge = 1\nkey = 0 0 180\nhide_hands = 1\n"  # без soft и recenter_auto
+    assert layer == "[layer]\nmsaa = 1\nedge = 1\nkey = 0 0 180\nhide_hands = 1\nrecenter_headset = 0\n"  # без soft и recenter_auto
     keys = (tmp_path / "bindings.ini").read_text(encoding="utf-8")
     assert "reload" not in keys and "border" not in keys and "hands_mode" not in keys and "margin" not in keys
     b = bindings.load(tmp_path / "bindings.ini")

@@ -130,7 +130,7 @@ def test_import_writes_proposal_then_apply(window, tmp_path):
     assert StudioSettings.load(window.settings_path).model == m
 
 
-def test_back_discards_then_restores_previous(window, tmp_path):
+def test_revert_and_previous_model(window, tmp_path):
     window.model_path_edit.setText(str(ring_file(tmp_path)))
     window.size_spin.setValue(300)
     window.on_import()
@@ -138,12 +138,18 @@ def test_back_discards_then_restores_previous(window, tmp_path):
     first = wheel_mesh.read_obj(settings.wheel_obj_path()).vertices[:, 0].max()
     window.size_spin.setValue(350)
     window.on_import()
-    assert window.on_back_model() == "discarded"  # не ти харесва: махнато, в играта е старият
+    window.on_revert_model()                      # не ти харесва: махнато, в играта е старият
     assert wheel_mesh.read_obj(settings.wheel_obj_path()).vertices[:, 0].max() == first
+    assert window.size_spin.value() == 300        # Revert връща и настройките
+    window.size_spin.setValue(350)
     window.on_import()
     window.on_apply_model()
     assert wheel_mesh.read_obj(settings.wheel_obj_path()).vertices[:, 0].max() > first
-    assert window.on_back_model() == "restored" and "Restored" in window.model_state.text()
+    big = settings.wheel_obj_path().read_bytes()
+    # 27.12 (потребителят): преди отиваше направо в играта; вече само преглед, до Save
+    assert window.on_previous_model() == "preview" and "NOT in the game" in window.model_state.text()
+    assert settings.wheel_obj_path().read_bytes() == big and window.save_model_button.isEnabled()
+    assert window.on_save_model()
     assert wheel_mesh.read_obj(settings.wheel_obj_path()).vertices[:, 0].max() == first
 
 
@@ -313,7 +319,9 @@ def test_bindings_tab_keys_and_buttons(window):
     assert tab.key_buttons["wheel_toggle"].text() == "Ctrl+Alt+M"
     # 16.12: стрелките на overlay-а не са в списъка (клавишите им остават), махнатите действия ги няма
     assert set(tab.key_buttons) == set(bindings.NAMES) - bindings.HIDDEN
-    assert list(tab.key_buttons) == ["wheel_toggle", "overlay", "hands_toggle", "pause", "recenter"]
+    # 24.12: + perf_toggle (панелът с производителността), 26.12: + скоростният лост, 27.12: + бутон боксът и краката
+    assert list(tab.key_buttons) == ["wheel_toggle", "overlay", "hands_toggle", "pause", "recenter", "perf_toggle",
+                                     "shifter_toggle", "buttonbox_toggle", "legs_toggle", "legs_compare"]
     assert not settings.bindings_path().exists()  # само отварянето не пише
     # клавиш: пише bindings.ini, който слоят чете
     tab.set_key("pause", "F9")
@@ -382,13 +390,13 @@ def test_wheel_tile_draws_the_model_once(window, tmp_path):
 
 def test_new_file_says_loading_until_it_is_shown(window, tmp_path, monkeypatch):
     """22.12 (потребителят): новият модел не се виждаше веднага и изглеждаше, че трябва смяна на страницата."""
-    from pracing_mr import gui
+    from pracing_mr import model_library_dialog
     view = window.model_view.view
     good, bad = ring_file(tmp_path), tmp_path / "broken.obj"
     bad.write_text("not a model")
     for f, faces in ((good, True), (bad, True)):      # счупеният файл: надписът също се маха, старият модел остава
-        monkeypatch.setattr(gui.QFileDialog, "getOpenFileName", lambda *a, f=f, **k: (str(f), ""))
-        window.on_browse_model()
+        monkeypatch.setattr(model_library_dialog.QFileDialog, "getOpenFileName", lambda *a, f=f, **k: (str(f), ""))
+        window.on_library(sync=False).on_file()
         assert "Loading" in view.busy
         window.poll_preview(wait=True)
         assert view.busy == "" and bool(len(view.f)) == faces
@@ -555,12 +563,15 @@ def test_logo_icon_and_layer_card_without_status_text(window):
     assert not window.layer_note.isHidden() and window.layer_note.text().startswith("Takes effect")
 
 
-def test_recenter_card_has_no_headset_option(window):
-    """11.12: отметката „Also when the headset recenters“ (recenter_auto, 10.12) е махната: слоят вече не мести
-    волана при рецентриране на очилата. Отварянето не пише layer.ini; действието recenter остава (14.12: wheel_place,
-    поставянето по ръцете, е махнато)."""
-    from pracing_mr import bindings
-    assert not hasattr(window, "recenter_auto_check") and not settings.layer_quality_path().exists()
+def test_recenter_with_the_headset_option(window):
+    """28.12 (потребителят): отметката от 10.12 се върна (махната 11.12), вече изключена по подразбиране. Отварянето
+    не пише layer.ini, другото в него се пази; действието recenter остава (14.12: wheel_place е махнато)."""
+    from pracing_mr import bindings, layer_quality
+    assert not window.recenter_headset_check.isChecked() and not settings.layer_quality_path().exists()
+    layer_quality.save(layer_quality.LayerQuality(msaa=2), settings.layer_quality_path())
+    window.recenter_headset_check.setChecked(True)
+    q = layer_quality.load(settings.layer_quality_path())
+    assert q.recenter_headset and q.msaa == 2
     assert "recenter" in bindings.NAMES and bindings.DEFAULTS["recenter"] == "ctrl+alt+Space"
     assert "wheel_place" not in bindings.NAMES
 
@@ -580,14 +591,17 @@ def test_cockpit_page_tiles_and_panels(window):
     """11.12: Cockpit = карта с обектите + панелът на избрания; четири страници вместо шест таба."""
     from pracing_mr import gui
     # 11.12: и About (потребителят: проверка за обновление и за автора)
-    assert [k for k, _m, _t in gui.PAGES] == ["cockpit", "view", "controls", "test", "about"]
+    # 27.12 (потребителят): панелът с производителността е на своя страница
+    assert [k for k, _m, _t in gui.PAGES] == ["cockpit", "view", "perf", "controls", "about"]   # 28.12: без Test drive (потребителят)
+    assert window.pages["perf"].isAncestorOf(window.perf_card)
     c = window.cockpit
     assert c.selected == "wheel" and list(c.panels["wheel"].buttons) == ["Input", "Model", "Position", "Visibility"]
     assert c.tiles["wheel"].isAncestorOf(window.wheel_view)   # живият волан е в плочката
-    # плочката „Coming soon“: без превключвател, панелът е само обяснение
-    c.tiles["shifter"].clicked.emit("shifter")
-    assert c.selected == "shifter" and c.panel_stack.currentWidget() is c.panels["shifter"]
-    assert c.tiles["shifter"].switch.isHidden() and c.tiles["shifter"].property("selected")
+    # плочката „Coming soon“: без превключвател, панелът е само обяснение (26.12: беше с лоста, той вече е готов)
+    c.tiles["mouse"].clicked.emit("mouse")
+    assert c.selected == "mouse" and c.panel_stack.currentWidget() is c.panels["mouse"]
+    assert c.tiles["mouse"].switch.isHidden() and c.tiles["mouse"].property("selected")
+    assert list(c.panels["shifter"].buttons) == ["Input", "Model", "Position", "Visibility"]
     assert not c.tiles["wheel"].property("selected")
     c.open("wheel", "Position")
     assert c.panels["wheel"].current_section() == "Position"
@@ -707,12 +721,12 @@ def test_map_places_from_the_user(window):
 
 
 def test_settings_without_a_file_say_so(window):
-    """11.12: без 3D файл настройките нямат от какво да строят: казва го и бутонът за файла е оранжев."""
+    """11.12: без 3D файл настройките нямат от какво да строят: казва го и бутонът за модел е оранжев (27.12: „Wheel models...“, файлът се отваря оттам)."""
     window.model_path_edit.setText("")
     window.smooth_spin.setValue(20)
     window.start_preview()
     assert "3D file first" in window.model_state.text() and window._build is None
-    assert window.browse_button.property("role") == "accent"
+    assert window.library_button.property("role") == "accent" and window.model_name.text() == "No model yet"
 
 
 def test_model_in_the_game_becomes_the_source_without_a_file(tmp_path, monkeypatch):
@@ -743,21 +757,25 @@ def test_model_in_the_game_becomes_the_source_without_a_file(tmp_path, monkeypat
 
 @pytest.mark.parametrize("ext", ["obj", "stl", "ply", "glb"])
 def test_export_writes_the_preview_in_mm(window, tmp_path, ext):
-    """11.12: Export: моделът от прегледа като файл, в мм (диаметърът ~ настройката)."""
+    """11.12: Export: моделът като файл, в мм (диаметърът ~ настройката). 27.12: от Wheel models, за избрания модел."""
     import trimesh as tm
     window.model_path_edit.setText(str(ring_file(tmp_path)))
     window.size_spin.setValue(300)
     window.margin_spin.setValue(0)
     window.auto_orient_check.setChecked(False)
-    assert window.on_import()
+    assert window.on_save_model()
     out = tmp_path / f"out.{ext}"
-    assert window.on_export_model(str(out)) and "Exported" in window.model_state.text()
+    d = window.on_library(sync=False)
+    assert not d.export_button.isHidden() and d.on_export(str(out)) and "Exported" in d.status.text()
+    d.close()
     m = tm.load(out, force="mesh")
     assert len(m.faces) > 100 and m.extents[:2].max() == pytest.approx(300, abs=4)
 
 
 def test_export_without_a_model(window, tmp_path):
-    assert not window.on_export_model(str(tmp_path / "x.obj")) and "No model" in window.model_state.text()
+    d = window.on_library(sync=False)
+    assert not d.on_export(str(tmp_path / "x.obj")) and d.export_button.isHidden() and "Open your own" in d.photo.text()
+    d.close()
 
 
 def test_key_hints_follow_the_controls(tmp_path, monkeypatch):
@@ -773,7 +791,8 @@ def test_key_hints_follow_the_controls(tmp_path, monkeypatch):
     try:
         text = win.overlay_hint_label.text()
         assert "Ctrl+F8 opens the overlay, Ctrl+arrows choose" in text and "F12" not in text
-        assert "(Ctrl+F8)" in win.recenter_hint_label.text() and "Ctrl+N." in win.recenter_hint_label.text()
+    # 28.12: клавишът вече е в средата на изречението, в скоби (новият текст за Recenter)
+        assert "(Ctrl+F8)" in win.recenter_hint_label.text() and "(Ctrl+N)" in win.recenter_hint_label.text()
         win.bindings_tab.set_key("overlay", "alt+F9")
         assert "Alt+F9 opens the overlay" in win.overlay_hint_label.text()
         win.bindings_tab.set_key("menu_left", "PageUp")  # стрелките вече не са еднакви: изброени
@@ -797,6 +816,45 @@ def test_about_coffee_button_opens_kofi(window, monkeypatch):
     root = Path(__file__).resolve().parents[2]
     assert "ko_fi: pracinglab" in (root / ".github" / "FUNDING.yml").read_text(encoding="utf-8")
     assert gui.KOFI in (root / "README.md").read_text(encoding="utf-8")
+
+
+def test_performance_card_writes_and_follows_the_file(window):
+    # 24.12: картата „Performance in the game“: изглед, отметки, двете места поотделно; промяна от overlay-а в играта
+    # се вижда, а чакащ запис от Studio не се губи
+    from pracing_mr import perf
+    c, path = window.perf_card, settings.perf_path()
+    assert not path.exists() and not c.on_check.isChecked() and c.view_combo.currentText() == "Medium"
+    assert "Ctrl+Alt+F" in c.hint.text()
+    c.on_check.setChecked(True)
+    c.on_view(2)
+    assert all(b.isChecked() for b in c.checks.values())
+    c.checks["gpu_power"].setChecked(False)
+    assert c.view_combo.currentText() == "Custom"
+    c.side_spin.setValue(-40)
+    c.where_combo.setCurrentIndex(1)
+    assert c.side_spin.value() == 18                        # 27.12: сантиметри; мястото пред погледа е отделно
+    c.side_spin.setValue(20)
+    c.tilt_spin.setValue(-15)
+    c.roll_spin.setValue(25)
+    c.save()
+    p = perf.load(path)
+    assert p.on and p.head and p.cockpit.x == pytest.approx(-0.4) and p.front.x == pytest.approx(0.2)
+    assert p.front.tilt == 15 and p.cockpit.tilt == 0       # 29.12: + в Studio и overlay-а = горният край назад
+    assert p.front.roll == 25
+    assert p.show == perf.FULL - {"gpu_power"} and p.over == "30s"
+    c.over_combo.setCurrentIndex(2)                         # 27.12
+    c.save()
+    assert perf.load(path).over == "session"
+
+    p.head, p.on, p.cockpit = False, False, perf.Place(0.15, 0.05, 0.8, 3.0)      # играта е записала
+    perf.save(p, path)
+    window.slow_tick()
+    assert not c.on_check.isChecked() and c.side_spin.value() == 15 and c.up_spin.value() == 5 and c.turn_spin.value() == 3
+    assert not c.save_timer.isActive()                      # прочетеното не се записва обратно
+    c.size_spin.setValue(35)                               # чака запис; междувременно файлът е сменен
+    perf.save(perf.Perf(), path)
+    window.slow_tick()
+    assert c.size_spin.value() == 35
 
 
 @pytest.mark.parametrize("version,shown", [("0.21.0-pr.21.143", True), ("0.21.0", False), ("0.21.0-beta.1", False)])
@@ -854,3 +912,50 @@ def test_model_section_loads_the_3d_libraries_once(window, monkeypatch):
     window.cockpit.open("wheel", "Input")
     window.cockpit.open("wheel", "Model")
     assert calls == [1]
+
+
+def test_newer_official_in_test_builds_page(window):
+    """27.12 (потребителят): от Test builds към същото прозорче „какво е ново“ като от Check for updates."""
+    from pracing_mr import updates
+    rel = updates.Release("99.0.0", "https://example.com", notes=(("99.0.0", ("Something new",)),))
+    dlg = window.on_test_builds(fetch=lambda: [])
+    dlg.notes_requested.emit(rel)
+    assert "99.0.0" in window.whats_new_dialog.title.text() and window._update is None
+    window.whats_new_dialog.close()
+    dlg.close()
+
+
+def test_wheel_connected_later_appears_by_itself(window):
+    """27.12 (потребителят): „закачих фанатека след пуснато студио и искаше да дам рефреш за да го видя“."""
+    api, eng, combo = window.engine.api, window.engine, window.source_combo
+    t = [eng._retry_t]
+
+    def wait():
+        t[0] += Engine.RETRY_S + 0.1
+        eng.step(now=t[0])
+        window.slow_tick()
+    def off(i):  # noqa: E306
+        return api.positions.pop(i)
+    wheel, pedals = off(0), off(3)
+    window.cfg.steering.device_name = ""
+    window.refresh_devices()
+    assert "No wheel found" in combo.currentText() and combo.currentData() is None
+    api.positions[0] = wheel                                    # включен
+    wait()
+    assert combo.currentText().startswith("Simagic Alpha") and window.cfg.steering.device_name == "Simagic Alpha"
+    eng.step(now=t[0] + 0.01)
+    assert eng.state.connected
+    # изключен; на неговия номер идва друго устройство: не става волан
+    off(0)
+    eng.step(now=t[0] + 0.02)
+    api.positions[3] = pedals
+    window.cfg.steering.device_id = 3
+    wait()
+    assert combo.currentText() == "Simagic Alpha (not connected)" and not eng.state.connected
+    assert [combo.itemText(i) for i in range(combo.count())][0].startswith("Generic")
+    api.positions[0] = wheel                                    # и пак: сам, същият
+    wait()
+    assert combo.currentText().startswith("Simagic Alpha  [#1]") and window.cfg.steering.device_name == "Simagic Alpha"
+    n = combo.count()
+    window.slow_tick()
+    assert combo.count() == n

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import ctypes
 import sys
+import threading
 from ctypes import wintypes
 from dataclasses import dataclass
 
@@ -47,7 +48,12 @@ class Device:
 
 
 class WinMM:
-    """Тънка обвивка над winmm; тестовете подават фалшив обект със същите методи."""
+    """Тънка обвивка над winmm; тестовете подават фалшив обект със същите методи.
+
+    29.12 (краш на Studio, записите от 21.12 и 29.12): паметта се разваля в dinput.dll, докато joyGetPosEx обновява
+    списъка с устройствата си. Викаха го едновременно двигателят и прозорецът; сега винаги е едно по едно."""
+
+    _one = threading.Lock()   # общ за всички обекти: списъкът на dinput е един за процеса
 
     def __init__(self):
         self._dll = ctypes.WinDLL("winmm")
@@ -55,21 +61,22 @@ class WinMM:
         self._dll.joyGetDevCapsW.argtypes = [ctypes.c_size_t, ctypes.POINTER(JOYCAPSW), wintypes.UINT]
 
     def num_devs(self) -> int:
-        return int(self._dll.joyGetNumDevs())
+        with self._one:
+            return int(self._dll.joyGetNumDevs())
 
     def caps(self, joy_id: int) -> JOYCAPSW | None:
         c = JOYCAPSW()
-        if self._dll.joyGetDevCapsW(joy_id, ctypes.byref(c), ctypes.sizeof(c)) != JOYERR_NOERROR:
-            return None
-        return c
+        with self._one:
+            r = self._dll.joyGetDevCapsW(joy_id, ctypes.byref(c), ctypes.sizeof(c))
+        return c if r == JOYERR_NOERROR else None
 
     def pos(self, joy_id: int) -> JOYINFOEX | None:
         info = JOYINFOEX()
         info.dwSize = ctypes.sizeof(info)
         info.dwFlags = JOY_RETURNALL
-        if self._dll.joyGetPosEx(joy_id, ctypes.byref(info)) != JOYERR_NOERROR:
-            return None
-        return info
+        with self._one:
+            r = self._dll.joyGetPosEx(joy_id, ctypes.byref(info))
+        return info if r == JOYERR_NOERROR else None
 
     def oem_name(self, vid: int, pid: int) -> str | None:
         import winreg
@@ -120,6 +127,23 @@ def find_device(devices: list[Device], name: str, device_id: int) -> Device | No
         if d.id == device_id:
             return d
     return None
+
+
+def find_wheel(devices: list[Device], name: str, device_id: int) -> Device | None:
+    """Кое устройство върти волана. 27.12, тест с Fanatec: Windows показва три „FANATEC Wheel“, първото е без оси.
+    - избрано: само със същото име (номерът се сменя при презакачане). Преди се взимаше и чуждо устройство със същия
+      номер: педалите ставаха волан, а включената после база вече не се търсеше;
+    - без избрано: никое (Studio предлага first_wheel)."""
+    if not name:
+        return None
+    same = [d for d in devices if d.name == name]
+    turns = [d for d in same if d.num_axes > 0] or same      # всички без оси: каквото човекът е избрал
+    return next((d for d in turns if d.id == device_id), turns[0] if turns else None)
+
+
+def first_wheel(devices: list[Device]) -> Device | None:
+    """За нов потребител: първото с оси (обикновено е базата); само бутон бокс (без оси) не е волан."""
+    return next((d for d in devices if d.num_axes > 0), None)
 
 
 class JoystickSource:

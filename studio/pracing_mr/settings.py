@@ -47,6 +47,18 @@ def wheel_pose_path() -> Path:
     return data_dir() / "wheel_pose.ini"
 
 
+def shifter_path() -> Path:
+    return data_dir() / "shifter.ini"
+
+
+def button_box_path() -> Path:
+    return data_dir() / "button_box.ini"
+
+
+def legs_path() -> Path:
+    return data_dir() / "legs.ini"
+
+
 def hands_path() -> Path:
     return data_dir() / "hands.ini"
 
@@ -57,6 +69,10 @@ def fov_path() -> Path:
 
 def gaze_path() -> Path:
     return data_dir() / "gaze.ini"
+
+
+def perf_path() -> Path:
+    return data_dir() / "perf.ini"
 
 
 def layer_quality_path() -> Path:
@@ -139,14 +155,48 @@ class SteeringSettings:
 
 
 @dataclass
+class ShifterSettings:
+    """26.12: скоростният лост: устройството, бутоните на предавките и размерите на модела (shifter.ShifterSize).
+    Мястото му спрямо волана е в shifter.ini (мести го overlay-ът)."""
+    visible: bool = False       # повечето нямат лост: включва се от плочката
+    device_name: str = ""
+    device_id: int = -1
+    # 29.12 (потребителят: „бутоните са на обратно“): бутон за всяка предавка, 1-ва..6-та и задна; 0 = няма такава
+    gears: list = field(default_factory=lambda: [1, 2, 3, 4, 5, 6, 7])
+    size: dict = field(default_factory=dict)
+    # готов 3D модел вместо кутията по размери: path ("" = без), ready = наш файл (от библиотеката), иначе import_opts
+    path: str = ""
+    ready: bool = False
+    import_opts: dict = field(default_factory=dict)
+
+
+@dataclass
+class ButtonBoxSettings:
+    """27.12: бутон боксът; мястото му спрямо волана е в button_box.ini (мести го overlay-ът)."""
+    visible: bool = False
+    model: str = ""             # buttonbox.CB1 / BOX; "" = още не е избиран: CB1, ако такъв е включен в компютъра
+    roll_deg: int = 0           # монтиран настрани: 90, -90, 180
+    size: dict = field(default_factory=dict)
+    path: str = ""              # готов 3D модел, както при лоста
+    ready: bool = False
+    import_opts: dict = field(default_factory=dict)
+
+
+@dataclass
 class StudioSettings:
     steering: SteeringSettings = field(default_factory=SteeringSettings)
     model: ModelSettings = field(default_factory=ModelSettings)
     # 11.12: с какви настройки е моделът в играта и предишният (Revert връща към model_live; None = незнайно)
     model_live: ModelSettings | None = None
     model_prev: ModelSettings | None = None
+    # 23.12: файл (пътят) -> {"settings": ModelSettings, "scale": мащабът от overlay-а}; само на този компютър
+    model_memory: dict = field(default_factory=dict)
+    keep_size: list = field(default_factory=list)      # 27.12: файлове с нарочно друг диаметър (Keep ... mm)
     wheel_visible: bool = True
     hands_visible: bool = True
+    shifter: ShifterSettings = field(default_factory=ShifterSettings)
+    buttonbox: ButtonBoxSettings = field(default_factory=ButtonBoxSettings)
+    legs_visible: bool = False  # 27.12: отворът към краката и педалите (legs.ini)
     # действие (bindings.NAMES) -> {"device": име, "device_id": номер, "button": от 1}; клавишите са в bindings.ini
     buttons: dict = field(default_factory=dict)
     # полето на играта (fov_profiles.FovSettings като речник); до 10.12 се казваше "helmet" (с каската)
@@ -158,6 +208,10 @@ class StudioSettings:
     telemetry: bool | None = None
     install_id: str = ""
     telemetry_sent: str = ""
+    # 24.12: за кой списък е съгласието (telemetry.CONSENT) и за кой последно е питан: новите данни тръгват чак
+    # след „да“ за тях; „не“ оставя старите, както са били
+    telemetry_level: int = 1
+    telemetry_asked: int = 1
     # 20.12: проверка за нова версия при старт (About; изборът и в инсталатора); бутонът в About работи винаги
     update_check: bool = True
     # 20.12: id на последния приложен избор от инсталатора (install_choices.py): прилага се веднъж
@@ -178,6 +232,31 @@ class StudioSettings:
                 continue  # повреден запис: пропуска се
         return out
 
+    @staticmethod
+    def _model_key(path: str) -> str:
+        return os.path.normcase(os.path.abspath(path))
+
+    def remember_model(self, m: ModelSettings | None, scale: float | None = None) -> None:
+        """Настройките, въведени за този файл (без мащаб: старият остава). Последните 40 файла."""
+        if m is None or not m.path:
+            return
+        key = self._model_key(m.path)
+        old = self.model_memory.pop(key, None) or {}
+        self.model_memory[key] = {"settings": asdict(m), "scale": scale or old.get("scale") or 1.0}
+        for k in list(self.model_memory)[:-40]:
+            del self.model_memory[k]
+
+    def recall_model(self, path: str) -> tuple[ModelSettings, float] | None:
+        """(настройките, мащабът) за този файл; None = още не е зареждан."""
+        r = self.model_memory.get(self._model_key(path)) if path else None
+        try:
+            names = {f.name for f in fields(ModelSettings)}
+            s = {k: v for k, v in r["settings"].items() if k in names}
+            scale = float(r.get("scale") or 1.0)
+            return ModelSettings(**{**s, "path": path}), scale if 0.5 <= scale <= 2.0 else 1.0
+        except (TypeError, KeyError, ValueError, AttributeError):
+            return None
+
     def to_dict(self) -> dict:
         return asdict(self)
 
@@ -191,15 +270,24 @@ class StudioSettings:
         def maybe(src):
             return pick(ModelSettings, src) if isinstance(src, dict) else None
 
+        def whole(v):
+            return v if type(v) is int and v > 0 else 1
+
         return cls(steering=pick(SteeringSettings, d.get("steering")), model=pick(ModelSettings, d.get("model")),
                    model_live=maybe(d.get("model_live")), model_prev=maybe(d.get("model_prev")),
+                   keep_size=[k for k in d["keep_size"] if isinstance(k, str)] if isinstance(d.get("keep_size"), list) else [],
+                   model_memory=dict(d["model_memory"]) if isinstance(d.get("model_memory"), dict) else {},
                    wheel_visible=bool(d.get("wheel_visible", True)),
                    hands_visible=bool(d.get("hands_visible", True)),
+                   legs_visible=bool(d.get("legs_visible", False)),
+                   shifter=pick(ShifterSettings, d.get("shifter") if isinstance(d.get("shifter"), dict) else None),
+                   buttonbox=pick(ButtonBoxSettings, d.get("buttonbox") if isinstance(d.get("buttonbox"), dict) else None),
                    buttons=dict(d.get("buttons") or {}) if isinstance(d.get("buttons"), dict) else {},
                    fov=dict(fov) if isinstance(fov, dict) else {},
                    beta=d.get("beta") is True,
                    telemetry=d.get("telemetry") if isinstance(d.get("telemetry"), bool) else None,
                    install_id=str(d.get("install_id") or ""), telemetry_sent=str(d.get("telemetry_sent") or ""),
+                   telemetry_level=whole(d.get("telemetry_level")), telemetry_asked=whole(d.get("telemetry_asked")),
                    update_check=d.get("update_check") is not False,
                    install_choices=str(d.get("install_choices") or ""))
 
