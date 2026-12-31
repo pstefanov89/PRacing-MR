@@ -8,3 +8,4 @@ feature
 - A wheel or button box button that pauses the layer now also resumes it (before, only the keyboard could)
 - Controls: the right Ctrl key is recorded too, not only the left one
 - PRacing no longer pauses by itself when the button for it is a switch that stays on
+- Follow the cameras (experimental, off by default): in the overlay, tab Wheel; the headset's cameras show the wheel a little bigger, so it slides out of the cut-out when you move your head, and this makes the cut-out move the same way

@@ -1599,8 +1599,8 @@ void HandleHotkeys(Session& s, double now) {
       }
       if (ch & kOvPanel) {
         SavePanelPlace(s);
-        Log("overlay panel: (%.2f, %.2f) at %.1f m, half width %.2f, opacity %.2f, timeout %.0f s", s.panel.x, s.panel.y,
-            s.panel.distance_m, s.panel.size, s.panel.opacity, s.panel.timeout_s);
+        Log("overlay panel: (%.2f, %.2f) at %.1f m, half width %.2f, opacity %.2f, timeout %.0f s, wheel follows the cameras %.3f", s.panel.x, s.panel.y,
+            s.panel.distance_m, s.panel.size, s.panel.opacity, s.panel.timeout_s, s.panel.wheel_stretch);
       }
     }
   } else {
@@ -1838,7 +1838,7 @@ bool RenderLayer(Session& s, XrTime time, bool wheel_on, bool hands_on, const Xr
     bool seen = false;
     for (int i = 0; i < 2 && !seen; ++i) {
       Fov fov{views[i].fov.angleLeft, views[i].fov.angleRight, views[i].fov.angleUp, views[i].fov.angleDown};
-      Mat4 mvp = Mul(Mul(ProjectionD3D(fov, kNear, kFar), InversePoseMatrix(ToPose(views[i].pose))), model);
+      Mat4 mvp = Mul(Mul(StretchAroundView(ProjectionD3D(fov, kNear, kFar), s.panel.wheel_stretch), InversePoseMatrix(ToPose(views[i].pose))), model);
       seen = SphereInFrustum(mvp, {0, 0, 0}, s.wheel_radius * (std::max)(1.0f, s.wheel.scale));
     }
     if (!seen) {
@@ -1941,7 +1941,8 @@ bool RenderLayer(Session& s, XrTime time, bool wheel_on, bool hands_on, const Xr
     Eye& e = s.eyes[i];
     Fov fov{views[i].fov.angleLeft, views[i].fov.angleRight, views[i].fov.angleUp, views[i].fov.angleDown};
     Mat4 vp = Mul(ProjectionD3D(fov, kNear, kFar), InversePoseMatrix(ToPose(views[i].pose)));
-    Mat4 mvp = Mul(vp, model);
+    // 31.12: само воланът се разтяга като в камерите; ръцете, предметите и играта остават
+    Mat4 mvp = Mul(Mul(StretchAroundView(ProjectionD3D(fov, kNear, kFar), s.panel.wheel_stretch), InversePoseMatrix(ToPose(views[i].pose))), model);
     if (games) {
       // частта на играта в NDC на нашето (пълно) поле
       const XrFovf& v = views[i].fov;

@@ -45,12 +45,16 @@ struct PanelPlace {
   float size = 0.30f;
   float opacity = 0.85f;
   bool move_all = true;     // 26.12: местенето на волана носи целия кокпит (лоста и следващите предмети)
+  // 31.12 (потребителят: „като мърдам глава, горният рим излиза извън модела“): камерите на Quest показват близкия волан
+  // уголемен около посоката на погледа (измерено 1.12); изрезката на волана се рисува със същото. 1 = изключено.
+  float wheel_stretch = 1.0f;
   float timeout_s = 15.0f;  // 15.12: затваря се сам след толкова секунди без клавиш; 0 = никога
 };
 constexpr float kMinPanelXY = -0.6f, kMaxPanelXY = 0.6f;
 constexpr float kMinPanelDistM = 0.5f, kMaxPanelDistM = 3.0f;
 constexpr float kMinPanelSize = 0.15f, kMaxPanelSize = 0.50f;
 constexpr float kMinPanelOpacity = 0.30f, kMaxPanelOpacity = 1.0f;
+constexpr float kMinWheelStretch = 1.0f, kMaxWheelStretch = 1.25f;
 constexpr float kMinOverlayTimeoutS = 5.0f, kMaxOverlayTimeoutS = 60.0f;
 
 inline PanelPlace ClampPanel(PanelPlace p) {
@@ -59,6 +63,7 @@ inline PanelPlace ClampPanel(PanelPlace p) {
   p.distance_m = std::clamp(p.distance_m, kMinPanelDistM, kMaxPanelDistM);
   p.size = std::clamp(p.size, kMinPanelSize, kMaxPanelSize);
   p.opacity = std::clamp(p.opacity, kMinPanelOpacity, kMaxPanelOpacity);
+  p.wheel_stretch = std::clamp(p.wheel_stretch, kMinWheelStretch, kMaxWheelStretch);
   p.timeout_s = p.timeout_s < kMinOverlayTimeoutS ? 0.0f : std::min(p.timeout_s, kMaxOverlayTimeoutS);
   return p;
 }
@@ -66,8 +71,8 @@ inline PanelPlace ClampPanel(PanelPlace p) {
 // overlay.ini ([overlay], %LOCALAPPDATA%\PRacing-MR): пише се от overlay-а; липсващ ред = по подразбиране
 inline std::string FormatPanelPlace(const PanelPlace& p) {
   char b[260];
-  std::snprintf(b, sizeof(b), "x %.3f\ny %.3f\ndistance %.2f\nsize %.3f\nopacity %.2f\ntimeout %.0f\nmove_all %d\n",
-                p.x, p.y, p.distance_m, p.size, p.opacity, p.timeout_s, p.move_all ? 1 : 0);
+  std::snprintf(b, sizeof(b), "x %.3f\ny %.3f\ndistance %.2f\nsize %.3f\nopacity %.2f\ntimeout %.0f\nmove_all %d\nwheel_stretch %.3f\n",
+                p.x, p.y, p.distance_m, p.size, p.opacity, p.timeout_s, p.move_all ? 1 : 0, p.wheel_stretch);
   return IniText("overlay", b);
 }
 inline bool ParsePanelPlace(const std::string& text, PanelPlace* out) {
@@ -84,6 +89,7 @@ inline bool ParsePanelPlace(const std::string& text, PanelPlace* out) {
     else if (key == "size") p.size = v;
     else if (key == "timeout") p.timeout_s = v;
     else if (key == "move_all") p.move_all = v != 0;
+    else if (key == "wheel_stretch") p.wheel_stretch = v;
     else if (key == "opacity") p.opacity = v;  // непознат ключ: пропуска се (по-нова версия)
   }
   if (!in.eof()) return false;
@@ -174,7 +180,7 @@ enum OverlayChange : unsigned {
 
 enum class OvRow {
   kTabs,
-  kShowWheel, kSide, kHeight, kDistance, kTilt, kTurn, kWheelScale, kSave, kLoad, kRecenter, kPlaceFront,
+  kShowWheel, kSide, kHeight, kDistance, kTilt, kTurn, kWheelScale, kWheelStretch, kSave, kLoad, kRecenter, kPlaceFront,
   kShowHands, kHandLook, kHandMargin, kHandFinger, kGloves, kArms, kArmMargin,
   kPanelSide, kPanelHeight, kPanelDistance, kPanelSize, kPanelOpacity, kPanelTimeout,
   kFovOuter, kFovInner, kFovTop, kFovBottom, kFovResolution, kFovSave, kFovUndo,
@@ -281,7 +287,7 @@ class OverlayMenu {
       return rows;
     }
     std::vector<OvRow> wheel = {OvRow::kTabs, OvRow::kShowWheel, OvRow::kSide,     OvRow::kHeight,    OvRow::kDistance,
-            OvRow::kTilt,       OvRow::kTurn,        OvRow::kWheelScale, OvRow::kSave,  OvRow::kLoad,
+            OvRow::kTilt,       OvRow::kTurn,        OvRow::kWheelScale, OvRow::kWheelStretch, OvRow::kSave,  OvRow::kLoad,
             OvRow::kRecenter,   OvRow::kPlaceFront};
     // само ако има какво да се мести с волана
     if (has_shifter || has_button_box || has_legs) wheel.insert(wheel.begin() + 2, OvRow::kMoveAll);
@@ -384,6 +390,9 @@ class OverlayMenu {
       case OvRow::kWheelScale:
         w.scale = std::clamp(w.scale + StepScale(k.fine) * dir, kMinWheelScale, kMaxWheelScale);
         return kOvPose;
+      case OvRow::kWheelStretch:  // мястото не се мени: нито поза, нито седалка
+        t.panel->wheel_stretch = std::clamp(t.panel->wheel_stretch + StepScale(k.fine) * dir, kMinWheelStretch, kMaxWheelStretch);
+        return kOvPanel;
       case OvRow::kSave:
         return t.placed ? kOvSave : kOvNone;
       case OvRow::kLoad:
@@ -608,6 +617,7 @@ class OverlayMenu {
         case OvRow::kTilt: l = Line("Tilt", Deg(-w.pitch_deg)); break;
         case OvRow::kTurn: l = Line("Turn", Deg(std::remainder(t.turn_zero_deg - w.yaw_deg, 360.0f))); break;
         case OvRow::kWheelScale: l = Line("Model size", Pct(w.scale)); break;
+        case OvRow::kWheelStretch: l = Line("Follow the cameras (experimental)", t.panel->wheel_stretch < 1.0005f ? "Off" : Pct(t.panel->wheel_stretch)); break;
         case OvRow::kSave: l = Line("Save this position", "Save"), l.button = true; break;
         case OvRow::kLoad:
           l = Line("Last saved position", t.has_saved ? "Load" : "Nothing saved"), l.button = t.has_saved;

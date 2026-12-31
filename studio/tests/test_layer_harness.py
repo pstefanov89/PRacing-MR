@@ -1492,7 +1492,7 @@ def test_saved_position_survives_resets_with_one_recenter(setup):
         h.sleep(1100)
         h.frame([])
         _press(h, block, bit["overlay"])
-        for _ in range(7):                       # -> Save this position
+        for _ in range(8):                       # -> Save this position
             _press(h, block, bit["menu_down"])
         _press(h, block, bit["menu_select"])
         files = [(data / n).read_bytes() for n in ("wheel_pose_saved.ini", "seat_saved.ini")]
@@ -1697,12 +1697,12 @@ def test_broken_old_save_is_not_loaded(tmp_path):
         h.sleep(1100)
         h.frame([])
         _press(h, block, bit["overlay"])
-        for _ in range(9):                       # Recenter от overlay-а запомня седалката
+        for _ in range(10):                       # Recenter от overlay-а запомня седалката
             _press(h, block, bit["menu_down"])
         (data / "seat_saved.ini").unlink(missing_ok=True)
         _press(h, block, bit["menu_select"])
         (data / "seat_saved.ini").unlink(missing_ok=True)
-        for _ in range(11):                      # -> Last saved position
+        for _ in range(12):                      # -> Last saved position
             _press(h, block, bit["menu_down"])
         _press(h, block, bit["menu_select"])
     finally:
@@ -1851,15 +1851,19 @@ def test_overlay_moves_the_wheel_and_is_drawn_on_top(setup):
         _press(h, block, bit["menu_left"])
         assert placement.load(data / "wheel_pose.ini").scale == pytest.approx(0.99)
         # 15.12: Save -> местене -> Load връща записаното (Ctrl+Enter натиска бутона)
+        _press(h, block, bit["menu_down"])   # Follow the cameras (31.12)
+        _press(h, block, bit["menu_right"])
+        assert "wheel_stretch = 1.010" in (data / "overlay.ini").read_text(encoding="ascii")
+        _press(h, block, bit["menu_left"])
         _press(h, block, bit["menu_down"])   # Save this position
         _press(h, block, bit["menu_select"])
         saved = placement.load(data / "wheel_pose_saved.ini")
         assert saved.x == pytest.approx(0.005, abs=1e-5) and saved.scale == pytest.approx(0.99)
-        for _ in range(6):                   # Save -> Model size -> ... -> Left / right
+        for _ in range(7):                   # Save -> Model size -> ... -> Left / right
             _press(h, block, bit["menu_up"])
         _press(h, block, bit["menu_right"])
         assert placement.load(data / "wheel_pose.ini").x == pytest.approx(0.010, abs=1e-5)
-        for _ in range(7):                   # Left / right -> ... -> Last saved position
+        for _ in range(8):                   # Left / right -> ... -> Last saved position
             _press(h, block, bit["menu_down"])
         _press(h, block, bit["menu_select"])
         assert placement.load(data / "wheel_pose.ini").x == pytest.approx(0.005, abs=1e-5)
@@ -1887,6 +1891,30 @@ def test_overlay_moves_the_wheel_and_is_drawn_on_top(setup):
     assert "overlay open" in log and "overlay closed" in log and "wheel placed in front of the head" in log
     assert "wheel pose saved" in log and "wheel pose loaded from the saved one" in log
     assert "size 0.990" in log and "overlay panel: (0.00, 0.08) at 1.3 m" in log and "cannot draw" not in log
+
+
+@pytest.mark.parametrize("stretch", [None, 1.12])
+def test_wheel_follows_the_cameras(tmp_path, stretch):
+    # 31.12: изрезката на волана, разтегната около посоката на погледа (лявото око: x -0.032, права глава)
+    data = tmp_path / "PRacing-MR"
+    wheel_mesh.write_obj(hand_mesh("right"), data / "wheel.obj")
+    placement.save(placement.WheelPlacement(0.1, 1.2, Z, 0.0, 0.0), data / "wheel_pose.ini")
+    if stretch:
+        (data / "overlay.ini").write_text(f"[overlay]\nwheel_stretch = {stretch}\n", encoding="ascii")
+    at = lambda x: (x, 1.2, Z)
+    seen = lambda x: -0.032 + (x + 0.032) * (stretch or 1.0)   # къде се вижда точка x от модела
+    h = Harness(tmp_path)
+    try:
+        write_angle(h.studio, 0.0, mask=1)
+        h.sleep(1100)
+        h.frame([])
+        f = h.frame([at(seen(0.10) - 0.004), at(seen(0.10) + 0.004), at(seen(0.25) - 0.004), at(seen(0.25) + 0.004)])
+        assert f["colors"] == [CLEAR, KEY, KEY, CLEAR]
+    finally:
+        h.studio.close()
+    assert h.quit() == 0
+    p = placement.load(data / "wheel_pose.ini")
+    assert (p.x, p.y, p.z) == pytest.approx((0.1, 1.2, Z))   # самото място не се мени
 
 
 def test_shifter_linked_to_the_wheel_leans_with_the_gear(setup):

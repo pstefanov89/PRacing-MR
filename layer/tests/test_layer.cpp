@@ -996,7 +996,7 @@ int main(int argc, char** argv) {
     CHECK(m.Current() == OvRow::kShowWheel);
     CHECK(m.Apply(k_right, t) == kOvShown && !wheel_vis);
     std::vector<OverlayLine> lines = m.Lines(t);
-    CHECK(lines.size() == 12 && lines[0].label == "Wheel" && lines[1].value == "Off" && lines[1].selected);
+    CHECK(lines.size() == 13 && lines[0].label == "Wheel" && lines[1].value == "Off" && lines[1].selected);
     OverlayKeys k_enter;
     k_enter.select = true;
     CHECK(m.Apply(k_enter, t) == kOvShown && wheel_vis);  // 15.12: Enter превключва също
@@ -1025,16 +1025,22 @@ int main(int argc, char** argv) {
     NEAR(w.scale, kMinWheelScale, 1e-6);
     CHECK(m.Lines(t)[7].value == "80.0 %");
     CHECK(m.Apply(k_enter, t) == kOvNone);  // Enter не мени числа
+    m.Apply(k_down, t);  // 31.12: Follow the cameras: 1..1.25, не мести волана
+    CHECK(m.Lines(t)[8].value == "Off" && m.Apply(k_right, t) == kOvPanel && m.Lines(t)[8].value == "101.0 %");
+    for (int i = 0; i < 50; ++i) m.Apply(k_right, t);
+    NEAR(t.panel->wheel_stretch, kMaxWheelStretch, 1e-6);
+    for (int i = 0; i < 50; ++i) m.Apply(k_left, t);
+    CHECK(t.panel->wheel_stretch == 1.0f && m.Lines(t)[8].value == "Off");
     m.Apply(k_down, t);  // Save; Load без записана поза не е бутон и не прави нищо
-    CHECK(m.Lines(t)[9].value == "Nothing saved" && !m.Lines(t)[9].button);
+    CHECK(m.Lines(t)[10].value == "Nothing saved" && !m.Lines(t)[10].button);
     CHECK(m.Apply(k_enter, t) == kOvSave);
     t.has_saved = true;
     m.Apply(k_down, t);
-    CHECK(m.Lines(t)[9].value == "Load" && m.Lines(t)[9].button && m.Apply(k_right, t) == kOvLoad);
+    CHECK(m.Lines(t)[10].value == "Load" && m.Lines(t)[10].button && m.Apply(k_right, t) == kOvLoad);
     t.has_saved = false;
     CHECK(m.Apply(k_enter, t) == kOvNone);
     m.Apply(k_down, t);
-    CHECK(m.Apply(k_left, t) == kOvRecenter && m.Lines(t)[10].button);
+    CHECK(m.Apply(k_left, t) == kOvRecenter && m.Lines(t)[11].button);
     m.Apply(k_down, t);
     CHECK(m.Apply(k_enter, t) == kOvPlaceFront);
     m.Apply(k_down, t);  // от последния ред -> табовете
@@ -1240,12 +1246,15 @@ int main(int argc, char** argv) {
     p.x = 0.1f;
     p.distance_m = 2.0f;
     p.opacity = 0.6f;
+    p.wheel_stretch = 1.12f;
     PanelPlace pb;
     CHECK(ParsePanelPlace(FormatPanelPlace(p), &pb));
     NEAR(pb.x, 0.1f, 1e-3);
     NEAR(pb.distance_m, 2.0f, 1e-3);
     NEAR(pb.opacity, 0.6f, 1e-3);
     NEAR(pb.timeout_s, 15.0f, 0);
+    NEAR(pb.wheel_stretch, 1.12f, 1e-3);
+    CHECK(ParsePanelPlace("[overlay]\nx = 0\n", &pb) && pb.wheel_stretch == 1.0f);  // стар файл: изключено
     CHECK(ParsePanelPlace("[overlay]\ntimeout = 3\n", &pb) && pb.timeout_s == 0);  // под 5 s = Off
     CHECK(ParsePanelPlace("[overlay]\ndistance = 9\nnew_key = 1\n", &pb));  // стеснено; непознат ключ: пропуснат
     NEAR(pb.distance_m, kMaxPanelDistM, 0);
