@@ -124,6 +124,11 @@ inline Mat4 ProjectionD3D(const Fov& fov, float n, float f) {
            {0, 0, -1, 0}}};
 }
 
+// Разтяга картината k пъти около посоката напред на окото (тангентите по k), при всякакво, и асиметрично, поле.
+inline Mat4 StretchAroundView(const Mat4& projection, float k) {
+  return Mul(projection, {{{k, 0, 0, 0}, {0, k, 0, 0}, {0, 0, 1, 0}, {0, 0, 0, 1}}});
+}
+
 // Поза на фигурите: dist метра напред по хоризонтала от главата, drop метра надолу,
 // завъртяна само по yaw, с лице (+Z) към човека.
 inline Pose PlaceInFront(const Pose& head, float dist, float drop) {

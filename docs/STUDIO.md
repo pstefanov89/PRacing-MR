@@ -63,6 +63,17 @@ Model -> „Wheel models...“ (`model_library.py`, `model_library_dialog.py`): 
   Start position -> Reset (наново пред главата; само в overlay-а). Ctrl+Enter (`menu_select`) натиска бутона на реда. Hands: показване, вид (истински/силует), запас. Panel (15.12): място, разстояние (стерео,
   по подразбиране 1.2 м), размер, непрозрачност (по подразбиране 85 %), Close after (самозатваряне без клавиш: 15 s, 5-60 s или Off); `overlay.ini`.
   Hands (16.12): + Finger length (`hands.ini` `finger_mm`).
+  Hands (24.12): + Gloves (experimental) (`hands.ini` `gloves`, по подразбиране 0; и Studio -> Hands -> Gloves). Ръка,
+  която е държала волана (дланта до рима, на едно място спрямо него поне 0,25 s) и очилата я изгубят, се рисува от
+  запомнената хватка и завива с волана, докато пак я видят. Само при истинските ръце; при силует важи само `hold_ms`.
+  Логика и праговете: `layer/include/pracing/glove_hold.h`. В лога: „gloves: left hand lost on the wheel, held there“,
+  „let go after N s“ и при край на сесията колко пъти и колко секунди.
+  Hands (30.12): + Show my arms (experimental) (`hands.ini` `arms`, по подразбиране 0; и Studio -> Hands -> Arms) и
+  Margin around the arms (`arm_margin_mm`, -15..+40 мм, 5). Целите ръце до раменете: лакътят и рамото идват от
+  проследяването на тялото (XR_FB_body_tracking). Слоят го иска само ако отметката е включена при старта на играта;
+  иначе редът в менюто казва „After a game restart“, а ако го няма, „Not available“ и остават само китките. Лакътят се
+  взима спрямо китката; изгубена ръка, която още се рисува (`hold_ms`, ръкавиците), пази последния добър лакът. Логика и
+  размери: `layer/include/pracing/arms.h`. В лога при край на сесията: „arms: left shown in ...“.
 - View (17.12): намаленото поле като в Studio (навън, навътре, горе, долу; 50 % = цялата половина; по 1 %, Shift
   0,5 %), „Game renders per eye“ (резолюцията и % от пикселите), Save (пише `fov.ini`; Studio го хваща сам),
   Undo (обратно към полето, с което играта е тръгнала). Докато табът е отворен, слоят рисува черно на новите

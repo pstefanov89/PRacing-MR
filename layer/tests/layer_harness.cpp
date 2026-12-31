@@ -7,6 +7,7 @@
 //   sleep <ms>        -> пауза (слоят проверява файловете на 0.5 s и споделената памет на 1 s)
 //   hand <left|right> <x y z | off>  -> синтетична разперена ръка (MakeTestHand) с център на дланта в точката
 //   joint <left|right> <i>           -> печата "x y z radius" на става i от тази ръка
+//   arm <left|right> <x y z [x y z] | off> -> лакът (и рамо) от проследяването на тялото; китката му е тази на ръката
 //   dump <файл.ppm>   -> лявото око на последния кадър като картинка (за преглед с очи)
 //   app <scale> <alpha 0|1>  -> слоят на играта: 2 изгледа с поле tan * scale (1 = като дисплея) и по желание
 //                        BLEND_TEXTURE_SOURCE_ALPHA; frame печата и "appflags=" (какво е стигнало до runtime-а)
@@ -15,6 +16,7 @@
 //   appimage r g b [r2 g2 b2] -> като игра: swapchain през слоя (след appviews), изображението запълнено с цвета
 //                        (0-1; с втори цвят долната половина е в него), подадено в слоя на играта за двете очи
 // XR_EXT_hand_tracking: поддържа се; с HARNESS_NO_HAND_EXT=1 runtime-ът го отказва (като runtime без ръце).
+// XR_FB_body_tracking (arms.h): същото, с HARNESS_NO_BODY_EXT=1 го отказва.
 //   gaze              -> като игра с проследяване на очите (HARNESS_GAZE_EXT=1): печата
 //                        "gaze sys=.. suggest=.. active=.. flags=.. time=.. pos=x,y,z dir=x,y,z" (вж. gaze.h)
 //   controller <left|right> <x y z yaw_deg squeeze trigger | off> -> контролер (поза в STAGE, бутони 0-1)
@@ -128,6 +130,11 @@ struct FakeHand {
   JointSample joints[kHandJoints];
 } g_hands[2];  // лява, дясна
 bool g_hand_ext_enabled = false;
+struct FakeArm {
+  bool active = false, has_shoulder = false;
+  Vec3 elbow{0, 0, 0}, shoulder{0, 0, 0};
+} g_arms[2];
+bool g_body_ext_enabled = false;
 int g_live_trackers = 0;
 
 XrPosef EyePose(int eye) {
@@ -146,9 +153,12 @@ XrResult XRAPI_CALL Rt_CreateSession(XrInstance, const XrSessionCreateInfo*, XrS
 }
 XrResult XRAPI_CALL Rt_DestroySession(XrSession) { return XR_SUCCESS; }
 XrResult XRAPI_CALL Rt_GetSystemProperties(XrInstance, XrSystemId, XrSystemProperties* p) {
-  for (auto* n = static_cast<XrBaseOutStructure*>(p->next); n; n = n->next)
+  for (auto* n = static_cast<XrBaseOutStructure*>(p->next); n; n = n->next) {
     if (n->type == XR_TYPE_SYSTEM_HAND_TRACKING_PROPERTIES_EXT)
       reinterpret_cast<XrSystemHandTrackingPropertiesEXT*>(n)->supportsHandTracking = g_hand_ext_enabled;
+    if (n->type == XR_TYPE_SYSTEM_BODY_TRACKING_PROPERTIES_FB)
+      reinterpret_cast<XrSystemBodyTrackingPropertiesFB*>(n)->supportsBodyTracking = g_body_ext_enabled;
+  }
   std::strcpy(p->systemName, "PRacing fake runtime");
   p->graphicsProperties.maxLayerCount = 16;
   return XR_SUCCESS;
@@ -493,6 +503,39 @@ XrResult XRAPI_CALL Rt_LocateHandJointsEXT(XrHandTrackerEXT t, const XrHandJoint
   return XR_SUCCESS;
 }
 
+XrResult XRAPI_CALL Rt_CreateBodyTrackerFB(XrSession, const XrBodyTrackerCreateInfoFB* ci, XrBodyTrackerFB* t) {
+  if (!g_body_ext_enabled) return XR_ERROR_FUNCTION_UNSUPPORTED;
+  if (ci->bodyJointSet != XR_BODY_JOINT_SET_DEFAULT_FB) return XR_ERROR_VALIDATION_FAILURE;
+  *t = reinterpret_cast<XrBodyTrackerFB>(static_cast<uint64_t>(0x5002));
+  ++g_live_trackers;
+  return XR_SUCCESS;
+}
+XrResult XRAPI_CALL Rt_DestroyBodyTrackerFB(XrBodyTrackerFB) {
+  --g_live_trackers;
+  return XR_SUCCESS;
+}
+XrResult XRAPI_CALL Rt_LocateBodyJointsFB(XrBodyTrackerFB, const XrBodyJointsLocateInfoFB* li, XrBodyJointLocationsFB* out) {
+  if (!li->baseSpace || out->jointCount != XR_BODY_JOINT_COUNT_FB) return XR_ERROR_VALIDATION_FAILURE;
+  out->isActive = g_arms[0].active || g_arms[1].active;
+  out->confidence = out->isActive ? 1.0f : 0.0f;
+  for (uint32_t i = 0; i < out->jointCount; ++i) {
+    out->jointLocations[i] = {};
+    out->jointLocations[i].pose.orientation.w = 1;
+  }
+  auto set = [&](int joint, Vec3 p) {
+    XrBodyJointLocationFB& l = out->jointLocations[joint];
+    l.locationFlags = XR_SPACE_LOCATION_POSITION_VALID_BIT | XR_SPACE_LOCATION_ORIENTATION_VALID_BIT;
+    l.pose.position = {p.x, p.y, p.z};
+  };
+  for (int h = 0; h < 2; ++h) {
+    if (!g_arms[h].active) continue;
+    set(h ? XR_BODY_JOINT_RIGHT_HAND_WRIST_FB : XR_BODY_JOINT_LEFT_HAND_WRIST_FB, g_hands[h].joints[kWrist].p);
+    set(h ? XR_BODY_JOINT_RIGHT_ARM_LOWER_FB : XR_BODY_JOINT_LEFT_ARM_LOWER_FB, g_arms[h].elbow);
+    if (g_arms[h].has_shoulder) set(h ? XR_BODY_JOINT_RIGHT_ARM_UPPER_FB : XR_BODY_JOINT_LEFT_ARM_UPPER_FB, g_arms[h].shoulder);
+  }
+  return XR_SUCCESS;
+}
+
 XrResult XRAPI_CALL Rt_GetInstanceProcAddr(XrInstance, const char* name, PFN_xrVoidFunction* fn) {
   static const std::map<std::string, PFN_xrVoidFunction> table = {
 #define FN(n) {"xr" #n, reinterpret_cast<PFN_xrVoidFunction>(&Rt_##n)}
@@ -504,6 +547,7 @@ XrResult XRAPI_CALL Rt_GetInstanceProcAddr(XrInstance, const char* name, PFN_xrV
       FN(WaitFrame),              FN(BeginFrame),
       FN(EndFrame),               FN(GetInstanceProcAddr),     FN(CreateHandTrackerEXT),
       FN(DestroyHandTrackerEXT),  FN(LocateHandJointsEXT),     FN(StringToPath),
+      FN(CreateBodyTrackerFB),    FN(DestroyBodyTrackerFB),    FN(LocateBodyJointsFB),
       FN(PathToString),           FN(SuggestInteractionProfileBindings), FN(CreateActionSpace),
       FN(GetActionStatePose),     FN(CreateActionSet),         FN(CreateAction),
       FN(AttachSessionActionSets), FN(SyncActions),            FN(GetActionStateFloat),     FN(PollEvent),
@@ -524,8 +568,15 @@ XrResult XRAPI_CALL Rt_CreateApiLayerInstance(const XrInstanceCreateInfo* info, 
   size_t len = 0;
   bool refuse = _dupenv_s(&env, &len, "HARNESS_NO_HAND_EXT") == 0 && env && env[0] == '1';
   std::free(env);
-  g_hand_ext_enabled = false;
+  env = nullptr;
+  bool refuse_body = _dupenv_s(&env, &len, "HARNESS_NO_BODY_EXT") == 0 && env && env[0] == '1';
+  std::free(env);
+  g_hand_ext_enabled = g_body_ext_enabled = false;
   for (uint32_t k = 0; k < info->enabledExtensionCount; ++k) {
+    if (std::strcmp(info->enabledExtensionNames[k], XR_FB_BODY_TRACKING_EXTENSION_NAME) == 0) {
+      if (refuse_body) return XR_ERROR_EXTENSION_NOT_PRESENT;
+      g_body_ext_enabled = true;
+    }
     if (std::strcmp(info->enabledExtensionNames[k], XR_EXT_HAND_TRACKING_EXTENSION_NAME) != 0) continue;
     if (refuse) return XR_ERROR_EXTENSION_NOT_PRESENT;
     g_hand_ext_enabled = true;
@@ -1101,6 +1152,13 @@ int main(int argc, char** argv) {
         }
         std::puts("ok");
       }
+    } else if (cmd == "arm") {
+      std::string side;
+      in >> side;
+      FakeArm& a = g_arms[side == "left" ? 0 : 1];
+      a.active = static_cast<bool>(in >> a.elbow.x >> a.elbow.y >> a.elbow.z);
+      a.has_shoulder = a.active && (in >> a.shoulder.x >> a.shoulder.y >> a.shoulder.z);
+      std::puts("ok");
     } else if (cmd == "controller") {
       std::string side, a;
       in >> side;
