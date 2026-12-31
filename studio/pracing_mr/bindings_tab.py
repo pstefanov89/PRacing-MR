@@ -2,6 +2,8 @@
 или бутон бокса (studio.json; Studio праща натиснатото в споделената памет). Записът е с натискане."""
 from __future__ import annotations
 
+import sys
+
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (QDialog, QGridLayout, QHBoxLayout, QLabel, QPushButton, QScrollArea, QVBoxLayout,
                                QWidget)
@@ -41,6 +43,14 @@ def combo_label(combo: str) -> str:
     return "—" if combo == "none" else combo.replace("ctrl+", "Ctrl+").replace("alt+", "Alt+")
 
 
+def ctrl_down() -> bool:
+    """Левият или десният Ctrl, както ги чете слоят (GetAsyncKeyState)."""
+    if sys.platform != "win32":
+        return False
+    import ctypes
+    return any(ctypes.windll.user32.GetAsyncKeyState(vk) & 0x8000 for vk in (0x11, 0xA3))
+
+
 class KeyCaptureDialog(QDialog):
     """Натисни клавиш (с Ctrl/Alt по желание). Esc = отказ, Backspace = без клавиш."""
 
@@ -48,12 +58,15 @@ class KeyCaptureDialog(QDialog):
         super().__init__(parent)
         self.setWindowTitle(title)
         self.combo: str | None = None
+        self._ctrl = False       # 31.12 (потребителят): с десния Ctrl се записваше само F9
         lay = QVBoxLayout(self)
         lay.addWidget(QLabel("Press a key (with Ctrl and/or Alt if you like).\n"
                              "Shift is kept for finer steps.\nEsc = cancel, Backspace = no key."))
 
     def keyPressEvent(self, e):
         key = e.key()
+        if key == Qt.Key_Control:
+            self._ctrl = True
         if key in (Qt.Key_Control, Qt.Key_Alt, Qt.Key_Shift, Qt.Key_Meta, Qt.Key_AltGr):
             return
         if key == Qt.Key_Escape:
@@ -63,10 +76,16 @@ class KeyCaptureDialog(QDialog):
             self.combo = "none"
             self.accept()
             return
-        combo = combo_from_event(key, e.modifiers())
+        held = self._ctrl or ctrl_down()
+        combo = combo_from_event(key, e.modifiers() | Qt.ControlModifier if held else e.modifiers())
         if combo:
             self.combo = combo
             self.accept()
+
+    def keyReleaseEvent(self, e):
+        if e.key() == Qt.Key_Control:
+            self._ctrl = False
+        super().keyReleaseEvent(e)
 
 
 class BindingsTab(QWidget):

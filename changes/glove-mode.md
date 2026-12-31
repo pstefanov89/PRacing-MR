@@ -5,3 +5,6 @@ feature
 - Margin around the arms: make them wider for thick sleeves, also while you drive
 - Studio no longer closes by itself when a game starts or ends: the wheel and buttons are read in a separate small process, which starts again by itself if Windows breaks it
 - Wheel models: a model that you have and that is also shared is shown once; a downloaded model with a newer version says Update available
+- A wheel or button box button that pauses the layer now also resumes it (before, only the keyboard could)
+- Controls: the right Ctrl key is recorded too, not only the left one
+- PRacing no longer pauses by itself when the button for it is a switch that stays on

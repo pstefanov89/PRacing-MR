@@ -287,6 +287,7 @@ struct Session {
   FovState fov_state{};           // последното записано във fov_state.ini
   bool fov_state_written = false;
   uint32_t display_w = 0, display_h = 0;  // препоръчаната (пълна) резолюция на око от runtime-а
+  bool buttons_live = false;  // имаше ли пресни данни от Studio в предишния кадър
   bool act_prev[kActionCount] = {};
   bool paused = false;  // Ctrl+Alt+P: слоят не пипа нищо (за сравнение „с/без PRacing“ на живо)
   // Цена на нашия слой (CPU време в xrEndFrame; GPU се мери в рендера), за реда в лога
@@ -1426,6 +1427,12 @@ void HandleHotkeys(Session& s, double now) {
   s.ctrl.Update(NowSeconds(), KeyDown(VK_CONTROL));
   bool down[kActionCount];
   for (int a = 0; a < kActionCount; ++a) down[a] = ActionDown(s, a, studio);
+  // 31.12 (потребителят: „само се паузира“): ключе на бутон бокса стои включено; Studio замлъкна за над секунда и при
+  // връщането му задържаният бутон изглеждаше като ново натискане. Задържано при (пре)свързване не е натискане.
+  const bool live = s.angle.Fresh(now);
+  if (live && !s.buttons_live)
+    for (int a = 0; a < kActionCount; ++a) s.act_prev[a] = s.act_prev[a] || ((studio >> a) & 1u);
+  s.buttons_live = live;
   auto pressed = [&](int a) { return down[a] && !s.act_prev[a]; };  // само при натискане, не докато е задържано
 
   if (pressed(kActWheelToggle)) {
@@ -2345,7 +2352,11 @@ XrResult EndFrame(XrSession session, const XrFrameEndInfo* info, double entered)
   WatchSpaces(*s, info->displayTime);
   HandleHotkeys(*s, now);
   UpdateGestures(*s, info->displayTime);
-  if (s->paused) return g_next.EndFrame(session, info);  // пауза: кадърът на играта точно както е
+  // 31.12: и в пауза се чете Studio: бутонът от волана я включваше, но не можеше да я махне
+  if (s->paused) {
+    UpdateStudio(*s, now);
+    return g_next.EndFrame(session, info);  // кадърът на играта точно както е
+  }
   WatchFiles(*s);
   UpdateStudio(*s, now);
   if (s->frames % 900 == 0) {

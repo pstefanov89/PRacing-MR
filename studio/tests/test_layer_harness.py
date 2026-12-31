@@ -1537,10 +1537,62 @@ def test_head_jump_without_space_event_does_not_move_the_wheel(setup):
 
 
 def _press(h, block, bit):
+    write_angle(block, 0.0, mask=1)   # Studio пише постоянно: преди натискането бутонът се вижда пуснат
+    h.frame([])
     write_angle(block, 0.0, mask=1, actions=bit)
     h.frame([])
     write_angle(block, 0.0, mask=1)
     h.frame([])
+
+
+def test_pause_button_also_resumes(setup):
+    # 31.12 (потребителят): бутонът от бутон бокса паузираше слоя, но не можеше да го пусне (само клавиатурата)
+    from pracing_mr import bindings
+    h, data = setup
+    bit = 1 << bindings.NAMES.index("pause")
+    block = h.studio
+    try:
+        write_angle(block, 0.0, mask=1)
+        h.sleep(1100)
+        h.frame([])
+        for _ in range(4):
+            _press(h, block, bit)
+    finally:
+        block.close()
+    assert h.quit() == 0
+    log = (data / "layer.log").read_text(encoding="utf-8")
+    assert log.count("layer PAUSED") == 2 and log.count("layer resumed") == 2
+
+
+def test_held_button_is_not_a_new_press_after_studio_was_silent(setup):
+    # 31.12 (потребителят: „само се паузира“): ключе на PXN стои включено, Studio замълча за над секунда -> пауза
+    from pracing_mr import bindings
+    h, data = setup
+    bit = 1 << bindings.NAMES.index("pause")
+    block = h.studio
+    log = lambda: (data / "layer.log").read_text(encoding="utf-8")
+    try:
+        write_angle(block, 0.0, mask=1, actions=bit)   # включено още преди играта
+        h.sleep(1100)
+        for _ in range(3):
+            write_angle(block, 0.0, mask=1, actions=bit)
+            h.frame([])
+        assert "layer PAUSED" not in log()
+        with block.lock:                               # Studio мълчи (иначе FakeStudio пише само на 0.3 s)
+            h.sleep(1300)
+            h.frame([])
+            h.frame([])
+        for _ in range(3):
+            write_angle(block, 0.0, mask=1, actions=bit)
+            h.frame([])
+        assert log().count("studio data: live") == 2 and "layer PAUSED" not in log()
+        write_angle(block, 0.0, mask=1)
+        h.frame([])
+        _press(h, block, bit)                          # истинско натискане след това работи
+    finally:
+        block.close()
+    assert h.quit() == 0
+    assert log().count("layer PAUSED") == 1
 
 
 def test_recenter_brings_the_wheel_back_to_the_seat(setup):
