@@ -51,7 +51,8 @@ class WinMM:
     """Тънка обвивка над winmm; тестовете подават фалшив обект със същите методи.
 
     29.12 (краш на Studio, записите от 21.12 и 29.12): паметта се разваля в dinput.dll, докато joyGetPosEx обновява
-    списъка с устройствата си. Викаха го едновременно двигателят и прозорецът; сега винаги е едно по едно."""
+    списъка с устройствата си. Викаха го едновременно двигателят и прозорецът; сега винаги е едно по едно.
+    30.12: и така падна, затова Studio не го ползва направо, а през отделен процес (joy_process)"""
 
     _one = threading.Lock()   # общ за всички обекти: списъкът на dinput е един за процеса
 
@@ -78,7 +79,8 @@ class WinMM:
             r = self._dll.joyGetPosEx(joy_id, ctypes.byref(info))
         return info if r == JOYERR_NOERROR else None
 
-    def oem_name(self, vid: int, pid: int) -> str | None:
+    @staticmethod
+    def oem_name(vid: int, pid: int) -> str | None:
         import winreg
 
         key = (r"System\CurrentControlSet\Control\MediaProperties\PrivateProperties\Joystick\OEM"
@@ -93,7 +95,11 @@ class WinMM:
 
 
 def default_api():
-    return WinMM() if sys.platform == "win32" else None
+    if sys.platform != "win32":
+        return None
+    from . import settings
+    from .joy_process import ControllerProcess
+    return ControllerProcess(log=settings.data_dir() / "studio.log")
 
 
 def list_devices(api=None) -> list[Device]:

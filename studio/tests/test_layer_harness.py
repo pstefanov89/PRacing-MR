@@ -138,6 +138,11 @@ class Harness:
         arg = "off" if center is None else " ".join(str(c) for c in center)
         assert self.cmd(f"hand {side} {arg}") == "ok"
 
+    def arm(self, side: str, elbow=None, shoulder=()) -> None:
+        """Лакътят (и рамото) от проследяването на тялото; без лакът: няма данни за тази ръка."""
+        arg = "off" if elbow is None else " ".join(str(c) for c in (*elbow, *shoulder))
+        assert self.cmd(f"arm {side} {arg}") == "ok"
+
     def joint(self, side: str, index: int) -> tuple[float, float, float]:
         x, y, z, _r = (float(v) for v in self.cmd(f"joint {side} {index}").split())
         return x, y, z
@@ -1083,6 +1088,126 @@ def test_hand_hold_off_disappears_at_once(setup):
     assert "hold 0 ms" in (data / "layer.log").read_text(encoding="utf-8")
 
 
+# --- Ръкавици (24.12, glove_hold.h) ---
+# Лявата ръка държи волана отляво (моделът „right“ е отдясно и не ѝ пречи). +90° = надясно: ръката отива горе.
+GRIP_HAND = (-0.13, 1.2, -0.45)
+GRIP_UP = (0.0, 1.33, -0.45)
+
+
+def hold_wheel_then_lose_it(h, data, **style):
+    hands.save(hands.HandStyle(hold_ms=300, **style), data / "hands.ini")
+    h.sleep(700)
+    h.hand("left", GRIP_HAND)
+    for _ in range(12):  # ~0.4 s хватка
+        assert h.frame([GRIP_HAND])["ours"]
+        h.sleep(30)
+    h.hand("left")
+    for _ in range(12):  # изгубена за ~0.7 s, над hold_ms; кадрите вървят, както в игра
+        h.frame([GRIP_HAND])
+        h.sleep(60)
+
+
+def wheel_to(h, deg):
+    h.studio.write(0, int(time.perf_counter() * 1e6), deg, 0.0, (1 << shm.OBJ_WHEEL) | (1 << shm.OBJ_HANDS))
+
+
+def test_gloves_lost_hand_stays_and_turns_with_the_wheel(setup):
+    h, data = setup
+    hold_wheel_then_lose_it(h, data, gloves=True)
+    assert h.frame([GRIP_HAND, GRIP_UP])["colors"] == [KEY, CLEAR]
+    wheel_to(h, 90.0)
+    assert h.frame([GRIP_HAND, GRIP_UP])["colors"] == [CLEAR, KEY]
+    # Очилата пак я виждат, другаде: важи истинската
+    h.hand("left", HAND_C)
+    assert h.frame([HAND_C, GRIP_UP])["colors"] == [KEY, CLEAR]
+    assert h.quit() == 0
+    log = (data / "layer.log").read_text(encoding="utf-8")
+    for expected in ["gloves on", "gloves: left hand lost on the wheel, held there", "gloves: left hand let go after",
+                     "gloves: held on the wheel this session: left 1 times"]:
+        assert expected in log, expected
+
+
+@pytest.mark.parametrize("style", [dict(gloves=False), dict(gloves=True, mode="silhouette")])
+def test_gloves_off_or_silhouette_hand_disappears(setup, style):
+    # Без отметката: както досега (hold_ms, после я няма). При силует: призракът щеше да се вижда, затова изчезва
+    h, data = setup
+    hold_wheel_then_lose_it(h, data, **style)
+    assert h.frame([GRIP_HAND])["colors"] == [CLEAR]
+    assert h.quit() == 0
+    assert "lost on the wheel" not in (data / "layer.log").read_text(encoding="utf-8")
+
+
+# --- Целите ръце (30.12, arms.h): лакътят и рамото от XR_FB_body_tracking ---
+ARM_HAND, ARM_ELBOW, ARM_SHOULDER = (-0.2, 1.3, -0.5), (-0.25, 1.01, -0.5), (-0.02, 0.86, -0.5)  # 25 и 27.5 см
+FOREARM, UPPER_ARM = (-0.225, 1.13, -0.5), (-0.135, 0.935, -0.5)
+
+
+def arms_setup(tmp_path, arms=True, env=None, **style):
+    data = tmp_path / "PRacing-MR"
+    wheel_mesh.write_obj(hand_mesh("right"), data / "wheel.obj")
+    placement.save(placement.WheelPlacement(0.0, 1.2, Z, 0.0, 0.0), data / "wheel_pose.ini")
+    hands.save(hands.HandStyle(arms=arms, **style), data / "hands.ini")  # преди старта на „играта“
+    return Harness(tmp_path, **(env or {})), data
+
+
+def test_arms_from_the_hand_to_the_shoulder(tmp_path):
+    h, data = arms_setup(tmp_path)
+    h.hand("left", ARM_HAND)
+    assert h.frame([ARM_HAND, FOREARM, UPPER_ARM])["colors"] == [KEY, CLEAR, CLEAR]  # още няма данни за тялото
+    h.arm("left", ARM_ELBOW, ARM_SHOULDER)
+    assert h.frame([ARM_HAND, FOREARM, UPPER_ARM])["colors"] == [KEY, KEY, KEY]
+    h.arm("left", ARM_ELBOW)  # рамото не се вижда: до лакътя
+    assert h.frame([FOREARM, ARM_ELBOW, UPPER_ARM])["colors"] == [KEY, KEY, CLEAR]
+    hands.save(hands.HandStyle(arms=False), data / "hands.ini")
+    h.sleep(700)
+    assert h.frame([ARM_HAND, FOREARM])["colors"] == [KEY, CLEAR]
+    hands.save(hands.HandStyle(arms=True), data / "hands.ini")  # включена при старта: сега важи веднага
+    h.sleep(700)
+    assert h.frame([ARM_HAND, FOREARM])["colors"] == [KEY, KEY]
+    assert h.quit() == 0  # и проследяването на тялото е освободено (live_trackers=0)
+    log = (data / "layer.log").read_text(encoding="utf-8")
+    for expected in ["arms: ready", "arms: left elbow found, 25.0 cm from the wrist, shoulder 27.5 cm further",
+                     "arms: left shown in 3 of 4 frames with a hand (0 from the last good elbow)"]:
+        assert expected in log, expected
+
+
+def test_arms_in_the_silhouette(tmp_path):
+    h, _data = arms_setup(tmp_path, mode="silhouette")
+    h.hand("left", ARM_HAND)
+    h.arm("left", ARM_ELBOW, ARM_SHOULDER)
+    forearm, upper, outside = h.frame([FOREARM, UPPER_ARM, (-0.4, 1.13, -0.5)])["colors"]
+    assert forearm not in (KEY, CLEAR) and upper not in (KEY, CLEAR) and outside == CLEAR
+    assert h.quit() == 0
+
+
+def test_arm_of_a_lost_hand_stays_with_the_gloves(tmp_path):
+    # Изгубена ръка: Virtual Desktop праща лакътя другаде. Ръкавиците държат ръката, а тя пази последния добър лакът
+    h, data = arms_setup(tmp_path)
+    elbow = (GRIP_HAND[0] - 0.02, GRIP_HAND[1] - 0.28, Z)
+    h.arm("left", elbow)
+    hold_wheel_then_lose_it(h, data, gloves=True, arms=True)
+    middle = (GRIP_HAND[0] - 0.01, GRIP_HAND[1] - 0.16, Z)
+    assert h.frame([GRIP_HAND, middle])["colors"] == [KEY, KEY]
+    h.arm("left", (0.3, 0.7, Z))
+    assert h.frame([GRIP_HAND, middle, (0.15, 0.85, Z)])["colors"] == [KEY, KEY, CLEAR]
+    h.hand("left", ARM_HAND)  # пак се вижда, другаде, и лакътят е верен
+    h.arm("left", ARM_ELBOW)
+    assert h.frame([ARM_HAND, FOREARM, middle])["colors"] == [KEY, KEY, CLEAR]
+    assert h.quit() == 0
+
+
+@pytest.mark.parametrize("arms", [False, True])
+def test_no_arms_keeps_the_hands_as_before(tmp_path, arms):
+    # Изключени: слоят изобщо не иска проследяване на тялото. Включени, но runtime-ът го няма: остават китките
+    h, data = arms_setup(tmp_path, arms=arms, env={"HARNESS_NO_BODY_EXT": "1"})
+    h.hand("left", ARM_HAND)
+    h.arm("left", ARM_ELBOW, ARM_SHOULDER)
+    assert h.frame([ARM_HAND, FOREARM])["colors"] == [KEY, CLEAR]
+    assert h.quit() == 0
+    log = (data / "layer.log").read_text(encoding="utf-8")
+    assert ("runtime refused XR_FB_body_tracking" in log) == arms and "hand tracking: ready" in log
+
+
 def test_fov_crop_outer_inner_separately(tmp_path):
     """27.11: навън и навътре поотделно. Лявото око: навън (вляво) 50 %, навътре (вдясно) цялото -> ширината
     пада по сбора на тангентите (0.5 + 1) / 2 = 0.75; Studio вижда в fov_state.ini какво сме дали."""
@@ -1367,7 +1492,7 @@ def test_saved_position_survives_resets_with_one_recenter(setup):
         h.sleep(1100)
         h.frame([])
         _press(h, block, bit["overlay"])
-        for _ in range(7):                       # -> Save this position
+        for _ in range(9):                       # -> Save this position
             _press(h, block, bit["menu_down"])
         _press(h, block, bit["menu_select"])
         files = [(data / n).read_bytes() for n in ("wheel_pose_saved.ini", "seat_saved.ini")]
@@ -1412,10 +1537,62 @@ def test_head_jump_without_space_event_does_not_move_the_wheel(setup):
 
 
 def _press(h, block, bit):
+    write_angle(block, 0.0, mask=1)   # Studio пише постоянно: преди натискането бутонът се вижда пуснат
+    h.frame([])
     write_angle(block, 0.0, mask=1, actions=bit)
     h.frame([])
     write_angle(block, 0.0, mask=1)
     h.frame([])
+
+
+def test_pause_button_also_resumes(setup):
+    # 31.12 (потребителят): бутонът от бутон бокса паузираше слоя, но не можеше да го пусне (само клавиатурата)
+    from pracing_mr import bindings
+    h, data = setup
+    bit = 1 << bindings.NAMES.index("pause")
+    block = h.studio
+    try:
+        write_angle(block, 0.0, mask=1)
+        h.sleep(1100)
+        h.frame([])
+        for _ in range(4):
+            _press(h, block, bit)
+    finally:
+        block.close()
+    assert h.quit() == 0
+    log = (data / "layer.log").read_text(encoding="utf-8")
+    assert log.count("layer PAUSED") == 2 and log.count("layer resumed") == 2
+
+
+def test_held_button_is_not_a_new_press_after_studio_was_silent(setup):
+    # 31.12 (потребителят: „само се паузира“): ключе на PXN стои включено, Studio замълча за над секунда -> пауза
+    from pracing_mr import bindings
+    h, data = setup
+    bit = 1 << bindings.NAMES.index("pause")
+    block = h.studio
+    log = lambda: (data / "layer.log").read_text(encoding="utf-8")
+    try:
+        write_angle(block, 0.0, mask=1, actions=bit)   # включено още преди играта
+        h.sleep(1100)
+        for _ in range(3):
+            write_angle(block, 0.0, mask=1, actions=bit)
+            h.frame([])
+        assert "layer PAUSED" not in log()
+        with block.lock:                               # Studio мълчи (иначе FakeStudio пише само на 0.3 s)
+            h.sleep(1300)
+            h.frame([])
+            h.frame([])
+        for _ in range(3):
+            write_angle(block, 0.0, mask=1, actions=bit)
+            h.frame([])
+        assert log().count("studio data: live") == 2 and "layer PAUSED" not in log()
+        write_angle(block, 0.0, mask=1)
+        h.frame([])
+        _press(h, block, bit)                          # истинско натискане след това работи
+    finally:
+        block.close()
+    assert h.quit() == 0
+    assert log().count("layer PAUSED") == 1
 
 
 def test_recenter_brings_the_wheel_back_to_the_seat(setup):
@@ -1436,6 +1613,9 @@ def test_recenter_brings_the_wheel_back_to_the_seat(setup):
         h.frame([])
         assert placement.load(data / "wheel_pose.ini").y == pytest.approx(1.2)
         _press(h, block, rc)
+        h.sleep(1100)
+        for _ in range(3):
+            h.frame([])
     finally:
         block.close()
     assert h.quit() == 0
@@ -1445,6 +1625,7 @@ def test_recenter_brings_the_wheel_back_to_the_seat(setup):
     assert (p.x, p.y, p.z) == pytest.approx((Z * s_ + 0.1, 1.2 - 0.238, Z * c), abs=1e-3)
     assert p.yaw_deg == pytest.approx(30.0, abs=0.1)
     log = (data / "layer.log").read_text(encoding="utf-8")
+    assert log.count("recenter +") >= 3        # 30.12: главата и малко след натискането
     assert "recenter (action): seat saved" in log and "recenter (action): wheel to the seat" in log
 
 
@@ -1516,12 +1697,12 @@ def test_broken_old_save_is_not_loaded(tmp_path):
         h.sleep(1100)
         h.frame([])
         _press(h, block, bit["overlay"])
-        for _ in range(9):                       # Recenter от overlay-а запомня седалката
+        for _ in range(11):                       # Recenter от overlay-а запомня седалката
             _press(h, block, bit["menu_down"])
         (data / "seat_saved.ini").unlink(missing_ok=True)
         _press(h, block, bit["menu_select"])
         (data / "seat_saved.ini").unlink(missing_ok=True)
-        for _ in range(11):                      # -> Last saved position
+        for _ in range(13):                      # -> Last saved position
             _press(h, block, bit["menu_down"])
         _press(h, block, bit["menu_select"])
     finally:
@@ -1670,15 +1851,20 @@ def test_overlay_moves_the_wheel_and_is_drawn_on_top(setup):
         _press(h, block, bit["menu_left"])
         assert placement.load(data / "wheel_pose.ini").scale == pytest.approx(0.99)
         # 15.12: Save -> местене -> Load връща записаното (Ctrl+Enter натиска бутона)
+        _press(h, block, bit["menu_down"])   # Follow the cameras (31.12)
+        _press(h, block, bit["menu_right"])
+        assert "wheel_stretch = 1.010" in (data / "overlay.ini").read_text(encoding="ascii")
+        _press(h, block, bit["menu_left"])
+        _press(h, block, bit["menu_down"])   # Drawn wheel (31.12)
         _press(h, block, bit["menu_down"])   # Save this position
         _press(h, block, bit["menu_select"])
         saved = placement.load(data / "wheel_pose_saved.ini")
         assert saved.x == pytest.approx(0.005, abs=1e-5) and saved.scale == pytest.approx(0.99)
-        for _ in range(6):                   # Save -> Model size -> ... -> Left / right
+        for _ in range(8):                   # Save -> Model size -> ... -> Left / right
             _press(h, block, bit["menu_up"])
         _press(h, block, bit["menu_right"])
         assert placement.load(data / "wheel_pose.ini").x == pytest.approx(0.010, abs=1e-5)
-        for _ in range(7):                   # Left / right -> ... -> Last saved position
+        for _ in range(9):                   # Left / right -> ... -> Last saved position
             _press(h, block, bit["menu_down"])
         _press(h, block, bit["menu_select"])
         assert placement.load(data / "wheel_pose.ini").x == pytest.approx(0.005, abs=1e-5)
@@ -1706,6 +1892,118 @@ def test_overlay_moves_the_wheel_and_is_drawn_on_top(setup):
     assert "overlay open" in log and "overlay closed" in log and "wheel placed in front of the head" in log
     assert "wheel pose saved" in log and "wheel pose loaded from the saved one" in log
     assert "size 0.990" in log and "overlay panel: (0.00, 0.08) at 1.3 m" in log and "cannot draw" not in log
+
+
+@pytest.mark.parametrize("stretch", [None, 1.12])
+def test_wheel_follows_the_cameras(tmp_path, stretch):
+    # 31.12: изрезката на волана, разтегната около посоката на погледа (лявото око: x -0.032, права глава)
+    data = tmp_path / "PRacing-MR"
+    wheel_mesh.write_obj(hand_mesh("right"), data / "wheel.obj")
+    placement.save(placement.WheelPlacement(0.1, 1.2, Z, 0.0, 0.0), data / "wheel_pose.ini")
+    if stretch:
+        (data / "overlay.ini").write_text(f"[overlay]\nwheel_stretch = {stretch}\n", encoding="ascii")
+    at = lambda x: (x, 1.2, Z)
+    seen = lambda x: -0.032 + (x + 0.032) * (stretch or 1.0)   # къде се вижда точка x от модела
+    h = Harness(tmp_path)
+    try:
+        write_angle(h.studio, 0.0, mask=1)
+        h.sleep(1100)
+        h.frame([])
+        f = h.frame([at(seen(0.10) - 0.004), at(seen(0.10) + 0.004), at(seen(0.25) - 0.004), at(seen(0.25) + 0.004)])
+        assert f["colors"] == [CLEAR, KEY, KEY, CLEAR]
+    finally:
+        h.studio.close()
+    assert h.quit() == 0
+    p = placement.load(data / "wheel_pose.ini")
+    assert (p.x, p.y, p.z) == pytest.approx((0.1, 1.2, Z))   # самото място не се мени
+
+
+def _drawn(tmp_path, picture, behind=0.015, colors=True):
+    """Волан 0.30 x 0.04 м с цветове (червен); само с overlay.ini, като след рестарт."""
+    from pracing_mr import wheel_color
+    data = tmp_path / "PRacing-MR"
+    v = np.array([[-0.15, -0.02, 0], [0.15, -0.02, 0], [0.15, 0.02, 0], [-0.15, 0.02, 0]], float)
+    mesh = wheel_mesh.Mesh(v, np.array([[0, 1, 2], [0, 2, 3]]))
+    wheel_mesh.write_obj(mesh, data / "wheel.obj")
+    if colors:
+        wheel_color.write(v[mesh.faces], np.full((2, 3, 4), (200, 20, 20, 0), np.uint8),
+                          data / "wheel_color" / wheel_color.path_for(data / "wheel.obj").name)
+    placement.save(placement.WheelPlacement(0.0, 1.2, Z, 0.0, 0.0), data / "wheel_pose.ini")
+    (data / "overlay.ini").write_text(f"[overlay]\nwheel_picture = {picture}\nhands_behind = {behind}\n", encoding="ascii")
+    h = Harness(tmp_path)
+    write_angle(h.studio, 0.0, mask=3)
+    h.sleep(1100)
+    return h, data
+
+
+def is_red(c):
+    return c[3] == 255 and c[0] > 100 and max(c[1:3]) < 60
+
+
+@pytest.mark.parametrize("picture", [0.0, 0.4, 1.0])
+def test_drawn_wheel_from_the_rim_inwards(tmp_path, picture):
+    # 31.12: рисуваният волан вместо камерите: 40 % = навън от 0.09 м, навътре остава ключът (истинският волан)
+    h, data = _drawn(tmp_path, picture)
+    try:
+        h.frame([])
+        rim, inner, outside = h.frame([(0.12, 1.2, Z), (-0.06, 1.2, Z), (0.0, 1.3, Z)])["colors"]
+        assert outside == CLEAR
+        assert is_red(rim) if picture else rim == KEY
+        assert is_red(inner) if picture == 1 else inner == KEY
+    finally:
+        h.studio.close()
+        assert h.quit() == 0
+    log = (data / "layer.log").read_text(encoding="utf-8")
+    assert "drawn wheel: wheel_color" in log and ", 2 triangles" in log and "failed" not in log
+
+
+def test_studio_slider_changes_the_drawn_wheel_while_the_game_runs(tmp_path):
+    from pracing_mr import wheel_color
+    h, data = _drawn(tmp_path, 0.0)
+    try:
+        h.frame([])
+        assert h.frame([(0.12, 1.2, Z)])["colors"] == [KEY]
+        wheel_color.save_amount(1.0, data / "overlay.ini")
+        h.sleep(600)
+        h.frame([])
+        assert is_red(h.frame([(0.12, 1.2, Z)])["colors"][0])
+        wheel_color.save_amount(0.0, data / "overlay.ini")
+        h.sleep(600)
+        h.frame([])
+        assert h.frame([(0.12, 1.2, Z)])["colors"] == [KEY]
+    finally:
+        h.studio.close()
+        assert h.quit() == 0
+    assert "hands_behind = 0.015" in (data / "overlay.ini").read_text(encoding="ascii")
+
+
+def test_drawn_wheel_without_colours_is_plain(tmp_path):
+    h, data = _drawn(tmp_path, 1.0, colors=False)
+    try:
+        h.frame([])
+        c = h.frame([(0.12, 1.2, Z)])["colors"][0]
+        assert c[3] == 255 and max(c[:3]) < 90 and max(c[:3]) - min(c[:3]) < 12
+    finally:
+        h.studio.close()
+        assert h.quit() == 0
+    assert "no colours for this model, plain" in (data / "layer.log").read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("dz, behind, seen", [(0.06, 0.015, True), (-0.10, 0.015, False), (-0.10, -0.005, True),
+                                              (-0.03, 0.06, True)])
+def test_hand_behind_the_drawn_wheel_is_hidden(tmp_path, dz, behind, seen):
+    # 31.12 (потребителят): „ако ръката е зад волана, тя да не се показва“; колко зад него: от overlay-а, Off = винаги се вижда
+    h, _data = _drawn(tmp_path, 1.0, behind)
+    k = (0.5 - dz) / 0.5                     # дланта на лъча през центъра (главата е на 1.2 м, на 0.5 м от волана)
+    try:
+        h.hand("right", (0.05 * k, 1.2, Z + dz))
+        h.frame([])
+        h.sleep(100)
+        c = h.frame([(0.05, 1.2, Z)])["colors"][0]
+        assert c == KEY if seen else is_red(c)
+    finally:
+        h.studio.close()
+        assert h.quit() == 0
 
 
 def test_shifter_linked_to_the_wheel_leans_with_the_gear(setup):

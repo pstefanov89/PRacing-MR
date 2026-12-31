@@ -23,6 +23,7 @@ MIN_OPACITY = 0.1
 MAX_OPACITY = 0.7
 MAX_HOLD_MS = 2000
 MIN_FINGER_MM, MAX_FINGER_MM = -20.0, 10.0  # 16.12: kMinFingerM/kMaxFingerM в слоя
+MIN_ARM_MARGIN_MM, MAX_ARM_MARGIN_MM = -15.0, 40.0  # 30.12: kMinArmMarginM/kMaxArmMarginM в слоя
 MODES = ("passthrough", "silhouette")
 
 
@@ -34,12 +35,17 @@ class HandStyle:
     opacity: float = 0.3  # във вътрешността на ръката; към силуета слоят я прави плътна
     hold_ms: int = 300    # ръката остава на мястото си толкова, след като очилата я изгубят (ръкавици: мига)
     finger_mm: float = 0.0  # 16.12: върховете на пръстите по-къси (<0) или по-дълги; изрезката стърчеше
+    gloves: bool = False  # 24.12: ръкавици, експериментално (слоят: glove_hold.h); само при истинските ръце
+    arms: bool = False    # 30.12: целите ръце до раменете, експериментално (arms.h); от следващия старт на играта
+    arm_margin_mm: float = 5.0  # добавка към полуширината на ръката (ръкав)
 
 
 def format_style(s: HandStyle) -> str:
     r, g, b = s.color
     return ini_text(SECTION, f"margin_mm {s.margin_mm:.1f}\nmode {s.mode}\ncolor {r} {g} {b}\n"
-                             f"opacity {s.opacity:.2f}\nhold_ms {s.hold_ms}\nfinger_mm {s.finger_mm + 0.0:.1f}\n")
+                             f"opacity {s.opacity:.2f}\nhold_ms {s.hold_ms}\nfinger_mm {s.finger_mm + 0.0:.1f}\n"
+                             f"gloves {int(s.gloves)}\narms {int(s.arms)}\n"
+                             f"arm_margin_mm {s.arm_margin_mm + 0.0:.1f}\n")
 
 
 def parse_style(text: str) -> HandStyle:
@@ -69,6 +75,12 @@ def parse_style(text: str) -> HandStyle:
                 s.opacity = min(max(v, MIN_OPACITY), MAX_OPACITY)
             elif key == "finger_mm":
                 s.finger_mm = min(max(v, MIN_FINGER_MM), MAX_FINGER_MM)
+            elif key == "gloves":
+                s.gloves = v != 0
+            elif key == "arms":
+                s.arms = v != 0
+            elif key == "arm_margin_mm":
+                s.arm_margin_mm = min(max(v, MIN_ARM_MARGIN_MM), MAX_ARM_MARGIN_MM)
             elif key == "hold_ms":
                 s.hold_ms = min(max(math.floor(v + 0.5), 0), MAX_HOLD_MS)
     return s

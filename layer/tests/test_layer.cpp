@@ -9,10 +9,12 @@
 #include <vector>
 
 #include "pracing/actions.h"
+#include "pracing/arms.h"
 #include "pracing/game_hands.h"
 #include "pracing/fov_border.h"
 #include "pracing/fov_crop.h"
 #include "pracing/gaze.h"
+#include "pracing/glove_hold.h"
 #include "pracing/hand_mesh.h"
 #include "pracing/helmet.h"
 #include "pracing/layer_quality.h"
@@ -25,6 +27,7 @@
 #include "pracing/legacy_files.h"
 #include "pracing/space_watch.h"
 #include "pracing/wheel_angle.h"
+#include "pracing/wheel_picture.h"
 #include "pracing/wheel_pose.h"
 #include "pracing/xr_math.h"
 
@@ -398,6 +401,17 @@ int main(int argc, char** argv) {
   CHECK(ParseHandStyle("[hands]\nhold_ms = 99999\n", &hold_style) && hold_style.hold_ms == kMaxHandHoldMs);
   CHECK(ParseHandStyle("[hands]\nhold_ms = -5\n", &hold_style) && hold_style.hold_ms == 0);
   CHECK(FormatHandStyle(hs) == hands_text);
+  // 24.12: + gloves (ръкавици, експериментално); golden 1, по подразбиране изключено, стар файл = изключено
+  CHECK(hs.gloves && !HandStyle{}.gloves);
+  HandStyle no_gloves;
+  CHECK(ParseHandStyle("[hands]\nmargin_mm = 5.0\n", &no_gloves) && !no_gloves.gloves);
+  // 30.12: + arms, arm_margin_mm (целите ръце, експериментално); стар файл = изключено, 5 мм
+  CHECK(hs.arms && !HandStyle{}.arms && !no_gloves.arms);
+  NEAR(hs.arm_margin_m, 0.0125f, 1e-6);
+  NEAR(no_gloves.arm_margin_m, 0.005f, 1e-6);
+  HandStyle arm_style;
+  CHECK(ParseHandStyle("[hands]\narm_margin_mm = 99\n", &arm_style) && arm_style.arm_margin_m == kMaxArmMarginM);
+  CHECK(ParseHandStyle("[hands]\narm_margin_mm = -99\n", &arm_style) && arm_style.arm_margin_m == kMinArmMarginM);
   HandStyle legacy;  // 17.12: старото mode virtual (v0.4) вече не се чете: .ini файловете са само от v0.14
   CHECK(!ParseHandStyle("[hands]\nmode = virtual\n", &legacy));
   CHECK(ParseHandStyle("[hands]\nopacity = 1.00\n", &legacy));
@@ -967,6 +981,11 @@ int main(int argc, char** argv) {
     t.hand_mode = &mode;
     t.hand_margin_m = &margin;
     t.hand_finger_m = &finger;
+    bool gloves = false;
+    t.gloves = &gloves;
+    bool arms = false;
+    float arm_margin = 0.005f;
+    t.arms = &arms, t.arm_margin_m = &arm_margin;
     PanelPlace panel;
     t.panel = &panel;
     OverlayMenu m;
@@ -978,7 +997,7 @@ int main(int argc, char** argv) {
     CHECK(m.Current() == OvRow::kShowWheel);
     CHECK(m.Apply(k_right, t) == kOvShown && !wheel_vis);
     std::vector<OverlayLine> lines = m.Lines(t);
-    CHECK(lines.size() == 12 && lines[0].label == "Wheel" && lines[1].value == "Off" && lines[1].selected);
+    CHECK(lines.size() == 14 && lines[0].label == "Wheel" && lines[1].value == "Off" && lines[1].selected);
     OverlayKeys k_enter;
     k_enter.select = true;
     CHECK(m.Apply(k_enter, t) == kOvShown && wheel_vis);  // 15.12: Enter превключва също
@@ -1007,16 +1026,37 @@ int main(int argc, char** argv) {
     NEAR(w.scale, kMinWheelScale, 1e-6);
     CHECK(m.Lines(t)[7].value == "80.0 %");
     CHECK(m.Apply(k_enter, t) == kOvNone);  // Enter не мени числа
-    m.Apply(k_down, t);  // Save; Load без записана поза не е бутон и не прави нищо
-    CHECK(m.Lines(t)[9].value == "Nothing saved" && !m.Lines(t)[9].button);
+    m.Apply(k_down, t);  // 31.12: Follow the cameras: 1..1.25, не мести волана
+    CHECK(m.Lines(t)[8].value == "Off" && m.Apply(k_right, t) == kOvPanel && m.Lines(t)[8].value == "101.0 %");
+    for (int i = 0; i < 50; ++i) m.Apply(k_right, t);
+    NEAR(t.panel->wheel_stretch, kMaxWheelStretch, 1e-6);
+    for (int i = 0; i < 50; ++i) m.Apply(k_left, t);
+    CHECK(t.panel->wheel_stretch == 1.0f && m.Lines(t)[8].value == "Off");
+    m.Apply(k_down, t);  // 31.12: рисуваният волан: 0..100 %; редът за ръцете го има само с него и не мести избрания
+    CHECK(m.Lines(t)[9].value == "Off (cameras)" && m.Apply(k_right, t) == kOvPanel && m.Lines(t)[9].value == "5 %, rim first");
+    for (int i = 0; i < 50; ++i) m.Apply(k_right, t);
+    CHECK(t.panel->wheel_picture == 1.0f && m.Lines(t)[9].value == "All of it");
+    m.SetPicture(true);
+    CHECK(m.Current() == OvRow::kWheelPicture && m.Lines(t)[10].value == "From 15 mm");
+    m.Apply(k_down, t);
+    for (int i = 0; i < 9; ++i) m.Apply(k_left, t);
+    CHECK(t.panel->hands_behind_m < 0 && m.Lines(t)[10].value == "Off");
+    m.Apply(k_down, t);
+    m.open = true;
+    m.SetPicture(false);
+    CHECK(m.Current() == OvRow::kSave);
+    m.SetPicture(true);
+    CHECK(m.Current() == OvRow::kSave);
+    m.SetPicture(false);
+    CHECK(m.Lines(t)[11].value == "Nothing saved" && !m.Lines(t)[11].button);
     CHECK(m.Apply(k_enter, t) == kOvSave);
     t.has_saved = true;
     m.Apply(k_down, t);
-    CHECK(m.Lines(t)[9].value == "Load" && m.Lines(t)[9].button && m.Apply(k_right, t) == kOvLoad);
+    CHECK(m.Lines(t)[11].value == "Load" && m.Lines(t)[11].button && m.Apply(k_right, t) == kOvLoad);
     t.has_saved = false;
     CHECK(m.Apply(k_enter, t) == kOvNone);
     m.Apply(k_down, t);
-    CHECK(m.Apply(k_left, t) == kOvRecenter && m.Lines(t)[10].button);
+    CHECK(m.Apply(k_left, t) == kOvRecenter && m.Lines(t)[12].button);
     m.Apply(k_down, t);
     CHECK(m.Apply(k_enter, t) == kOvPlaceFront);
     m.Apply(k_down, t);  // от последния ред -> табовете
@@ -1025,8 +1065,8 @@ int main(int argc, char** argv) {
     CHECK(m.Current() == OvRow::kPlaceFront);
     m.Apply(k_down, t);
     m.Apply(k_right, t);  // таб Hands
-    // 16.12: 5 реда (+ Finger length)
-    CHECK(m.tab == OverlayMenu::kTabHands && m.Rows().size() == 5 && m.Lines(t)[0].label == "Hands");
+    // 16.12: 5 реда (+ Finger length); 24.12: 6 (+ Gloves); 30.12: 7 (+ Show my arms)
+    CHECK(m.tab == OverlayMenu::kTabHands && m.Rows().size() == 7 && m.Lines(t)[0].label == "Hands");
     m.Apply(k_down, t);
     m.Apply(k_down, t);  // Look
     CHECK(m.Apply(k_right, t) == kOvHands && mode == 1 && m.Lines(t)[2].value == "Silhouette");
@@ -1044,6 +1084,35 @@ int main(int argc, char** argv) {
     NEAR(finger, t.min_finger_m, 1e-6);
     for (int i = 0; i < 100; ++i) m.Apply(k_right, t);
     NEAR(finger, t.max_finger_m, 1e-6);
+    // 24.12: Gloves (experimental): вкл./изкл.; при силует казва, че не важи (Look по-горе е сменен на силует)
+    m.Apply(k_down, t);
+    CHECK(m.Lines(t)[5].label == "Gloves (experimental)" && m.Lines(t)[5].value == "Off");
+    CHECK(m.Apply(k_right, t) == kOvHands && gloves && m.Lines(t)[5].value == "On (real hands only)");
+    mode = 0;
+    CHECK(m.Lines(t)[5].value == "On");
+    mode = 1;
+    CHECK(m.Apply(k_right, t) == kOvHands && !gloves);
+    // 30.12: Show my arms (experimental): вкл./изкл.; дебелината е отделен ред, само докато са включени
+    m.Apply(k_down, t);
+    CHECK(m.Lines(t)[6].label == "Show my arms (experimental)" && m.Lines(t)[6].value == "Off");
+    OverlayKeys k_select;
+    k_select.select = true;
+    CHECK(m.Apply(k_select, t) == kOvHands && arms && m.Lines(t)[6].value == "On" && m.Rows().size() == 8);
+    t.arms_state = 1;
+    CHECK(m.Lines(t)[6].value == "After a game restart");
+    t.arms_state = 2;
+    CHECK(m.Lines(t)[6].value == "Not available");
+    t.arms_state = 0;
+    m.Apply(k_down, t);
+    CHECK(m.Apply(k_right, t) == kOvHands && m.Lines(t)[7].label == "Margin around the arms" && m.Lines(t)[7].value == "6.0 mm");
+    for (int i = 0; i < 100; ++i) m.Apply(k_left, t);
+    NEAR(arm_margin, t.min_arm_margin_m, 1e-6);
+    for (int i = 0; i < 100; ++i) m.Apply(k_right, t);
+    NEAR(arm_margin, t.max_arm_margin_m, 1e-6);
+    m.SetArms(false);  // Studio ги е изключило, докато този ред е избран
+    CHECK(m.Current() == OvRow::kArms && m.Rows().size() == 7);
+    m.SetArms(true);
+    CHECK(m.Apply(k_left, t) == kOvHands && !arms && m.Current() == OvRow::kArms);
     m.Apply(k_down, t);  // табовете; надясно: View (17.12)
     m.Apply(k_right, t);
     {
@@ -1193,12 +1262,19 @@ int main(int argc, char** argv) {
     p.x = 0.1f;
     p.distance_m = 2.0f;
     p.opacity = 0.6f;
+    p.wheel_stretch = 1.12f;
+    p.wheel_picture = 0.35f;
+    p.hands_behind_m = -kHandsBehindStepM;
     PanelPlace pb;
     CHECK(ParsePanelPlace(FormatPanelPlace(p), &pb));
     NEAR(pb.x, 0.1f, 1e-3);
     NEAR(pb.distance_m, 2.0f, 1e-3);
     NEAR(pb.opacity, 0.6f, 1e-3);
     NEAR(pb.timeout_s, 15.0f, 0);
+    NEAR(pb.wheel_stretch, 1.12f, 1e-3);
+    NEAR(pb.wheel_picture, 0.35f, 1e-3);
+    CHECK(pb.hands_behind_m < 0);
+    CHECK(ParsePanelPlace("[overlay]\nx = 0\n", &pb) && pb.wheel_stretch == 1.0f);  // стар файл: изключено
     CHECK(ParsePanelPlace("[overlay]\ntimeout = 3\n", &pb) && pb.timeout_s == 0);  // под 5 s = Off
     CHECK(ParsePanelPlace("[overlay]\ndistance = 9\nnew_key = 1\n", &pb));  // стеснено; непознат ключ: пропуснат
     NEAR(pb.distance_m, kMaxPanelDistM, 0);
@@ -1246,6 +1322,223 @@ int main(int argc, char** argv) {
     CHECK(!ConvertLegacy("garbage\n", &ini) && !ConvertLegacy("pracing-layer 2\nmsaa 1\n", &ini) &&
           !ConvertLegacy("", &ini) && !ConvertLegacy("pracing-seat 1\n1 2 3\n", &ini));
     CHECK(!ConvertLegacy("[layer]\nmsaa = 1\n", &ini));  // вече .ini
+  }
+
+  // Ръкавици (glove_hold.h): волан на (0, 1, -0.5), наклонен и завъртян, рим 0.15 м; 72 кадъра/с
+  {
+    WheelPlacement w;
+    w.p = {0, 1, -0.5f};
+    w.yaw_deg = 10, w.pitch_deg = -20;
+    const double dt = 1.0 / 72;
+    double now = 100;
+    GloveHold g;
+    JointSample j[kHandJoints];
+    // Ръка с длан в точката local на волана, завъртян на deg (т.е. ръката го държи)
+    auto glove_hand = [&](Vec3 local, float deg) {
+      Pose p = ToPose(w, deg);
+      MakeTestHand({0, 0, 0}, false, j);
+      for (JointSample& s : j) s.p = Add(Rotate(p.q, Add(s.p, local)), p.p);
+    };
+    auto lost = [&]() {
+      for (JointSample& s : j) s = JointSample{};
+    };
+    auto step = [&](float deg, bool fresh = true) {
+      now += dt;
+      return g.Update(now, ToPose(w, deg), deg, fresh, 0.15f, j);
+    };
+    const Vec3 grip{-0.15f, 0, 0};
+    auto drive = [&](Vec3 local, int frames, float from = 0, float to = 0) {
+      for (int i = 0; i < frames; ++i) {
+        const float deg = from + (to - from) * i / frames;
+        glove_hand(local, deg);
+        CHECK(!step(deg));  // виждана ръка никога не се заменя
+      }
+    };
+    auto palm_error = [&](Vec3 local, float deg) {
+      Pose p = ToPose(w, deg);
+      Vec3 d = Sub(j[kPalm].p, Add(Rotate(p.q, local), p.p));
+      return std::sqrt(d.x * d.x + d.y * d.y + d.z * d.z);
+    };
+
+    // Държи волана и докато завива (рамката е на въртящия се волан) -> хватка; изгубена: остава и завива с него
+    drive(grip, 40, 0, 60);
+    CHECK(g.HasGrip() && !g.Holding());
+    lost();
+    CHECK(step(60) && g.Holding() && palm_error(grip, 60) < 0.002f && j[kThumbTip].valid && j[kThumbTip].radius > 0);
+    for (int i = 0; i < 72 * 20; ++i) {  // 20 s без проследяване, воланът се върти
+      lost();
+      CHECK(step(-90.0f * i / 1440));
+    }
+    CHECK(palm_error(grip, -90.0f * 1439 / 1440) < 0.002f);
+    // Моделът е преместен (Recenter, overlay-ът): хватката отива с него
+    w.p.x += 0.1f;
+    lost();
+    CHECK(step(-90) && palm_error(grip, -90) < 0.002f);
+    w.p.x -= 0.1f;
+
+    // Голямо завъртане (изгубена при ~59°, граница +200): ръцете се прехвърлят; при връщане пак е там
+    lost();
+    CHECK(step(250));
+    lost();
+    CHECK(!step(270) && !j[kPalm].valid);
+    lost();
+    CHECK(step(100) && palm_error(grip, 100) < 0.002f);
+
+    // Къс грешен проблясък (3 кадъра другаде) не разваля хватката, но показва каквото казват очилата
+    drive({-0.5f, 0.2f, 0}, 3);
+    lost();
+    CHECK(step(0) && palm_error(grip, 0) < 0.002f);
+    // Проследена на волана, но само с един изгубен пръст: той идва от хватката
+    glove_hand(grip, 0);
+    const Vec3 tip = j[kThumbTip].p;
+    j[kThumbTip] = JointSample{};
+    CHECK(!step(0) && j[kThumbTip].valid && std::fabs(j[kThumbTip].p.x - tip.x) < 0.002f);
+
+    // Точно преди загубата очилата я пращат 6 см накриво за 5 кадъра: рисува се истинската хватка, не кривата
+    drive(grip, 40);
+    drive({-0.15f, 0.06f, 0}, 5);
+    lost();
+    CHECK(step(0) && palm_error(grip, 0) < 0.002f);
+
+    // Пусната: проследена другаде над release_s -> загубена там не се връща на волана
+    drive({-0.4f, -0.3f, 0.2f}, 20);
+    lost();
+    CHECK(!g.HasGrip() && !step(0) && !j[kPalm].valid);
+
+    // Не е хватка: извън рима (на скутa), върху главината, минаваща покрай рима, без ъгъл от Studio, без пръст
+    auto no_grip = [&](auto&& f) {
+      g.Reset();
+      f();
+      const bool learned = g.HasGrip();
+      lost();
+      return !learned && !step(0);
+    };
+    CHECK(no_grip([&] { drive({-0.3f, -0.3f, 0.2f}, 60); }));
+    CHECK(no_grip([&] { drive({0, 0.02f, 0}, 60); }));
+    CHECK(no_grip([&] { drive({-0.15f, 0, 0.2f}, 60); }));
+    CHECK(no_grip([&] {
+      for (int i = 0; i < 60; ++i) {  // обикаля рима с ~0.6 м/с, воланът стои
+        const float a = 4.0f * i / 72;
+        drive({-0.15f * std::cos(a), 0.15f * std::sin(a), 0}, 1);
+      }
+    }));
+    CHECK(no_grip([&] {
+      for (int i = 0; i < 60; ++i) glove_hand(grip, 0), step(0, false);
+    }));
+    CHECK(no_grip([&] {
+      for (int i = 0; i < 60; ++i) glove_hand(grip, 0), j[kThumbTip].valid = false, step(0);
+    }));
+    CHECK(no_grip([&] { drive(grip, 10); }));  // 0.14 s: още не се знае, че държи
+
+    // Свалени очила (2 s без кадри): старата хватка не важи
+    drive(grip, 40);
+    now += 2;
+    lost();
+    CHECK(!step(0));
+  }
+
+  // 30.12: целите ръце (arms.h)
+  {
+    using hand_detail::Length;
+    double now = 50;
+    ArmHold hold;
+    ArmShape shape;
+    const Vec3 wrist{-0.2f, 1.0f, -0.4f}, fore{-0.05f, -0.2f, 0.15f}, upper{0.02f, 0.2f, 0.2f};  // 25 и 28 см
+    const Vec3 shift{0.3f, -1.1f, 0.2f};  // тялото в друго пространство (LOCAL): важи само спрямо китката му
+    auto body = [&](Vec3 at) {
+      ArmPoints p;
+      p.wrist = Add(at, shift), p.elbow = Add(p.wrist, fore), p.shoulder = Add(p.elbow, upper);
+      p.wrist_ok = p.elbow_ok = p.shoulder_ok = true;
+      return p;
+    };
+    auto dist = [](Vec3 a, Vec3 b) { return hand_detail::Length(Sub(a, b)); };
+    auto step = [&](const ArmPoints& p, bool seen, Vec3 at) {
+      now += 1.0 / 90;
+      return hold.Update(now, p, seen, at, &shape);
+    };
+    const Vec3 elbow = Add(wrist, fore), shoulder = Add(elbow, upper);
+    CHECK(!step(ArmPoints{}, true, wrist) && !step(ArmPoints{}, false, wrist));  // няма тяло: само ръката
+    CHECK(step(body(wrist), true, wrist) && hold.Live() && shape.has_shoulder);
+    CHECK(dist(shape.elbow, elbow) < 1e-4f && dist(shape.shoulder, shoulder) < 1e-4f);
+    NEAR(hold.ForearmM(), Length(fore), 1e-4);
+
+    // Изгубена ръка, която се държи за волана, а той я мести: тялото праща лакътя на 54 см, важи последният добър
+    ArmPoints lost = body(wrist);
+    lost.elbow = Add(lost.wrist, {0, -0.5f, 0.2f});
+    const Vec3 moved = Add(wrist, {0.1f, 0.05f, 0});
+    bool all = true;
+    for (int i = 0; i < 90 * 5; ++i) all &= step(lost, false, moved) && !hold.Live();
+    CHECK(all && dist(shape.shoulder, shoulder) < 1e-4f);
+    NEAR(dist(shape.elbow, moved), Length(fore), 1e-4);  // толкова дълга, колкото беше, и сочи към стария лакът
+    NEAR(dist(shape.elbow, elbow), std::fabs(dist(moved, elbow) - Length(fore)), 1e-4);
+
+    // Ръката пак се вижда, а лакътят още е грешен: стои 0.5 s, после остава само ръката; добър лакът: веднага
+    int shown = 0;
+    for (int i = 0; i < 90; ++i) shown += step(lost, true, moved);
+    CHECK(shown >= 44 && shown <= 46);
+    CHECK(!step(lost, false, moved));
+    CHECK(step(body(moved), true, moved) && hold.Live());
+
+    // Рамо, което не се вижда или е невъзможно далеч: само до лакътя. Невалидна китка или лакът: не се учи
+    ArmPoints p = body(wrist);
+    p.shoulder = Add(p.elbow, {0, 0.6f, 0});
+    CHECK(step(p, true, wrist) && !shape.has_shoulder && hold.UpperM() == 0);
+    p = body(wrist), p.shoulder_ok = false;
+    CHECK(step(p, true, wrist) && !shape.has_shoulder);
+    p = body(wrist), p.elbow_ok = false;
+    CHECK(step(p, true, wrist) && !hold.Live());
+    p = body(wrist), p.wrist_ok = false;
+    CHECK(step(p, true, wrist) && !hold.Live());
+    now += 2;  // свалени очила, скрити ръце: старият лакът не важи
+    CHECK(!step(lost, false, wrist));
+
+    // Мешът: китката е по-широка, отколкото дебела, и лежи в равнината на дланта (тук XY); лакътят е кръгъл
+    JointSample spread[kHandJoints];
+    MakeTestHand({0, 1, 0}, true, spread);  // китката е на (0, 0.955, 0)
+    HandStyle thick;
+    thick.arm_margin_m = 0;
+    ArmShape arm;
+    arm.elbow = {0, 0.705f, 0};
+    std::vector<Vec3> tris, normals;
+    auto build = [&]() {
+      tris.clear(), normals.clear();
+      const size_t n = AppendArm(tris, spread, arm, thick, &normals);
+      CHECK(tris.size() == 3 * n && normals.size() == tris.size());
+      for (const Vec3& v : normals) all &= std::fabs(Length(v) - 1) < 1e-3f;
+      return n;
+    };
+    auto half = [&](float y, bool depth) {
+      float m = 0;
+      for (const Vec3& v : tris)
+        if (std::fabs(v.y - y) < 0.002f) m = (std::max)(m, std::fabs(depth ? v.z : v.x));
+      return m;
+    };
+    const size_t to_elbow = build();
+    CHECK(to_elbow > 0 && all);
+    NEAR(half(0.955f, false), 0.030f, 0.0005);
+    NEAR(half(0.955f, true), 0.021f, 0.0005);
+    NEAR(half(0.705f, false), 0.045f, 0.0005);
+    NEAR(half(0.705f, true), 0.045f, 0.0005);
+    float low = 9, high = -9;
+    for (const Vec3& v : tris) low = (std::min)(low, v.y), high = (std::max)(high, v.y);
+    NEAR(low, 0.705f - 0.045f, 0.001);
+    NEAR(high, 0.955f, 0.001);  // към дланта не стърчи нищо
+    thick.arm_margin_m = 0.01f;
+    build();
+    NEAR(half(0.955f, false), 0.040f, 0.0005);
+    thick.arm_margin_m = kMinArmMarginM;
+    build();
+    NEAR(half(0.955f, true), arm_detail::kMinArmM, 0.0005);  // не изчезва
+    arm.shoulder = {0.2f, 0.9f, 0.1f}, arm.has_shoulder = true;
+    thick.arm_margin_m = 0;
+    CHECK(build() > to_elbow && all);
+    float right = 0;
+    for (const Vec3& v : tris) right = (std::max)(right, v.x);
+    NEAR(right, 0.2f + 0.055f, 0.001);
+    arm.elbow = spread[kWrist].p;  // няма посока
+    CHECK(build() == 0);
+    arm.elbow = {0, 0.705f, 0}, spread[kWrist].valid = false;
+    CHECK(build() == 0);
   }
 
   {  // 26.12: скоростният лост (shifter.h)
@@ -1826,6 +2119,33 @@ int main(int argc, char** argv) {
     CHECK(SeatForSave(seat, true, near_seat).p.x == seat.p.x);
     CHECK(std::fabs(SeatForSave(seat, true, far_seat).p.x - far_seat.p.x) < 1e-6f);
     CHECK(std::fabs(SeatForSave(seat, false, near_seat).p.x - near_seat.p.x) < 1e-6f);
+  }
+
+  // 31.12: рисуваният волан (wheel_picture.h)
+  {
+    CHECK(Crc32("123456789") == 0xCBF43926u && PictureFile(0xABu) == "wheel_color\\000000ab.bin");
+    // два триъгълника под прав ъгъл с общ ръб: остър ръб, нормалите не се смесват
+    std::vector<PictureVertex> v = PlainPicture({{0, 0, 0}, {1, 0, 0}, {0, 1, 0}, {0, 0, 0}, {0, 0, -1}, {1, 0, 0}});
+    CHECK(v[0].n[2] == 127 && v[0].n[1] == 0 && v[3].n[1] == -127 && v[3].n[2] == 0);
+    // почти в една равнина: общият ръб е гладък, свободният връх не
+    v = PlainPicture({{0, 0, 0}, {1, 0, 0}, {0, 1, 0}, {0, 0, 0}, {0, -1, -0.3f}, {1, 0, 0}});
+    CHECK(v[0].n[1] < 0 && v[0].n[1] == v[3].n[1] && v[2].n[1] == 0 && v[2].n[2] == 127);
+    std::string file(kPictureMagic, 8);
+    const uint32_t n = 3;
+    file.append(reinterpret_cast<const char*>(&n), 4);
+    for (int i = 0; i < 3; ++i) {
+      const float p[3] = {i == 1 ? 0.1f : 0, i == 2 ? 0.1f : 0, 0};
+      file.append(reinterpret_cast<const char*>(p), 12).append("\x0A\x14\x1E\x28", 4);
+    }
+    CHECK(ParsePicture(file, &v) && v.size() == 3 && v[1].rgba[2] == 30 && v[1].rgba[3] == 40 && v[1].n[2] == 127);
+    CHECK(!ParsePicture(file.substr(0, file.size() - 1), &v) && !ParsePicture("", &v) && !ParsePicture(file + "x", &v));
+    NEAR(PictureRadius(0.2f, 0.165f), 0.132f, 1e-6);
+    CHECK(PictureRadius(1, 0.165f) == 0);
+    // ръката с 15 мм толеранс: на 0.60 м се мери като на 0.585, а мястото в картината е същото
+    const Mat4 vp = ProjectionD3D({-0.7f, 0.7f, 0.7f, -0.7f}, 0.05f, 100.0f);
+    const Vec4 near_z = Transform(vp, {0.1f, 0, -0.585f}), moved = Transform(NearerDepth(vp, 0.05f, 100.0f, 0.015f, 0.6f), {0.1f, 0, -0.6f});
+    NEAR(near_z.z / near_z.w, moved.z / moved.w, 1e-5);
+    CHECK(moved.w == 0.6f && moved.x == Transform(vp, {0.1f, 0, -0.6f}).x);
   }
 
   // 21.12: видео паметта (vram.h): размер на текстура и редът, който Studio чете (sysinfo.py, _VRAM)

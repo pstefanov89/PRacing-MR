@@ -214,7 +214,43 @@ class Library:
         except (ValueError, RecursionError):
             raise LibraryError("the model list is damaged") from None
         _write(self.cache / "index.json", data)
+        try:
+            self.match(found)
+        except OSError:
+            pass                # само не знаем кои мои са споделени
         return found
+
+    # --- 30.12 (потребителят): „ако ги имаш локално да не ти ги показва два пъти“: моят модел, който е и споделен ---
+    def sent(self) -> dict[str, str]:
+        """SHA-256 на мой файл -> SHA-256 на споделения от него wheel.obj.gz (като в index.json)."""
+        try:
+            d = json.loads((self.root / "shared.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError, RecursionError):
+            return {}
+        return {k: v for k, v in d.items() if isinstance(v, str)} if isinstance(d, dict) else {}
+
+    def mark_sent(self, sha: str, gz_sha: str) -> None:
+        if sha:
+            _write(self.root / "shared.json", json.dumps({**self.sent(), sha: gz_sha}, indent=2).encode("utf-8"))
+
+    def match(self, online: list[Entry]) -> None:
+        """Във фоновата нишка (около секунда за голям модел, веднъж за файл): моите с размера и триъгълниците на
+        споделен се сравняват по съдържание. Така се познават и споделените преди shared.json или от друг компютър."""
+        for e in [*(x[0] for x in list(self.own.values())), *self.stored().values()]:
+            if e.mine and any(o.triangles == e.triangles and abs(o.size_mm - e.size_mm) <= 0.1 for o in online):
+                sha = sha_of(self.obj(e.id))
+                if sha and sha not in self.sent():
+                    try:
+                        self.mark_sent(sha, hashlib.sha256(share_gz(wheel_mesh.read_obj(self.obj(e.id)))).hexdigest())
+                    except (ValueError, IndexError):
+                        continue
+
+    def twins(self, local: dict[str, Entry], online: dict[str, Entry]) -> dict[str, str]:
+        """id на мой модел -> id на същия в списъка на споделените."""
+        sent = self.sent()
+        shared = {e.obj_sha256: e.id for e in online.values()}
+        found = {e.id: shared.get(sent.get(self._label_key(e), "")) for e in local.values() if e.mine} if sent else {}
+        return {mine: other for mine, other in found.items() if other}
 
     def add_own(self, mid: str, obj_path: Path, name: str, render=None) -> bool:
         """27.12 (потребителят: „имам модели при мен, но не се появяват“): файл извън библиотеката, който и той е мой
@@ -452,6 +488,12 @@ def size_of(mesh: wheel_mesh.Mesh, kind: Kind) -> float:
 
 # --- споделяне ---
 
+def share_gz(mesh: wheel_mesh.Mesh) -> bytes:
+    v = "\n".join(f"v {x:.5f} {y:.5f} {z:.5f}" for x, y, z in mesh.vertices)      # 0.01 мм
+    f = "\n".join(f"f {a + 1} {b + 1} {c + 1}" for a, b, c in mesh.faces)
+    return gzip.compress(f"# PRacing MR wheel mesh (meters)\n{v}\n{f}\n".encode("ascii"), 9, mtime=0)
+
+
 def share_payload(obj_path: Path, photo: bytes, version: str, brand: str, model: str, description: str = "",
                   author: str = "", email: str = "", kind: Kind = WHEEL) -> dict:
     """Точно това, което се праща. Без номера на инсталацията: репото е публично. Мейлът (по желание) остава в
@@ -468,9 +510,7 @@ def share_payload(obj_path: Path, photo: bytes, version: str, brand: str, model:
         mesh = check_obj(Path(obj_path).read_bytes())
     except OSError:
         raise LibraryError("there is no model in the game yet") from None
-    v = "\n".join(f"v {x:.5f} {y:.5f} {z:.5f}" for x, y, z in mesh.vertices)      # 0.01 мм
-    f = "\n".join(f"f {a + 1} {b + 1} {c + 1}" for a, b, c in mesh.faces)
-    gz = gzip.compress(f"# PRacing MR wheel mesh (meters)\n{v}\n{f}\n".encode("ascii"), 9, mtime=0)
+    gz = share_gz(mesh)
     if len(gz) > MAX_GZ:
         raise LibraryError("the model is too detailed to share")
     return {"version": version, "brand": brand, "model": model,

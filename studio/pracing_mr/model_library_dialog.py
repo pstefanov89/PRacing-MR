@@ -1,6 +1,8 @@
 """22.12: прозорците на библиотеката с модели (model_library.py): списък със снимки, сваляне и зареждане; споделяне."""
 from __future__ import annotations
 
+import base64
+import hashlib
 import threading
 
 from PySide6.QtCore import QBuffer, QByteArray, QIODevice, QPoint, QSize, Qt, QTimer, Signal
@@ -132,6 +134,7 @@ class LibraryDialog(QDialog):
         self.online: dict[str, ml.Entry] = {}
         self.local: dict[str, ml.Entry] = {}
         self.entries: dict[str, ml.Entry] = {}
+        self.twins: dict[str, str] = {}     # мой модел -> същият при споделените (показва се само моят)
         self._asked: set[str] = set()       # снимки, които вече са искани
         self._busy = ""                     # id, който се сваля
         self._syncing = 0                   # номерът на синхронизирането, което върви (0 = няма)
@@ -246,14 +249,18 @@ class LibraryDialog(QDialog):
             return
         self._asked.clear()
         self.reload(found)
-        self.status.setText(f"{len(found)} shared model{'' if len(found) == 1 else 's'}." if found
+        updates = sum(map(self.outdated, self.local))
+        self.status.setText(f"{len(found)} shared model{'' if len(found) == 1 else 's'}." +
+                            (f" {updates} of yours {'has' if updates == 1 else 'have'} an update." if updates else "") if found
                             else "Nobody has shared a model yet. Yours can be the first: Share...")
 
     def reload(self, online=None) -> None:
         if online is not None:
             self.online = {e.id: e for e in online}
         self.local = self.lib.installed()
-        self.entries = {**self.local, **self.online}
+        self.twins = self.lib.twins(self.local, self.online)
+        hidden = set(self.twins.values()) - set(self.local)
+        self.entries = {**self.local, **{k: e for k, e in self.online.items() if k not in hidden}}
         was = self.brand.currentText()
         self.brand.blockSignals(True)
         self.brand.clear()
@@ -269,7 +276,10 @@ class LibraryDialog(QDialog):
 
     def state(self, mid: str) -> str:
         if self.outdated(mid):
-            return "New version: download again"
+            return "Update available"
+        return self._place(mid) + (", shared" if mid in self.twins else "")
+
+    def _place(self, mid: str) -> str:
         if mid == self.current:
             return "In the game"
         if self.lib.is_preview(mid):
@@ -393,11 +403,12 @@ class LibraryDialog(QDialog):
         note = self.note(e.id)
         self.description.setText("\n\n".join(x for x in (e.description, f"Your note: {note}" if note else "") if x))
         local = e.id in self.local and not self.outdated(e.id)
-        self.main_button.setText("Downloading..." if self._busy == e.id else "Download" if not local
+        self.main_button.setText("Downloading..." if self._busy == e.id else "Update" if self.outdated(e.id)
+                                 else "Download" if not local
                                  else "Loaded" if e.id == self.shown else "Load")
         # 27.12 (потребителят): зареденият не се зарежда пак, освен ако по него има промяна
         self.main_button.setEnabled(not self._busy and not (local and e.id == self.shown))
-        self.share_button.setVisible(e.mine)           # само моите: чуждите вече са споделени
+        self.share_button.setVisible(e.mine and e.id not in self.twins)      # само моите, които още не са споделени
         self.export_button.setVisible(e.id in self.local)
         self.edit_button.setVisible(e.id in self.local and not e.ready)
         self.remove_button.setVisible(e.id in self.local and not e.ready)
@@ -574,6 +585,7 @@ class EditDialog(QDialog):
 
 class ShareDialog(QDialog):
     """Марка, модел, описание, снимка -> сайтът -> преглед -> всички го виждат."""
+    sent = Signal(str)       # SHA-256 на пратения wheel.obj.gz: по него моят модел се познава в списъка (Library.twins)
 
     def __init__(self, parent, obj_path, version: str, send=ml.share, name: str = "",
                  known: dict | None = None, kind: ml.Kind = ml.WHEEL):
@@ -680,6 +692,7 @@ class ShareDialog(QDialog):
             self.status.setText(str(e)[:1].upper() + str(e)[1:] + ".")
             return
         self._sending = True
+        self._sha = hashlib.sha256(base64.b64decode(body["obj_gz"])).hexdigest()
         self.which.setEnabled(False)
         self.refresh()
         self.status.setText("Sending...")
@@ -702,6 +715,7 @@ class ShareDialog(QDialog):
             self.which.setEnabled(True)
             self.refresh()
             return
+        self.sent.emit(self._sha)
         self.status.setText(f"Sent, thank you! After a check it appears in {self.kind.title} for everyone.")
         self.send_button.hide()
         self.cancel_button.setText("Close")

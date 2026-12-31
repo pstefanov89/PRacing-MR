@@ -3,6 +3,7 @@
 PRACING_TRACE=<файл>: записва всяка стъпка на зареждането (диагностика, ако exe-то пада при старт без грешка)
 и после внася малък модел във всеки формат (дали компилираното trimesh ги чете)."""
 import os
+import sys
 
 
 def _trace_imports(path):
@@ -32,6 +33,9 @@ def _trace_imports(path):
 
 
 if __name__ == "__main__":
+    if sys.argv[1:2] == ["--controllers"]:     # помощният процес за волана и бутоните, без прозорец (joy_process)
+        from pracing_mr import joy_process
+        raise SystemExit(joy_process.main(sys.argv[2:]))
     if os.environ.get("PRACING_TRACE"):
         _trace_imports(os.environ["PRACING_TRACE"])
     from pracing_mr.gui import main

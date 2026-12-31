@@ -14,6 +14,36 @@ ROOT = Path(__file__).resolve().parents[2]
 GOLDEN = ROOT / "tests_golden" / "bindings.ini"
 
 
+def test_right_ctrl_is_taken_too(monkeypatch):
+    # 31.12 (потребителят): десен Ctrl + F9 се записваше само като F9
+    import os
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from PySide6.QtCore import QEvent, Qt
+    from PySide6.QtGui import QKeyEvent
+    from PySide6.QtWidgets import QApplication
+    from pracing_mr import bindings_tab
+    QApplication.instance() or QApplication([])
+
+    def press(d, key, down=True):
+        ev = QKeyEvent(QEvent.KeyPress if down else QEvent.KeyRelease, key, Qt.NoModifier)     # Qt не казва за Ctrl
+        (d.keyPressEvent if down else d.keyReleaseEvent)(ev)
+    held = []
+    monkeypatch.setattr(bindings_tab, "ctrl_down", lambda: bool(held))
+    d = bindings_tab.KeyCaptureDialog(None, "x")
+    press(d, Qt.Key_Control)
+    press(d, Qt.Key_F9)
+    assert d.combo == "ctrl+F9"
+    d = bindings_tab.KeyCaptureDialog(None, "x")
+    press(d, Qt.Key_Control)
+    press(d, Qt.Key_Control, down=False)
+    press(d, Qt.Key_F9)
+    assert d.combo == "F9"
+    held.append(1)                      # Qt не е пратил и самия Ctrl, но Windows казва, че е натиснат
+    d = bindings_tab.KeyCaptureDialog(None, "x")
+    press(d, Qt.Key_F9)
+    assert d.combo == "ctrl+F9"
+
+
 def test_golden_roundtrip():
     text = GOLDEN.read_bytes().decode("ascii")
     keys = bindings.parse_bindings(text)

@@ -27,10 +27,23 @@ Download and news: **[pracinglab.com/en/pracing-mr](https://pracinglab.com/en/pr
   (the notes stay on your PC). **Share...** offers the chosen one to everyone.
 - **Your hands:** from the headset's hand tracking, either the real hands from the cameras or a Quest-style
   silhouette; margin and finger length can be tuned in the overlay.
+- **Gloves (experimental):** the headset often loses a hand in a glove. Turn on **Keep lost hands on the wheel** (Studio →
+  Hands, or the overlay's Hands tab): a hand that was holding the wheel stays visible there and turns with it until the
+  headset sees it again. Real hands only, and the wheel model must sit on the real wheel. Off by default.
+- **Arms (experimental):** see your whole arms up to the shoulders, not only the hands. Turn on **Show my arms** (Studio →
+  Hands, or the overlay's Hands tab) and restart the game. It uses the headset's body tracking, which Virtual Desktop sends
+  with the hands. Off by default.
 - **In-game overlay (Ctrl+F12):** move, tilt, turn and resize the wheel model while you sit in the car and look at
   the real wheel. Save a position and load it again later, or start over in front of you. The panel is
   semi-transparent, can be moved, and closes by itself when you stop pressing keys. Tab **View** sets the cropped
   field of view with a live preview and the resolution the game will render; it is saved for the next game start.
+  If the real wheel slides out of the cut-out when you move your head, try **Follow the cameras** (experimental, tab
+  Wheel, off by default): the headset's cameras show the wheel a little bigger than it is.
+- **Drawn wheel instead of the cameras** (experimental, Studio → Wheel or overlay → Wheel): from 0 % (only the cameras) to all of it. The
+  drawn part grows from the rim inwards, so at about 20 % the rim is drawn and the buttons are still your real ones.
+  Import a model file that has colours (GLB, or OBJ/PLY with colours) to see them; other models are drawn plain. A hand
+  behind the drawn wheel is hidden (**Hide hands behind it**). The preview in Studio shows the same: colours where the
+  wheel is drawn, pink where the cameras show the real one.
 - **Recenter:** if the wheel is off, sit, press Recenter, and it comes back to where you saved it. You can put
   it on the same wheel button you use to recenter the game. When Virtual Desktop resets the view (holding the Meta
   button, or headset off and on), the wheel stays on the real one in your room. Or let the headset's reset recenter
@@ -70,7 +83,8 @@ Coming next: keyboard and mouse that show up when your hand comes near.
    base.
 4. **Cockpit view → Wheel → Model:** choose your wheel's 3D file, check its outer diameter and the preview.
    Then press **Save to game**. No file? Look in **Wheel models...** for your wheel: **Download**, **Load**, **Save to
-   game**. Each wheel remembers its settings, on your PC only. Not there either? See
+   game**. Each wheel remembers its settings, on your PC only. When a downloaded
+   model has a newer version, the list says **Update available**. Not there either? See
    [below](#no-model-of-your-wheel).
 5. In **Virtual Desktop**:
    - turn on passthrough with the **chroma key** colour R 128, G 0, B 128;
@@ -105,7 +119,7 @@ Studio must be running while you drive: it sends the wheel angle to the game.
 | Ctrl+Alt+C | Compare the seat in the game with your real one (on / off) |
 | Ctrl+Alt+P | Pause the whole layer (the game exactly as without PRacing MR, to compare) |
 
-The hands' look, margin and finger length are in the overlay (tab **Hands**). The keys can be changed, or put on
+The hands' look, margin, finger length and the glove and arm options are in the overlay (tab **Hands**). The keys can be changed, or put on
 wheel buttons, in Studio under **Controls** (the overlay's arrows and Ctrl+Enter are fixed).
 
 ## Updates

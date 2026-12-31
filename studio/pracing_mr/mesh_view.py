@@ -247,6 +247,15 @@ class MeshViewPanel(QWidget):
         self.view.busy = text
         self.view.update()
 
+    def set_picture(self, colours) -> None:
+        """Цветният модел (wheel_color.for_model) за рисувания волан; без OpenGL прегледът остава в цвета на пастру."""
+        if hasattr(self.view, "set_picture"):
+            self.view.set_picture(*(colours or (None, None)))
+
+    def set_amount(self, amount: float) -> None:
+        if hasattr(self.view, "set_amount"):
+            self.view.set_amount(amount)
+
     def set_ghost(self, mesh) -> None:
         self.view.set_ghost(mesh)
         self.ghost_check.setVisible(mesh is not None and hasattr(self.view, "ghost_data"))

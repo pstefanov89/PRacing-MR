@@ -48,6 +48,8 @@
 #include "pracing/fov_border.h"
 #include "pracing/fov_crop.h"
 #include "pracing/gaze.h"
+#include "pracing/arms.h"
+#include "pracing/glove_hold.h"
 #include "pracing/hand_mesh.h"
 #include "pracing/helmet.h"
 #include "pracing/layer_quality.h"
@@ -60,6 +62,7 @@
 #include "vram_watch.h"
 #include "pracing/space_watch.h"
 #include "pracing/wheel_angle.h"
+#include "pracing/wheel_picture.h"
 #include "pracing/wheel_pose.h"
 #include "pracing/xr_math.h"
 #include "renderer_d3d11.h"
@@ -87,6 +90,9 @@ std::atomic<uint64_t> g_space_events{0};  // събития за смяна на
 FovCrop g_crop;  // намалено поле на играта (fov_crop.h), от fov.ini при старта
 DisplayFov g_display;  // полето на очите от предишното пускане (display_fov.ini), за резолюцията при прозорец
 bool g_hand_ext = false;  // XR_EXT_hand_tracking е включено в инстанцията (от нас или от приложението)
+bool g_body_ext = false;  // XR_FB_body_tracking: само ако целите ръце са били включени при старта (arms.h)
+enum ArmsState { kArmsReady = 0, kArmsNeedRestart = 1, kArmsMissing = 2 };
+int g_arms_state = kArmsNeedRestart;  // за overlay-а (OverlayTarget::arms_state)
 
 struct NextFns {
   PFN_xrDestroyInstance DestroyInstance;
@@ -111,6 +117,10 @@ struct NextFns {
   PFN_xrCreateHandTrackerEXT CreateHandTrackerEXT;
   PFN_xrDestroyHandTrackerEXT DestroyHandTrackerEXT;
   PFN_xrLocateHandJointsEXT LocateHandJointsEXT;
+  // по избор (XR_FB_body_tracking)
+  PFN_xrCreateBodyTrackerFB CreateBodyTrackerFB;
+  PFN_xrDestroyBodyTrackerFB DestroyBodyTrackerFB;
+  PFN_xrLocateBodyJointsFB LocateBodyJointsFB;
   // Производителност (perf.h); по желание
   PFN_xrGetInstanceProperties GetInstanceProperties;
   PFN_xrWaitFrame WaitFrame;
@@ -163,6 +173,12 @@ bool LoadAllNext() {
                  LoadNext("xrDestroyHandTrackerEXT", &g_next.DestroyHandTrackerEXT) &&
                  LoadNext("xrLocateHandJointsEXT", &g_next.LocateHandJointsEXT);
     if (!hands) g_hand_ext = false;
+  }
+  if (ok && g_body_ext) {
+    bool body = LoadNext("xrCreateBodyTrackerFB", &g_next.CreateBodyTrackerFB) &&
+                LoadNext("xrDestroyBodyTrackerFB", &g_next.DestroyBodyTrackerFB) &&
+                LoadNext("xrLocateBodyJointsFB", &g_next.LocateBodyJointsFB);
+    if (!body) g_body_ext = false, g_arms_state = kArmsMissing;
   }
   // за погледа: без тях погледът просто не се емулира (тихо: не всеки runtime ги дава през слоя)
   auto opt = [](const char* name, auto* fn) {
@@ -261,6 +277,8 @@ struct Session {
   RecenterFollow recenter;        // воланът остава на мястото си в стаята при нулиране (FollowSpaceShift)
   uint64_t space_events_seen = 0;
   float turn_zero = 0;             // 29.12: посоката на седалката за Turn в overlay-а (не се мени, докато се нагласява)
+  double recenter_done = -1;       // след Recenter: главата в лога още три пъти (играта може да я взема по-късно)
+  int recenter_notes = 0;
   bool adjust_seat = false;        // воланът е местен от overlay-а: седалката да е откъдето е нагласен
   ResetSteps reset_steps;
   CtrlLatch ctrl;
@@ -270,6 +288,7 @@ struct Session {
   FovState fov_state{};           // последното записано във fov_state.ini
   bool fov_state_written = false;
   uint32_t display_w = 0, display_h = 0;  // препоръчаната (пълна) резолюция на око от runtime-а
+  bool buttons_live = false;  // имаше ли пресни данни от Studio в предишния кадър
   bool act_prev[kActionCount] = {};
   bool paused = false;  // Ctrl+Alt+P: слоят не пипа нищо (за сравнение „с/без PRacing“ на живо)
   // Цена на нашия слой (CPU време в xrEndFrame; GPU се мери в рендера), за реда в лога
@@ -279,6 +298,7 @@ struct Session {
   double angle_age_sum_ms = 0, angle_age_max_ms = 0;
   int angle_age_n = 0;
   float wheel_radius = 0.2f;  // от модела (LoadGeometry)
+  float rim_radius = 0.2f;    // само в равнината на волана (без дълбочината): къде е римът
   // 26.12: скоростният лост (shifter.h)
   ShifterSettings shifter;
   bool shifter_visible = true;  // Ctrl+Alt+G / overlay; иначе решава превключвателят в Studio
@@ -321,6 +341,8 @@ struct Session {
   WheelAngle angle;
   // Следене на файловете
   ULONGLONG watch_next = 0;
+  uint64_t panel_stamp = 0;
+  float picture_radius = 0;       // венецът на рисувания волан (31.12)
   uint64_t obj_stamp = 0, pose_stamp = 0, hands_stamp = 0;
   // Ръце
   XrHandTrackerEXT hand_trackers[2] = {XR_NULL_HANDLE, XR_NULL_HANDLE};  // лява, дясна
@@ -336,6 +358,18 @@ struct Session {
   bool hands_visible = true;
   HandStyle hand_style;
   std::vector<Vec3> hand_tris, hand_normals;
+  // Ръкавици (glove_hold.h): по една хватка на ръка; за лога: откога се рисува от нея, колко пъти и колко общо
+  GloveHold glove[2];
+  bool glove_on[2] = {false, false};
+  double glove_since[2] = {0, 0}, glove_total_s[2] = {0, 0};
+  int glove_n[2] = {0, 0};
+  // Целите ръце (arms.h); за лога: в колко кадъра с ръка се вижда и лакътят, и какви дължини дава проследяването
+  XrBodyTrackerFB body_tracker = XR_NULL_HANDLE;
+  ArmHold arm[2];
+  struct ArmLog {
+    int hand = 0, drawn = 0, live = 0, upper = 0;
+    float fore_sum = 0, fore_min = 1, fore_max = 0, upper_sum = 0, apart_max = 0;
+  } arm_log[2];
   int gesture_changes[2] = {0, 0};  // ръцете за играта: колко пъти е сменяно (за лога)
   // 24.12: панелът с производителността (perf.h): свой малък quad слой, картината се сменя два пъти в секунда
   PerfConfig perf;
@@ -445,8 +479,22 @@ bool LoadGeometry(Session& s) {
   }
   if (tris.empty()) tris = TestShapes();
   // Радиус около оста на волана (локалното начало): покрива модела при всеки ъгъл на завъртане
-  s.wheel_radius = 0;
-  for (const Vec3& v : tris) s.wheel_radius = (std::max)(s.wheel_radius, std::sqrt(v.x * v.x + v.y * v.y + v.z * v.z));
+  s.wheel_radius = s.rim_radius = 0;
+  for (const Vec3& v : tris) {
+    s.wheel_radius = (std::max)(s.wheel_radius, std::sqrt(v.x * v.x + v.y * v.y + v.z * v.z));
+    s.rim_radius = (std::max)(s.rim_radius, std::sqrt(v.x * v.x + v.y * v.y));
+  }
+  // 31.12: рисуваният волан: цветният модел към точно този wheel.obj, иначе самият той в сиво
+  std::vector<PictureVertex> picture;
+  std::string color;
+  const std::string name = PictureFile(Crc32(text));
+  const bool colors = ReadFile(DataPath(name.c_str()), &color) && ParsePicture(color, &picture);
+  if (!colors) picture = PlainPicture(tris);
+  s.picture_radius = 0;
+  for (const PictureVertex& v : picture) s.picture_radius = (std::max)(s.picture_radius, std::sqrt(v.p.x * v.p.x + v.p.y * v.p.y));
+  Log("drawn wheel: %s, %zu triangles", colors ? name.c_str() : color.empty() ? "no colours for this model, plain" : "colour file damaged, plain",
+      picture.size() / 3);
+  s.renderer.SetPictureGeometry(picture);
   return s.renderer.SetGeometry(tris);
 }
 
@@ -586,6 +634,10 @@ bool LocateHead(Session& s, XrTime time, Pose* out) {
 // спрямо нея, на което е бил спрямо старата; новата седалка се запомня. Без стара седалка само се запомня.
 void Recenter(Session& s, const Pose& head, const char* why) {
   SeatFrame now_seat = SeatFromHead(head);
+  // 30.12: воланът отива толкова встрани, колкото главата е встрани от предишната седалка: това казва защо
+  Log("recenter (%s): head (%.3f, %.3f, %.3f), yaw %.1f; seat before (%.3f, %.3f, %.3f), yaw %.1f%s", why, now_seat.p.x,
+      now_seat.p.y, now_seat.p.z, now_seat.yaw_deg, s.seat.p.x, s.seat.p.y, s.seat.p.z, s.seat.yaw_deg,
+      s.seat_valid ? "" : " (none)");
   if (s.seat_valid && s.placed) {
     s.wheel = RecenterPlacement(s.seat, now_seat, s.wheel);
     SavePlacement(s);
@@ -681,14 +733,16 @@ void LoadHandStyle(Session& s) {
   std::string text, path = DataPath("hands.ini");
   s.hands_stamp = FileStamp(path);
   if (ReadFile(path, &text) && ParseHandStyle(text, &s.hand_style))
-    Log("hands: margin %.1f mm, hold %d ms, fingers %+.1f mm", s.hand_style.margin_m * 1000.0f, s.hand_style.hold_ms,
-        s.hand_style.finger_m * 1000.0f);
+    Log("hands: margin %.1f mm, hold %d ms, fingers %+.1f mm, gloves %s", s.hand_style.margin_m * 1000.0f,
+        s.hand_style.hold_ms, s.hand_style.finger_m * 1000.0f, s.hand_style.gloves ? "on" : "off");
+  if (s.hand_style.arms) Log("arms: on, margin %.1f mm", s.hand_style.arm_margin_m * 1000.0f);
   ApplyHandLook(s);
 }
 
 // 15.12: мястото на панела на overlay-а (пише се само от overlay-а)
 void LoadPanelPlace(Session& s) {
   std::string text;
+  s.panel_stamp = FileStamp(DataPath("overlay.ini"));
   if (ReadFile(DataPath("overlay.ini"), &text) && !ParsePanelPlace(text, &s.panel)) Log("overlay.ini unreadable: defaults");
 }
 
@@ -701,6 +755,8 @@ bool ReadSavedPose(WheelPlacement* out) {
 void SavePanelPlace(Session& s) {
   std::ofstream f(DataPath("overlay.ini"), std::ios::binary | std::ios::trunc);
   f << FormatPanelPlace(s.panel);
+  f.close();
+  s.panel_stamp = FileStamp(DataPath("overlay.ini"));
 }
 
 // 24.12: perf.ini: пишат го Studio и overlay-ът
@@ -817,12 +873,39 @@ void WatchFiles(Session& s) {
   if (FileStamp(DataPath("bindings.ini")) != s.bindings_stamp) LoadBindings(s);
   if (FileStamp(DataPath("fov.ini")) != s.fov_stamp) LoadBorderColor(s);
   if (FileStamp(DataPath("perf.ini")) != s.perf_stamp) LoadPerf(s);
+  if (FileStamp(DataPath("overlay.ini")) != s.panel_stamp) {  // 31.12: плъзгачът за рисувания волан в Studio
+    LoadPanelPlace(s);
+    Log("overlay.ini changed: drawn wheel %.2f", s.panel.wheel_picture);
+  }
   if (s.studio_alive && !s.out_of_car && FileStamp(DataPath("helmet.rgba")) != s.helmet_stamp) LoadHelmet(s);
   WatchGaze();
 }
 
 // Проследяване на ръцете: два tracker-а, ако runtime-ът и системата го поддържат.
+// 30.12: целите ръце (arms.h). Без проследяване на тялото остават само китките, както досега.
+void InitArms(Session& s, XrSystemId system) {
+  if (!g_body_ext) return;
+  XrSystemBodyTrackingPropertiesFB bt{XR_TYPE_SYSTEM_BODY_TRACKING_PROPERTIES_FB};
+  XrSystemProperties props{XR_TYPE_SYSTEM_PROPERTIES};
+  props.next = &bt;
+  if (XR_FAILED(g_next.GetSystemProperties(g_instance, system, &props)) || !bt.supportsBodyTracking) {
+    Log("arms: no body tracking from the headset");
+    return;
+  }
+  XrBodyTrackerCreateInfoFB ci{XR_TYPE_BODY_TRACKER_CREATE_INFO_FB};
+  ci.bodyJointSet = XR_BODY_JOINT_SET_DEFAULT_FB;
+  XrResult r = g_next.CreateBodyTrackerFB(s.handle, &ci, &s.body_tracker);
+  if (XR_FAILED(r)) {
+    Log("xrCreateBodyTrackerFB failed (%d): no arms", static_cast<int>(r));
+    s.body_tracker = XR_NULL_HANDLE;
+    return;
+  }
+  g_arms_state = kArmsReady;
+  Log("arms: ready");
+}
+
 void InitHands(Session& s, XrSystemId system) {
+  if (g_body_ext) g_arms_state = kArmsMissing;  // до InitArms
   if (!g_hand_ext) {
     Log("hand tracking: not available in this runtime");
     return;
@@ -845,6 +928,7 @@ void InitHands(Session& s, XrSystemId system) {
     }
   }
   LoadHandStyle(s);
+  InitArms(s, system);
   LoadPanelPlace(s);
   {
     WheelPlacement saved;
@@ -853,10 +937,95 @@ void InitHands(Session& s, XrSystemId system) {
   Log("hand tracking: ready (margin %.1f mm)", s.hand_style.margin_m * 1000.0f);
 }
 
+// Ръкавици: изгубена ръка, която държи волана, се рисува от хватката (и отделните изгубени пръсти). Преди задържането
+// (hold_ms): то я оставя неподвижна, а хватката я върти с волана.
+void HoldGlove(Session& s, int h, double now, JointSample (&joints)[kHandJoints]) {
+  const char* side = h ? "right" : "left";
+  bool on = false;
+  if (s.hand_style.gloves && s.hand_style.mode == kHandPassthrough && s.placed) {
+    const float angle = s.angle.Angle(now);
+    on = s.glove[h].Update(now, ToPose(s.wheel, angle), angle, s.angle.Fresh(now), s.rim_radius * s.wheel.scale, joints);
+  } else {
+    s.glove[h].Reset();
+  }
+  if (on == s.glove_on[h]) return;
+  s.glove_on[h] = on;
+  if (on) {
+    s.glove_since[h] = now;
+    if (++s.glove_n[h] <= 20) Log("gloves: %s hand lost on the wheel, held there (angle %.0f)", side, s.angle.Angle(now));
+  } else {
+    const double t = now - s.glove_since[h];
+    s.glove_total_s[h] += t;
+    if (s.glove_n[h] <= 20) Log("gloves: %s hand let go after %.1f s", side, t);
+  }
+}
+
+// Лакътят, рамото и китката на двете ръце от проследяването на тялото; без него всичко остава невалидно.
+void LocateArms(Session& s, XrTime time, ArmPoints (&arm)[2]) {
+  XrBodyJointsLocateInfoFB li{XR_TYPE_BODY_JOINTS_LOCATE_INFO_FB};
+  li.baseSpace = s.space;
+  li.time = time;
+  XrBodyJointLocationFB locs[XR_BODY_JOINT_COUNT_FB] = {};
+  XrBodyJointLocationsFB out{XR_TYPE_BODY_JOINT_LOCATIONS_FB};
+  out.jointCount = XR_BODY_JOINT_COUNT_FB;
+  out.jointLocations = locs;
+  if (XR_FAILED(g_next.LocateBodyJointsFB(s.body_tracker, &li, &out)) || !out.isActive) return;
+  auto get = [&](int joint, Vec3* p) {
+    // VDXR пише позата само ако и мястото, и посоката са валидни
+    constexpr XrSpaceLocationFlags kBoth = XR_SPACE_LOCATION_POSITION_VALID_BIT | XR_SPACE_LOCATION_ORIENTATION_VALID_BIT;
+    const XrVector3f& v = locs[joint].pose.position;
+    *p = {v.x, v.y, v.z};
+    return (locs[joint].locationFlags & kBoth) == kBoth;
+  };
+  const int wrist[2] = {XR_BODY_JOINT_LEFT_HAND_WRIST_FB, XR_BODY_JOINT_RIGHT_HAND_WRIST_FB};
+  const int elbow[2] = {XR_BODY_JOINT_LEFT_ARM_LOWER_FB, XR_BODY_JOINT_RIGHT_ARM_LOWER_FB};
+  const int shoulder[2] = {XR_BODY_JOINT_LEFT_ARM_UPPER_FB, XR_BODY_JOINT_RIGHT_ARM_UPPER_FB};
+  for (int h = 0; h < 2; ++h) {
+    arm[h].wrist_ok = get(wrist[h], &arm[h].wrist);
+    arm[h].elbow_ok = get(elbow[h], &arm[h].elbow);
+    arm[h].shoulder_ok = get(shoulder[h], &arm[h].shoulder);
+  }
+}
+
+// Ръката от китката нататък, към нарисуваната ръка. seen: очилата виждат китката в този кадър.
+void DrawArm(Session& s, int h, double now, const ArmPoints& body, bool seen, const JointSample (&joints)[kHandJoints]) {
+  Session::ArmLog& l = s.arm_log[h];
+  ++l.hand;
+  ArmShape shape;
+  if (!s.arm[h].Update(now, body, seen, joints[kWrist].p, &shape)) return;
+  AppendArm(s.hand_tris, joints, shape, s.hand_style, &s.hand_normals);
+  ++l.drawn;
+  if (!s.arm[h].Live()) return;
+  const float fore = s.arm[h].ForearmM(), upper = s.arm[h].UpperM();
+  if (++l.live == 1)
+    Log("arms: %s elbow found, %.1f cm from the wrist, shoulder %.1f cm further", h ? "right" : "left", fore * 100, upper * 100);
+  l.fore_sum += fore;
+  l.fore_min = (std::min)(l.fore_min, fore);
+  l.fore_max = (std::max)(l.fore_max, fore);
+  if (upper > 0) ++l.upper, l.upper_sum += upper;
+  l.apart_max = (std::max)(l.apart_max, hand_detail::Length(Sub(body.wrist, joints[kWrist].p)));
+}
+
+// Краят на сесията: за настройване на праговете в arms.h след проба с очилата
+void LogArms(Session& s) {
+  for (int h = 0; h < 2; ++h) {
+    const Session::ArmLog& l = s.arm_log[h];
+    if (!l.hand) continue;
+    Log("arms: %s shown in %d of %d frames with a hand (%d from the last good elbow); forearm %.1f cm (%.1f-%.1f), "
+        "upper arm %.1f cm in %d; body wrist up to %.1f cm from the hand's",
+        h ? "right" : "left", l.drawn, l.hand, l.drawn - l.live, l.live ? l.fore_sum / l.live * 100 : 0.0f,
+        l.live ? l.fore_min * 100 : 0.0f, l.fore_max * 100, l.upper ? l.upper_sum / l.upper * 100 : 0.0f, l.upper,
+        l.apart_max * 100);
+  }
+}
+
 // Ставите на двете ръце за времето на кадъра -> меш в s.hand_tris (в STAGE).
 void UpdateHands(Session& s, XrTime time) {
   s.hand_tris.clear();
   s.hand_normals.clear();
+  const bool arms = s.hand_style.arms && s.body_tracker != XR_NULL_HANDLE;
+  ArmPoints body[2];
+  if (arms) LocateArms(s, time, body);
   for (int h = 0; h < 2; ++h) {
     if (s.hand_trackers[h] == XR_NULL_HANDLE) continue;
     XrHandJointsLocateInfoEXT li{XR_TYPE_HAND_JOINTS_LOCATE_INFO_EXT};
@@ -879,8 +1048,11 @@ void UpdateHands(Session& s, XrTime time) {
     }
     s.hand_result[h] = static_cast<int>(r);
     s.hand_valid[h] = valid;
+    const double now = NowSeconds();
+    const bool seen = joints[kWrist].valid;  // преди ръкавиците и задържането
+    HoldGlove(s, h, now, joints);
     // Задържане: изгубена ръка или отделна става остават на последното си място до hold_ms
-    const double now = NowSeconds(), hold = s.hand_style.hold_ms * 1e-3;
+    const double hold = s.hand_style.hold_ms * 1e-3;
     int shown = 0;
     for (int i = 0; i < kHandJoints; ++i) {
       if (joints[i].valid) {
@@ -907,6 +1079,7 @@ void UpdateHands(Session& s, XrTime time) {
     }
     if (shown == 0) continue;
     AppendHand(s.hand_tris, joints, s.hand_style, &s.hand_normals);  // без китка (и задържана) AppendHand не рисува
+    if (arms && joints[kWrist].valid) DrawArm(s, h, now, body[h], seen, joints);
   }
   if (!s.renderer.SetHandGeometry(s.hand_tris, s.hand_normals)) s.hand_tris.clear();
 }
@@ -935,8 +1108,16 @@ bool FindGameDepth(const XrCompositionLayerProjectionView& v, const Pose& pose, 
 
 void DestroyResources(Session& s) {
   LogLayerCost(s, "end of session");
+  for (int h = 0; h < 2; ++h)
+    if (s.glove_on[h]) s.glove_total_s[h] += NowSeconds() - s.glove_since[h];
+  if (s.glove_n[0] || s.glove_n[1])
+    Log("gloves: held on the wheel this session: left %d times, %.0f s; right %d times, %.0f s", s.glove_n[0],
+        s.glove_total_s[0], s.glove_n[1], s.glove_total_s[1]);
   s.vram.Stop();
   if (s.vram.Stats().samples > 0) Log("%s", FormatVram(s.vram.Stats()).c_str());
+  LogArms(s);
+  if (s.body_tracker != XR_NULL_HANDLE) g_next.DestroyBodyTrackerFB(s.body_tracker);
+  s.body_tracker = XR_NULL_HANDLE;
   for (XrHandTrackerEXT& t : s.hand_trackers) {
     if (t != XR_NULL_HANDLE) g_next.DestroyHandTrackerEXT(t);
     t = XR_NULL_HANDLE;
@@ -1181,6 +1362,12 @@ OverlayTarget OverlayTargetOf(Session& s) {
   t.hand_finger_m = &s.hand_style.finger_m;
   t.min_finger_m = kMinFingerM;
   t.max_finger_m = kMaxFingerM;
+  t.gloves = &s.hand_style.gloves;
+  t.arms = &s.hand_style.arms;
+  t.arm_margin_m = &s.hand_style.arm_margin_m;
+  t.min_arm_margin_m = kMinArmMarginM;
+  t.max_arm_margin_m = kMaxArmMarginM;
+  t.arms_state = g_arms_state;
   if (s.overlay.has_shifter) {
     t.shifter = &s.shifter;
     t.shifter_visible = &s.shifter_visible;
@@ -1261,6 +1448,12 @@ void HandleHotkeys(Session& s, double now) {
   s.ctrl.Update(NowSeconds(), KeyDown(VK_CONTROL));
   bool down[kActionCount];
   for (int a = 0; a < kActionCount; ++a) down[a] = ActionDown(s, a, studio);
+  // 31.12 (потребителят: „само се паузира“): ключе на бутон бокса стои включено; Studio замлъкна за над секунда и при
+  // връщането му задържаният бутон изглеждаше като ново натискане. Задържано при (пре)свързване не е натискане.
+  const bool live = s.angle.Fresh(now);
+  if (live && !s.buttons_live)
+    for (int a = 0; a < kActionCount; ++a) s.act_prev[a] = s.act_prev[a] || ((studio >> a) & 1u);
+  s.buttons_live = live;
   auto pressed = [&](int a) { return down[a] && !s.act_prev[a]; };  // само при натискане, не докато е задържано
 
   if (pressed(kActWheelToggle)) {
@@ -1301,6 +1494,8 @@ void HandleHotkeys(Session& s, double now) {
   }
   // табовете Shifter и Button box: само когато предметът е включен в Studio и има модел
   s.overlay.SetBoxResizable(s.button_box.resizable);
+  s.overlay.SetArms(s.hand_style.arms);
+  s.overlay.SetPicture(s.panel.wheel_picture > 0);
   s.overlay.SetObjects(s.angle.ObjectVisible(now, kObjShifter) && s.renderer.HasObject(0),
                        s.angle.ObjectVisible(now, kObjButtonBox) && s.renderer.HasObject(2), legs_here);
   if (pressed(kActPerfToggle)) {
@@ -1338,8 +1533,8 @@ void HandleHotkeys(Session& s, double now) {
       if (ch & kOvHands) {
         SaveHandStyle(s);
         ApplyHandLook(s);
-        Log("hands: %s, margin %.1f mm, fingers %+.1f mm", HandModeName(s.hand_style.mode),
-            s.hand_style.margin_m * 1000.0f, s.hand_style.finger_m * 1000.0f);
+        Log("hands: %s, margin %.1f mm, fingers %+.1f mm, gloves %s", HandModeName(s.hand_style.mode),
+            s.hand_style.margin_m * 1000.0f, s.hand_style.finger_m * 1000.0f, s.hand_style.gloves ? "on" : "off");
       }
       if (ch & kOvShown) {
         s.probe = true;
@@ -1426,8 +1621,9 @@ void HandleHotkeys(Session& s, double now) {
       }
       if (ch & kOvPanel) {
         SavePanelPlace(s);
-        Log("overlay panel: (%.2f, %.2f) at %.1f m, half width %.2f, opacity %.2f, timeout %.0f s", s.panel.x, s.panel.y,
-            s.panel.distance_m, s.panel.size, s.panel.opacity, s.panel.timeout_s);
+        Log("overlay panel: (%.2f, %.2f) at %.1f m, half width %.2f, opacity %.2f, timeout %.0f s, wheel follows the cameras %.3f, drawn %.2f, hands behind %.3f m", s.panel.x, s.panel.y,
+            s.panel.distance_m, s.panel.size, s.panel.opacity, s.panel.timeout_s, s.panel.wheel_stretch,
+            s.panel.wheel_picture, s.panel.hands_behind_m);
       }
     }
   } else {
@@ -1597,7 +1793,17 @@ bool RenderLayer(Session& s, XrTime time, bool wheel_on, bool hands_on, const Xr
       Recenter(s, now_head, s.recenter_requested ? "action" : "headset");
       s.recenter_requested = false;
       s.recenter_at = -1;
+      s.recenter_done = NowSeconds();
+      s.recenter_notes = 0;
     }
+  }
+  if (constexpr double kNotes[] = {0.1, 0.3, 1.0}; s.recenter_done >= 0 && NowSeconds() - s.recenter_done >= kNotes[s.recenter_notes]) {
+    Pose now_head;
+    if (LocateHead(s, time, &now_head)) {
+      const SeatFrame h = SeatFromHead(now_head);
+      Log("recenter +%.1f s: head (%.3f, %.3f, %.3f), yaw %.1f", kNotes[s.recenter_notes], h.p.x, h.p.y, h.p.z, h.yaw_deg);
+    }
+    if (++s.recenter_notes == 3) s.recenter_done = -1;
   }
   // 29.12: нагласен е от друго място, без Save: иначе следващият Recenter го мести с разликата до старата седалка
   if (s.adjust_seat && s.placed) {
@@ -1655,7 +1861,7 @@ bool RenderLayer(Session& s, XrTime time, bool wheel_on, bool hands_on, const Xr
     bool seen = false;
     for (int i = 0; i < 2 && !seen; ++i) {
       Fov fov{views[i].fov.angleLeft, views[i].fov.angleRight, views[i].fov.angleUp, views[i].fov.angleDown};
-      Mat4 mvp = Mul(Mul(ProjectionD3D(fov, kNear, kFar), InversePoseMatrix(ToPose(views[i].pose))), model);
+      Mat4 mvp = Mul(Mul(StretchAroundView(ProjectionD3D(fov, kNear, kFar), s.panel.wheel_stretch), InversePoseMatrix(ToPose(views[i].pose))), model);
       seen = SphereInFrustum(mvp, {0, 0, 0}, s.wheel_radius * (std::max)(1.0f, s.wheel.scale));
     }
     if (!seen) {
@@ -1758,7 +1964,8 @@ bool RenderLayer(Session& s, XrTime time, bool wheel_on, bool hands_on, const Xr
     Eye& e = s.eyes[i];
     Fov fov{views[i].fov.angleLeft, views[i].fov.angleRight, views[i].fov.angleUp, views[i].fov.angleDown};
     Mat4 vp = Mul(ProjectionD3D(fov, kNear, kFar), InversePoseMatrix(ToPose(views[i].pose)));
-    Mat4 mvp = Mul(vp, model);
+    // 31.12: само воланът се разтяга като в камерите; ръцете, предметите и играта остават
+    Mat4 mvp = Mul(Mul(StretchAroundView(ProjectionD3D(fov, kNear, kFar), s.panel.wheel_stretch), InversePoseMatrix(ToPose(views[i].pose))), model);
     if (games) {
       // частта на играта в NDC на нашето (пълно) поле
       const XrFovf& v = views[i].fov;
@@ -1784,6 +1991,17 @@ bool RenderLayer(Session& s, XrTime time, bool wheel_on, bool hands_on, const Xr
     }
     s.renderer.SetObjectBehind(2, depths != nullptr, object_model[2]);
     if (!s.renderer.SetGameDepth(depths && object_on[2] ? &depths[i] : nullptr)) s.game_depth = 0;
+    if (wheel_on && s.panel.wheel_picture > 0) {
+      D3D11Renderer::Picture pic;
+      pic.radius = PictureRadius(s.panel.wheel_picture, s.picture_radius);
+      pic.model = model;
+      pic.hide_hands = s.panel.hands_behind_m >= 0;
+      const Vec3 d = Sub(s.wheel.p, ToPose(views[i].pose).p);
+      pic.hands_depth = NearerDepth(vp, kNear, kFar, s.panel.hands_behind_m, std::sqrt(d.x * d.x + d.y * d.y + d.z * d.z));
+      s.renderer.SetPicture(&pic);
+    } else {
+      s.renderer.SetPicture(nullptr);
+    }
     if (!DrawTarget(s, i, e, wheel_on ? &mvp : nullptr, vp, hands_on, ToPose(views[i].pose).p, border[i],
                     games ? &games[i] : nullptr, eye_tan))
       return false;
@@ -2169,7 +2387,11 @@ XrResult EndFrame(XrSession session, const XrFrameEndInfo* info, double entered)
   WatchSpaces(*s, info->displayTime);
   HandleHotkeys(*s, now);
   UpdateGestures(*s, info->displayTime);
-  if (s->paused) return g_next.EndFrame(session, info);  // пауза: кадърът на играта точно както е
+  // 31.12: и в пауза се чете Studio: бутонът от волана я включваше, но не можеше да я махне
+  if (s->paused) {
+    UpdateStudio(*s, now);
+    return g_next.EndFrame(session, info);  // кадърът на играта точно както е
+  }
   WatchFiles(*s);
   UpdateStudio(*s, now);
   if (s->frames % 900 == 0) {
@@ -2646,9 +2868,32 @@ void LoadFovCrop() {
         g_crop.window[2], g_crop.window[3], g_display.valid ? "" : "; display fov unknown until the first run");
 }
 
+// 30.12 (потребителят: „слоят се мърда различно от игровия“, един бутон за двата Recenter): само за лога. Казва дали
+// играта прави ново пространство при своя recenter (и с каква поза) или го смята вътре в себе си.
+const char* SpaceTypeName(XrReferenceSpaceType t) {
+  return t == XR_REFERENCE_SPACE_TYPE_STAGE ? "STAGE" : t == XR_REFERENCE_SPACE_TYPE_LOCAL ? "LOCAL"
+         : t == XR_REFERENCE_SPACE_TYPE_VIEW ? "VIEW" : "other";
+}
+
+std::atomic<int> g_space_logs{0};   // игра, която прави пространство на всеки кадър, да не пълни лога
+
+XrResult XRAPI_CALL Hook_xrCreateReferenceSpace(XrSession session, const XrReferenceSpaceCreateInfo* info, XrSpace* space) {
+  const XrResult r = g_next.CreateReferenceSpace(session, info, space);
+  if (XR_SUCCEEDED(r) && info && space && g_space_logs.fetch_add(1) < 200) {
+    const Pose p = ToPose(info->poseInReferenceSpace);
+    Log("game space %llx: %s, origin (%.3f, %.3f, %.3f), yaw %.1f", (unsigned long long)(uintptr_t)*space,
+        SpaceTypeName(info->referenceSpaceType), p.p.x, p.p.y, p.p.z, SeatFromHead(p).yaw_deg);
+  }
+  return r;
+}
+
+std::atomic<uintptr_t> g_game_view_space{0};
+
 XrResult XRAPI_CALL Hook_xrLocateViews(XrSession session, const XrViewLocateInfo* info, XrViewState* state,
                                        uint32_t capacity, uint32_t* count, XrView* views) {
   XrResult r = g_next.LocateViews(session, info, state, capacity, count, views);
+  if (const uintptr_t sp = info ? (uintptr_t)info->space : 0; sp && g_game_view_space.exchange(sp) != sp && g_space_logs.fetch_add(1) < 200)
+    Log("game draws in space %llx", (unsigned long long)sp);
   if (XR_SUCCEEDED(r) && views && capacity && g_crop.Active() &&
       info->viewConfigurationType == XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO) {
     for (uint32_t i = 0; i < *count && i < capacity; ++i) {
@@ -3047,6 +3292,7 @@ XrResult XRAPI_CALL Layer_xrGetInstanceProcAddr(XrInstance instance, const char*
     else if (n == "xrWaitSwapchainImage") *fn = reinterpret_cast<PFN_xrVoidFunction>(&Hook_xrWaitSwapchainImage);
     else if (n == "xrPollEvent" && g_next.PollEvent) *fn = reinterpret_cast<PFN_xrVoidFunction>(&Hook_xrPollEvent);
     else if (n == "xrDestroyInstance") *fn = reinterpret_cast<PFN_xrVoidFunction>(&Hook_xrDestroyInstance);
+    else if (n == "xrCreateReferenceSpace") *fn = reinterpret_cast<PFN_xrVoidFunction>(&Hook_xrCreateReferenceSpace);
     else if (n == "xrLocateViews") *fn = reinterpret_cast<PFN_xrVoidFunction>(&Hook_xrLocateViews);
     else if (n == "xrCreateSwapchain") *fn = reinterpret_cast<PFN_xrVoidFunction>(&Hook_xrCreateSwapchain);
     else if (n == "xrDestroySwapchain") *fn = reinterpret_cast<PFN_xrVoidFunction>(&Hook_xrDestroySwapchain);
@@ -3085,6 +3331,13 @@ XrResult XRAPI_CALL Layer_xrGetInstanceProcAddr(XrInstance instance, const char*
   return g_next_gipa(instance, name, fn);
 }
 
+// Включени ли са целите ръце (hands.ini) при старта на играта: само тогава се иска проследяване на тялото.
+bool ArmsWanted() {
+  std::string text;
+  HandStyle style;
+  return ReadFile(DataPath("hands.ini"), &text) && ParseHandStyle(text, &style) && style.arms;
+}
+
 XrResult XRAPI_CALL Layer_xrCreateApiLayerInstance(const XrInstanceCreateInfo* info, const XrApiLayerCreateInfo* layer_info,
                                                    XrInstance* instance) {
   if (!layer_info || !layer_info->nextInfo) return XR_ERROR_INITIALIZATION_FAILED;
@@ -3093,11 +3346,12 @@ XrResult XRAPI_CALL Layer_xrCreateApiLayerInstance(const XrInstanceCreateInfo* i
   next_info.nextInfo = layer_info->nextInfo->next;
   auto create = layer_info->nextInfo->nextCreateApiLayerInstance;
 
-  bool d3d11 = false, d3d12 = false, app_hands = false;
+  bool d3d11 = false, d3d12 = false, app_hands = false, app_body = false;
   for (uint32_t i = 0; i < info->enabledExtensionCount; ++i) {
     if (std::strcmp(info->enabledExtensionNames[i], XR_KHR_D3D11_ENABLE_EXTENSION_NAME) == 0) d3d11 = true;
     if (std::strcmp(info->enabledExtensionNames[i], XR_KHR_D3D12_ENABLE_EXTENSION_NAME) == 0) d3d12 = true;
     if (std::strcmp(info->enabledExtensionNames[i], XR_EXT_HAND_TRACKING_EXTENSION_NAME) == 0) app_hands = true;
+    if (std::strcmp(info->enabledExtensionNames[i], XR_FB_BODY_TRACKING_EXTENSION_NAME) == 0) app_body = true;
   }
   g_app_gaze_ext = false;
   std::string app_exts;
@@ -3116,13 +3370,28 @@ XrResult XRAPI_CALL Layer_xrCreateApiLayerInstance(const XrInstanceCreateInfo* i
   XrResult r = XR_ERROR_INITIALIZATION_FAILED;
   bool created = false;
   g_hand_ext = app_hands;
-  if ((d3d11 || d3d12) && !app_hands && !hands_off) {
-    std::vector<const char*> exts(info->enabledExtensionNames, info->enabledExtensionNames + info->enabledExtensionCount);
-    exts.push_back(XR_EXT_HAND_TRACKING_EXTENSION_NAME);
-    XrInstanceCreateInfo with_hands = *info;
-    with_hands.enabledExtensionCount = static_cast<uint32_t>(exts.size());
-    with_hands.enabledExtensionNames = exts.data();
-    r = create(&with_hands, &next_info, instance);
+  auto create_with = [&](std::vector<const char*> more) {
+    more.insert(more.begin(), info->enabledExtensionNames, info->enabledExtensionNames + info->enabledExtensionCount);
+    XrInstanceCreateInfo ci = *info;
+    ci.enabledExtensionCount = static_cast<uint32_t>(more.size());
+    ci.enabledExtensionNames = more.data();
+    return create(&ci, &next_info, instance);
+  };
+  const bool add_hands = (d3d11 || d3d12) && !app_hands && !hands_off;
+  // 30.12: целите ръце искат и XR_FB_body_tracking. Само ако са включени: при останалите нищо не се променя.
+  const bool want_arms = (d3d11 || d3d12) && !hands_off && ArmsWanted();
+  g_body_ext = want_arms && app_body;
+  if (want_arms && !app_body) {
+    std::vector<const char*> more{XR_FB_BODY_TRACKING_EXTENSION_NAME};
+    if (add_hands) more.push_back(XR_EXT_HAND_TRACKING_EXTENSION_NAME);
+    r = create_with(more);
+    created = g_body_ext = XR_SUCCEEDED(r);
+    if (created) g_hand_ext = app_hands || add_hands;
+    else Log("runtime refused %s (%d): no arms", XR_FB_BODY_TRACKING_EXTENSION_NAME, static_cast<int>(r));
+  }
+  g_arms_state = !want_arms ? kArmsNeedRestart : g_body_ext ? kArmsReady : kArmsMissing;
+  if (!created && add_hands) {
+    r = create_with({XR_EXT_HAND_TRACKING_EXTENSION_NAME});
     created = g_hand_ext = XR_SUCCEEDED(r);
     if (!created)
       Log("runtime refused %s (%d): no hands", XR_EXT_HAND_TRACKING_EXTENSION_NAME, static_cast<int>(r));
