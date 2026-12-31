@@ -23,7 +23,7 @@ from PySide6.QtWidgets import (QAbstractSpinBox, QApplication, QButtonGroup, QCh
 
 from . import (__version__, bindings, game_state, hands, install_choices, joystick, layer_install, layer_order,
                layer_quality, migrate, model_history, model_import, model_library, placement, settings, shm,
-               telemetry, theme, updates, wheel_mesh)
+               telemetry, theme, updates, wheel_color, wheel_mesh)
 from .report_dialog import PreviewDialog, ReportDialog
 from .test_builds_dialog import TestBuildsDialog
 from .update_dialog import UpdateDialog
@@ -1329,6 +1329,21 @@ class MainWindow(QMainWindow):
         preview.setMinimumHeight(600)     # 11.12 (потребителят): по-голямо, има място
         self.model_view = MeshViewPanel()
         preview.body.addWidget(self.model_view, 1)
+        # 31.12 (потребителят): „да избирам колко камери, колко картинка“; същото е и в overlay-а (таб Wheel)
+        self.picture_slider = QSlider(Qt.Horizontal, minimum=0, maximum=100, singleStep=5, pageStep=10)
+        self.picture_slider.setToolTip("What you see in the game: the real wheel through the cameras (pink here) or a "
+                                       "drawn copy of it. The drawn part grows from the rim inwards. Colours come from "
+                                       "a model file that has them (GLB, OBJ, PLY).")
+        self.picture_label = QLabel()
+        self.picture_slider.valueChanged.connect(self.on_picture)
+        row = QHBoxLayout()
+        row.addWidget(QLabel("Cameras"))
+        row.addWidget(self.picture_slider, 1)
+        row.addWidget(QLabel("Drawn"))
+        row.addWidget(self.picture_label)
+        preview.body.addWidget(field("Drawn wheel (experimental)", row))
+        self._picture_stamp = None
+        self.load_picture_amount()
         self.mesh_info = theme.hint("")
         preview.body.addWidget(self.mesh_info)
         self.model_state = QLabel()
@@ -1845,6 +1860,34 @@ class MainWindow(QMainWindow):
         self.model_state.setText(text)
         self.model_state.setStyleSheet(f"color: {color};")
 
+    @staticmethod
+    def _picture_file_stamp():
+        try:
+            return wheel_color.overlay_path().stat().st_mtime_ns
+        except OSError:
+            return None
+
+    def load_picture_amount(self) -> None:
+        """overlay.ini -> плъзгачът (и когато е сменен от overlay-а в играта)."""
+        self._picture_stamp = self._picture_file_stamp()
+        self.picture_slider.blockSignals(True)
+        self.picture_slider.setValue(round(wheel_color.load_amount() * 100))
+        self.picture_slider.blockSignals(False)
+        self._show_picture_amount()
+
+    def _show_picture_amount(self) -> None:
+        v = self.picture_slider.value()
+        self.picture_label.setText("cameras only" if v == 0 else "all drawn" if v == 100 else f"{v} %, rim first")
+        self.model_view.set_amount(v / 100)
+
+    def on_picture(self) -> None:
+        self._show_picture_amount()
+        try:
+            wheel_color.save_amount(self.picture_slider.value() / 100)
+        except OSError as e:
+            self._model_state(f"Cannot save: {e}", theme.WARN)
+        self._picture_stamp = self._picture_file_stamp()
+
     def load_mesh_preview(self) -> None:
         """Model: прегледът, ако има (иначе моделът в играта); плочката на волана: моделът в играта."""
         files = model_history.default_files()
@@ -1859,6 +1902,7 @@ class MainWindow(QMainWindow):
         path = files.preview_obj()
         mesh = read(path) if path != files.obj else live
         self.model_view.view.set_mesh(mesh)
+        self.model_view.set_picture(wheel_color.for_model(path) if mesh is not None else None)
         if mesh is None:
             self.mesh_info.setText("No model yet. Choose your wheel's 3D file.")
         else:
@@ -2127,6 +2171,8 @@ class MainWindow(QMainWindow):
         self.legs_panel.slow_tick()
         if self._hands_file_mtime() != self._hands_mtime:
             self._load_hands_widgets()  # слоят е сменил ръцете (клавиши в играта)
+        if self._picture_file_stamp() != self._picture_stamp:
+            self.load_picture_amount()      # 31.12: рисуваният волан, от overlay-а в играта
         self.perf_card.poll_file()      # 24.12: панелът с производителността, от клавиша или overlay-а
 
     @staticmethod

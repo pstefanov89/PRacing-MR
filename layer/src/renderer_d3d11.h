@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "pracing/helmet.h"
+#include "pracing/wheel_picture.h"
 #include "pracing/xr_math.h"
 #include "xr_common.h"
 
@@ -26,6 +27,19 @@ class D3D11Renderer {
     }
   }
   bool SetGeometry(const std::vector<Vec3>& triangles);
+  // 31.12: рисуваният волан (wheel_picture.h). Моделът се качва веднъж; SetPicture е за следващия Render.
+  bool SetPictureGeometry(const std::vector<PictureVertex>& vertices);
+  struct Picture {
+    float radius = 0;            // от този радиус (м, в модела) навън е рисуван, навътре е ключ
+    Mat4 model{};                // волан -> STAGE (за светлината)
+    bool hide_hands = false;     // ръката зад волана не се вижда
+    Mat4 hands_depth{};          // hands_vp с толеранса (NearerDepth)
+  };
+  void SetPicture(const Picture* picture) {
+    picture_on_ = picture != nullptr;
+    if (picture) picture_ = *picture;
+  }
+  bool HasPicture() const { return picture_vb_ && picture_ps_; }
   // 26.12: други твърди предмети в цвета на ключа (скоростният лост: 0 кутията, 1 лостът; 2 бутон боксът). Празен списък = няма го.
   static constexpr int kObjects = 4;  // 3 = отворът към краката (legs.h)
   bool SetObjectGeometry(int object, const std::vector<Vec3>& triangles);
@@ -128,6 +142,8 @@ class D3D11Renderer {
     kHelmet,      // цял екран: картината на каската по ъгъла на пиксела, отгоре (premultiplied)
     kKeyEdge,     // цял екран: плътна ивица в цвета на рамката около маската на ключа, най-отдолу
     kPanel,       // панелът на overlay-а: като каската, в своя правоъгълник, най-отгоре
+    kPicture,     // цветният волан със светлина; навътре от radius е ключ
+    kMaskBlack,   // плосък черен: воланът в маската на ръцете (закрива ги)
   };
   struct Draw {
     ID3D11Buffer* vb;
@@ -140,6 +156,8 @@ class D3D11Renderer {
     ID3D11ShaderResourceView* mask = nullptr;  // kSilhouette: маската
     float tangents[4] = {0, 0, 0, 0};          // kHelmet: тангентите на окото (ляво, дясно, горе, долу)
     int behind = -1;                           // номерът на предмета, който играта може да закрие
+    bool no_depth = false;                     // отгоре, и когато има буфер за дълбочина
+    float inside = 0;                          // > 0: само точките на модела до този радиус (не за kPicture)
   };
   void DrawTo(ID3D11RenderTargetView* rtv, ID3D11DepthStencilView* dsv, DXGI_FORMAT format,
               const std::vector<Draw>& draws, int width, int height, const float clear[4]);
@@ -193,6 +211,14 @@ class D3D11Renderer {
   ComPtr<ID3D11InputLayout> layout_;
   bool MakeVertexBuffer(const std::vector<Vec3>& triangles, ComPtr<ID3D11Buffer>* out);
   ComPtr<ID3D11Buffer> vb_;
+  ComPtr<ID3D11Buffer> picture_vb_;
+  UINT picture_count_ = 0;
+  bool picture_on_ = false, picture_depth_failed_ = false;
+  Picture picture_;
+  ComPtr<ID3D11VertexShader> picture_vs_, inside_vs_;
+  ComPtr<ID3D11PixelShader> picture_ps_, inside_ps_;
+  ComPtr<ID3D11InputLayout> picture_layout_;
+  ComPtr<ID3D11Buffer> picture_cb_;
   ComPtr<ID3D11Buffer> object_vb_[kObjects];
   UINT object_count_[kObjects] = {};
   Mat4 object_mvp_[kObjects] = {};

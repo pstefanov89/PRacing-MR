@@ -34,7 +34,7 @@ uint64_t BufBytes(ID3D11Buffer* b) {
 }  // namespace
 
 uint64_t D3D11Renderer::GpuBytes() const {
-  uint64_t n = ViewBytes(panel_srv_.Get()) + ViewBytes(helmet_srv_.Get()) + TexBytes(depth_copy_.Get()) + BufBytes(vb_.Get()) +
+  uint64_t n = ViewBytes(panel_srv_.Get()) + ViewBytes(helmet_srv_.Get()) + TexBytes(depth_copy_.Get()) + BufBytes(vb_.Get()) + BufBytes(picture_vb_.Get()) +
                BufBytes(cb_.Get()) + BufBytes(hand_vb_.Get());
   for (int t = 0; t < kTargets; ++t) {
     for (const auto& tex : textures_[t]) n += TexBytes(tex.Get());
@@ -72,6 +72,43 @@ float4 PSBehind(BO i) : SV_Target {
       if (inv_z * (i.g.w - more.y) > 1) discard;
     }
   }
+  return color;
+}
+
+// 31.12: рисуваният волан. Навътре от extra.z (радиус в модела) е ключът, т.е. истинският волан от камерите; навън е
+// моделът с цветовете му. Светлината е отгоре и от погледа: каква е в колата, не се знае. extra.w = sRGB цел.
+cbuffer W : register(b2) { row_major float4x4 to_world; };
+struct PO { float4 pos : SV_Position; float3 w : TEXCOORD0; float3 n : TEXCOORD1; float2 xy : TEXCOORD2; nointerpolation float4 c : COLOR0; };
+PO VSPicture(float3 p : POSITION, float4 n : NORMAL, float4 c : COLOR) {
+  PO o;
+  o.pos = mul(mvp, float4(p, 1));
+  o.w = mul(to_world, float4(p, 1)).xyz;
+  o.n = mul((float3x3)to_world, n.xyz);
+  o.xy = p.xy;
+  o.c = c;
+  return o;
+}
+float4 PSPicture(PO i) : SV_Target {
+  if (length(i.xy) < extra.z) return float4(color.rgb, 1);
+  float3 v = normalize(eye.xyz - i.w), n = normalize(i.n);
+  if (dot(n, v) < 0) n = -n;
+  float3 l = normalize(v * 0.6 + float3(0, 1, 0));
+  float gloss = i.c.a;
+  float light = 0.30 + 0.12 * n.y + 0.80 * saturate(dot(n, l));
+  float spec = pow(saturate(dot(n, normalize(l + v))), 4 + 90 * gloss * gloss) * gloss * gloss * 0.45;
+  float3 a = pow(abs(i.c.rgb), 2.2);
+  float3 o = saturate(a * light + spec * lerp(float3(1, 1, 1), a, 0.4));
+  return float4(extra.w > 0.5 ? o : pow(o, 1 / 2.2), 1);
+}
+struct IO { float4 pos : SV_Position; float2 xy : TEXCOORD0; };
+IO VSInside(float3 p : POSITION) {
+  IO o;
+  o.pos = mul(mvp, float4(p, 1));
+  o.xy = p.xy;
+  return o;
+}
+float4 PSInside(IO i) : SV_Target {
+  if (length(i.xy) >= extra.z) discard;
   return color;
 }
 
@@ -281,6 +318,27 @@ bool D3D11Renderer::Init(ID3D11Device* device, bool own_device) {
     Log("create depth shaders failed: the game cannot cover the button box");
     behind_ps_.Reset();
   }
+  {  // 31.12: рисуваният волан; без тези шейдъри остава само камерата
+    auto pv = Compile("VSPicture", "vs_4_0"), ppx = Compile("PSPicture", "ps_4_0");
+    auto iv = Compile("VSInside", "vs_4_0"), ip = Compile("PSInside", "ps_4_0");
+    const D3D11_INPUT_ELEMENT_DESC pel[] = {
+        {"POSITION", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, 0, D3D11_INPUT_PER_VERTEX_DATA, 0},
+        {"NORMAL", 0, DXGI_FORMAT_R8G8B8A8_SNORM, 0, 12, D3D11_INPUT_PER_VERTEX_DATA, 0},
+        {"COLOR", 0, DXGI_FORMAT_R8G8B8A8_UNORM, 0, 16, D3D11_INPUT_PER_VERTEX_DATA, 0}};
+    D3D11_BUFFER_DESC wcb{};
+    wcb.ByteWidth = sizeof(Mat4);
+    wcb.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+    if (!pv || !ppx || !iv || !ip ||
+        FAILED(device_->CreateVertexShader(pv->GetBufferPointer(), pv->GetBufferSize(), nullptr, &picture_vs_)) ||
+        FAILED(device_->CreateVertexShader(iv->GetBufferPointer(), iv->GetBufferSize(), nullptr, &inside_vs_)) ||
+        FAILED(device_->CreatePixelShader(ip->GetBufferPointer(), ip->GetBufferSize(), nullptr, &inside_ps_)) ||
+        FAILED(device_->CreateInputLayout(pel, 3, pv->GetBufferPointer(), pv->GetBufferSize(), &picture_layout_)) ||
+        FAILED(device_->CreateBuffer(&wcb, nullptr, &picture_cb_)) ||
+        FAILED(device_->CreatePixelShader(ppx->GetBufferPointer(), ppx->GetBufferSize(), nullptr, &picture_ps_))) {
+      Log("create drawn wheel shaders failed: only the cameras");
+      picture_ps_.Reset();
+    }
+  }
   auto gvs = Compile("VSGame", "vs_4_0");
   auto gps = Compile("PSGame", "ps_4_0");
   if (!gvs || !gps ||
@@ -361,6 +419,23 @@ bool D3D11Renderer::SetObjectGeometry(int object, const std::vector<Vec3>& trian
 bool D3D11Renderer::SetGeometry(const std::vector<Vec3>& triangles) {
   if (triangles.empty() || !MakeVertexBuffer(triangles, &vb_)) return false;
   vertex_count_ = static_cast<UINT>(triangles.size());
+  return true;
+}
+
+bool D3D11Renderer::SetPictureGeometry(const std::vector<PictureVertex>& vertices) {
+  picture_vb_.Reset();
+  picture_count_ = 0;
+  if (vertices.empty()) return true;
+  D3D11_BUFFER_DESC d{};
+  d.ByteWidth = static_cast<UINT>(vertices.size() * sizeof(PictureVertex));
+  d.Usage = D3D11_USAGE_IMMUTABLE;
+  d.BindFlags = D3D11_BIND_VERTEX_BUFFER;
+  D3D11_SUBRESOURCE_DATA init{vertices.data(), 0, 0};
+  if (FAILED(device_->CreateBuffer(&d, &init, &picture_vb_))) {
+    Log("CreateBuffer (drawn wheel) failed");
+    return false;
+  }
+  picture_count_ = static_cast<UINT>(vertices.size());
   return true;
 }
 
@@ -569,6 +644,17 @@ void D3D11Renderer::Render(int target, uint32_t image, const Mat4* wheel_mvp, co
   const bool use_msaa = msaa_rtv_[target] != nullptr;
   const bool hands = hands_vp && hand_count_;
   const bool wheel = wheel_mvp && vb_;
+  // Рисуваният волан иска буфер за дълбочина (иначе задните му части излизат отпред): има го само докато се ползва
+  ComPtr<ID3D11DepthStencilView>& depth = use_msaa ? msaa_dsv_[target] : dsv_[target];
+  bool picture = wheel && picture_on_ && HasPicture() && !picture_depth_failed_;
+  if (picture && !depth && !CreateDepth(target, use_msaa ? samples_ : 1, width, height, &depth)) {
+    picture_depth_failed_ = true;
+    picture = false;
+  }
+  if (!picture_on_) depth.Reset();
+  const bool key_wheel = wheel && (!picture || picture_.radius > 0);  // има ли къде да се вижда камерата
+  Draw key_wheel_draw{wheel ? vb_.Get() : nullptr, vertex_count_, wheel ? *wheel_mvp : Mat4{}};
+  if (picture) key_wheel_draw.inside = picture_.radius;
   std::vector<Draw> objects;
   for (int i = 0; i < kObjects; ++i)
     if (object_on_[i] && object_vb_[i]) {
@@ -578,11 +664,11 @@ void D3D11Renderer::Render(int target, uint32_t image, const Mat4* wheel_mvp, co
   // Черната ивица извън ключа: маска от всичко в цвета на ключа (воланът, ръцете в режим „ключ“), после цял екран
   // най-отдолу (ключът се рисува върху нея; ивицата не пише дълбочина).
   const bool key_hands = hands && hand_mode_ == 0;
-  if (key_edge_px_ > 0 && edge_ps_ && keymask_rtv_[target] && (wheel || key_hands || !objects.empty())) {
+  if (key_edge_px_ > 0 && edge_ps_ && keymask_rtv_[target] && (key_wheel || key_hands || !objects.empty())) {
     std::vector<Draw> km = objects;
     for (Draw& o : km) o.kind = kMaskWhite;
-    if (wheel) {
-      Draw w{vb_.Get(), vertex_count_, *wheel_mvp};
+    if (key_wheel) {
+      Draw w = key_wheel_draw;
       w.kind = kMaskWhite;
       km.push_back(w);
     }
@@ -605,27 +691,58 @@ void D3D11Renderer::Render(int target, uint32_t image, const Mat4* wheel_mvp, co
                                                                       : mask_rtv_[target].Get();
   ID3D11DepthStencilView* mask_dsv = use_msaa && mask_ms_rtv_[target] ? msaa_dsv_[target].Get() : dsv_[target].Get();
   bool silhouette = hands && hand_mode_ == 1 && mask_srv_[target] && mask_rtv;
+  Draw silhouette_draw{nullptr, 0, Mat4{}};
   if (silhouette) {
     Draw m{hand_vb_.Get(), hand_count_, *hands_vp, kHandStride};
     m.kind = kMaskWhite;
     const float zero[4] = {0, 0, 0, 0};
-    DrawTo(mask_rtv, mask_dsv, DXGI_FORMAT_R8_UNORM, {m}, width, height, zero);
+    std::vector<Draw> md;
+    if (picture) {  // рисуваният волан закрива ръката зад него; където е камерата, силует няма (както без рисуван)
+      Draw w{picture_vb_.Get(), picture_count_, *wheel_mvp, sizeof(PictureVertex)};
+      w.kind = kMaskBlack;
+      if (picture_.hide_hands) m.mvp = picture_.hands_depth, md.push_back(w);
+      else m.no_depth = true;
+      md.push_back(m);
+      if (key_wheel) {
+        w.inside = picture_.radius;
+        w.no_depth = true;
+        md.push_back(w);
+        w = key_wheel_draw;
+        w.kind = kMaskBlack;
+        w.no_depth = true;
+        md.push_back(w);
+      }
+    } else {
+      md.push_back(m);
+    }
+    DrawTo(mask_rtv, mask_dsv, DXGI_FORMAT_R8_UNORM, md, width, height, zero);
     if (mask_rtv == mask_ms_rtv_[target].Get())
       ctx_->ResolveSubresource(mask_[target].Get(), 0, mask_ms_[target].Get(), 0, DXGI_FORMAT_R8_UNORM);
     Draw s{nullptr, 3, Mat4{}};
     s.kind = kSilhouette;
     s.edge_px = (std::max)(2.0f, height * 0.0035f);  // ~8 px при 2436 (Quest 3 през VD)
     s.mask = mask_srv_[target].Get();
-    draws.push_back(s);
+    if (picture) silhouette_draw = s;
+    else draws.push_back(s);
   }
-  if (wheel) draws.push_back({vb_.Get(), vertex_count_, *wheel_mvp});
+  if (key_wheel) draws.push_back(key_wheel_draw);
+  if (picture) {
+    Draw w{picture_vb_.Get(), picture_count_, *wheel_mvp, sizeof(PictureVertex)};
+    w.kind = kPicture;
+    w.eye = eye;
+    draws.push_back(w);
+  }
   draws.insert(draws.end(), objects.begin(), objects.end());
+  if (silhouette_draw.count) draws.push_back(silhouette_draw);
   if (hands && !silhouette) {
     Draw h{hand_vb_.Get(), hand_count_, *hands_vp, kHandStride};
     h.kind = hand_mode_ == 0 ? kKey : kHandFlat;  // силует без маска -> плосък в цвета на ръцете
     h.eye = eye;
+    if (picture && picture_.hide_hands) h.mvp = picture_.hands_depth;
+    else h.no_depth = true;
     draws.push_back(h);
   }
+  border_draw.no_depth = true;
   if (border_draw.vb) draws.push_back(border_draw);
   if (helmet_srv_ && eye_tan) {
     Draw h{nullptr, 3, Mat4{}};
@@ -898,6 +1015,9 @@ void D3D11Renderer::DrawTo(ID3D11RenderTargetView* rtv, ID3D11DepthStencilView* 
     if (d.kind == kBlack || d.kind == kKeyEdge)
       for (int i = 0; i < 3; ++i) c.color[i] = ShaderValueForByte(border_rgb_[i], srgb);
     if (d.kind == kMaskWhite) c.color[0] = c.color[1] = c.color[2] = 1.0f;
+    if (d.kind == kMaskBlack) c.color[0] = c.color[1] = c.color[2] = 0.0f;
+    c.extra[2] = d.kind == kPicture ? picture_.radius : d.inside;
+    c.extra[3] = srgb ? 1.0f : 0.0f;
     ctx_->UpdateSubresource(cb_.Get(), 0, nullptr, &c, 0, 0);
     if (d.kind == kHelmet || d.kind == kPanel) {
       const bool panel = d.kind == kPanel;
@@ -908,6 +1028,7 @@ void D3D11Renderer::DrawTo(ID3D11RenderTargetView* rtv, ID3D11DepthStencilView* 
       c.eye[3] = panel ? panel_geom_[3] : 0.0f;
       ctx_->UpdateSubresource(cb_.Get(), 0, nullptr, &c, 0, 0);
       ctx_->OMSetBlendState(premult_blend_.Get(), nullptr, 0xffffffff);
+      ctx_->OMSetDepthStencilState(no_depth_.Get(), 0);
       ctx_->IASetInputLayout(nullptr);
       ctx_->VSSetShader(helmet_vs_.Get(), nullptr, 0);
       ctx_->PSSetShader(panel ? panel_ps_.Get() : helmet_ps_.Get(), nullptr, 0);
@@ -919,6 +1040,7 @@ void D3D11Renderer::DrawTo(ID3D11RenderTargetView* rtv, ID3D11DepthStencilView* 
       ID3D11ShaderResourceView* none = nullptr;
       ctx_->PSSetShaderResources(2, 1, &none);
       ctx_->OMSetBlendState(nullptr, nullptr, 0xffffffff);
+      ctx_->OMSetDepthStencilState(dsv ? depth_state_.Get() : nullptr, 0);
       continue;
     }
     if (d.kind == kKeyEdge) {
@@ -951,6 +1073,7 @@ void D3D11Renderer::DrawTo(ID3D11RenderTargetView* rtv, ID3D11DepthStencilView* 
       ctx_->OMSetDepthStencilState(dsv ? depth_state_.Get() : nullptr, 0);
       continue;
     }
+    ctx_->OMSetDepthStencilState(!dsv ? nullptr : d.no_depth ? no_depth_.Get() : depth_state_.Get(), 0);
     ctx_->IASetInputLayout(layout_.Get());  // само позицията (и при ръцете, където след нея има нормала)
     if (d.behind >= 0) {
       BehindConstants b{Mul(depth_.view_proj, object_world_[d.behind]),
@@ -966,6 +1089,16 @@ void D3D11Renderer::DrawTo(ID3D11RenderTargetView* rtv, ID3D11DepthStencilView* 
       ctx_->PSSetShaderResources(3, 1, &depth_srv_);
       ctx_->VSSetShader(behind_vs_.Get(), nullptr, 0);
       ctx_->PSSetShader(behind_ps_.Get(), nullptr, 0);
+    } else if (d.kind == kPicture) {
+      ctx_->UpdateSubresource(picture_cb_.Get(), 0, nullptr, &picture_.model, 0, 0);
+      ID3D11Buffer* wc = picture_cb_.Get();
+      ctx_->VSSetConstantBuffers(2, 1, &wc);
+      ctx_->IASetInputLayout(picture_layout_.Get());
+      ctx_->VSSetShader(picture_vs_.Get(), nullptr, 0);
+      ctx_->PSSetShader(picture_ps_.Get(), nullptr, 0);
+    } else if (d.inside > 0) {
+      ctx_->VSSetShader(inside_vs_.Get(), nullptr, 0);
+      ctx_->PSSetShader(inside_ps_.Get(), nullptr, 0);
     } else {
       ctx_->VSSetShader(vs_.Get(), nullptr, 0);
       ctx_->PSSetShader(ps_.Get(), nullptr, 0);

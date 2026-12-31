@@ -981,3 +981,18 @@ def test_wheel_connected_later_appears_by_itself(window):
     n = combo.count()
     window.slow_tick()
     assert combo.count() == n
+
+
+def test_drawn_wheel_slider_is_shared_with_the_overlay(window, tmp_path):
+    # 31.12: „да избирам колко камери, колко картинка“: плъзгачът и overlay-ът ползват един ред в overlay.ini
+    from pracing_mr import wheel_color
+    shown = []
+    window.model_view.set_amount = shown.append
+    window.picture_slider.setValue(20)
+    assert wheel_color.load_amount() == 0.2 and shown[-1] == 0.2 and window.picture_label.text() == "20 %, rim first"
+    wheel_color.save_amount(1.0)                    # от overlay-а в играта
+    window._picture_stamp = 0
+    window.slow_tick()
+    assert window.picture_slider.value() == 100 and shown[-1] == 1.0 and window.picture_label.text() == "all drawn"
+    window.picture_slider.setValue(0)
+    assert wheel_color.load_amount() == 0.0 and window.picture_label.text() == "cameras only"

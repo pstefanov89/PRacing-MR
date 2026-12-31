@@ -27,6 +27,7 @@
 #include "pracing/legacy_files.h"
 #include "pracing/space_watch.h"
 #include "pracing/wheel_angle.h"
+#include "pracing/wheel_picture.h"
 #include "pracing/wheel_pose.h"
 #include "pracing/xr_math.h"
 
@@ -996,7 +997,7 @@ int main(int argc, char** argv) {
     CHECK(m.Current() == OvRow::kShowWheel);
     CHECK(m.Apply(k_right, t) == kOvShown && !wheel_vis);
     std::vector<OverlayLine> lines = m.Lines(t);
-    CHECK(lines.size() == 13 && lines[0].label == "Wheel" && lines[1].value == "Off" && lines[1].selected);
+    CHECK(lines.size() == 14 && lines[0].label == "Wheel" && lines[1].value == "Off" && lines[1].selected);
     OverlayKeys k_enter;
     k_enter.select = true;
     CHECK(m.Apply(k_enter, t) == kOvShown && wheel_vis);  // 15.12: Enter превключва също
@@ -1031,16 +1032,31 @@ int main(int argc, char** argv) {
     NEAR(t.panel->wheel_stretch, kMaxWheelStretch, 1e-6);
     for (int i = 0; i < 50; ++i) m.Apply(k_left, t);
     CHECK(t.panel->wheel_stretch == 1.0f && m.Lines(t)[8].value == "Off");
-    m.Apply(k_down, t);  // Save; Load без записана поза не е бутон и не прави нищо
-    CHECK(m.Lines(t)[10].value == "Nothing saved" && !m.Lines(t)[10].button);
+    m.Apply(k_down, t);  // 31.12: рисуваният волан: 0..100 %; редът за ръцете го има само с него и не мести избрания
+    CHECK(m.Lines(t)[9].value == "Off (cameras)" && m.Apply(k_right, t) == kOvPanel && m.Lines(t)[9].value == "5 %, rim first");
+    for (int i = 0; i < 50; ++i) m.Apply(k_right, t);
+    CHECK(t.panel->wheel_picture == 1.0f && m.Lines(t)[9].value == "All of it");
+    m.SetPicture(true);
+    CHECK(m.Current() == OvRow::kWheelPicture && m.Lines(t)[10].value == "From 15 mm");
+    m.Apply(k_down, t);
+    for (int i = 0; i < 9; ++i) m.Apply(k_left, t);
+    CHECK(t.panel->hands_behind_m < 0 && m.Lines(t)[10].value == "Off");
+    m.Apply(k_down, t);
+    m.open = true;
+    m.SetPicture(false);
+    CHECK(m.Current() == OvRow::kSave);
+    m.SetPicture(true);
+    CHECK(m.Current() == OvRow::kSave);
+    m.SetPicture(false);
+    CHECK(m.Lines(t)[11].value == "Nothing saved" && !m.Lines(t)[11].button);
     CHECK(m.Apply(k_enter, t) == kOvSave);
     t.has_saved = true;
     m.Apply(k_down, t);
-    CHECK(m.Lines(t)[10].value == "Load" && m.Lines(t)[10].button && m.Apply(k_right, t) == kOvLoad);
+    CHECK(m.Lines(t)[11].value == "Load" && m.Lines(t)[11].button && m.Apply(k_right, t) == kOvLoad);
     t.has_saved = false;
     CHECK(m.Apply(k_enter, t) == kOvNone);
     m.Apply(k_down, t);
-    CHECK(m.Apply(k_left, t) == kOvRecenter && m.Lines(t)[11].button);
+    CHECK(m.Apply(k_left, t) == kOvRecenter && m.Lines(t)[12].button);
     m.Apply(k_down, t);
     CHECK(m.Apply(k_enter, t) == kOvPlaceFront);
     m.Apply(k_down, t);  // от последния ред -> табовете
@@ -1247,6 +1263,8 @@ int main(int argc, char** argv) {
     p.distance_m = 2.0f;
     p.opacity = 0.6f;
     p.wheel_stretch = 1.12f;
+    p.wheel_picture = 0.35f;
+    p.hands_behind_m = -kHandsBehindStepM;
     PanelPlace pb;
     CHECK(ParsePanelPlace(FormatPanelPlace(p), &pb));
     NEAR(pb.x, 0.1f, 1e-3);
@@ -1254,6 +1272,8 @@ int main(int argc, char** argv) {
     NEAR(pb.opacity, 0.6f, 1e-3);
     NEAR(pb.timeout_s, 15.0f, 0);
     NEAR(pb.wheel_stretch, 1.12f, 1e-3);
+    NEAR(pb.wheel_picture, 0.35f, 1e-3);
+    CHECK(pb.hands_behind_m < 0);
     CHECK(ParsePanelPlace("[overlay]\nx = 0\n", &pb) && pb.wheel_stretch == 1.0f);  // стар файл: изключено
     CHECK(ParsePanelPlace("[overlay]\ntimeout = 3\n", &pb) && pb.timeout_s == 0);  // под 5 s = Off
     CHECK(ParsePanelPlace("[overlay]\ndistance = 9\nnew_key = 1\n", &pb));  // стеснено; непознат ключ: пропуснат
@@ -2099,6 +2119,33 @@ int main(int argc, char** argv) {
     CHECK(SeatForSave(seat, true, near_seat).p.x == seat.p.x);
     CHECK(std::fabs(SeatForSave(seat, true, far_seat).p.x - far_seat.p.x) < 1e-6f);
     CHECK(std::fabs(SeatForSave(seat, false, near_seat).p.x - near_seat.p.x) < 1e-6f);
+  }
+
+  // 31.12: рисуваният волан (wheel_picture.h)
+  {
+    CHECK(Crc32("123456789") == 0xCBF43926u && PictureFile(0xABu) == "wheel_color\\000000ab.bin");
+    // два триъгълника под прав ъгъл с общ ръб: остър ръб, нормалите не се смесват
+    std::vector<PictureVertex> v = PlainPicture({{0, 0, 0}, {1, 0, 0}, {0, 1, 0}, {0, 0, 0}, {0, 0, -1}, {1, 0, 0}});
+    CHECK(v[0].n[2] == 127 && v[0].n[1] == 0 && v[3].n[1] == -127 && v[3].n[2] == 0);
+    // почти в една равнина: общият ръб е гладък, свободният връх не
+    v = PlainPicture({{0, 0, 0}, {1, 0, 0}, {0, 1, 0}, {0, 0, 0}, {0, -1, -0.3f}, {1, 0, 0}});
+    CHECK(v[0].n[1] < 0 && v[0].n[1] == v[3].n[1] && v[2].n[1] == 0 && v[2].n[2] == 127);
+    std::string file(kPictureMagic, 8);
+    const uint32_t n = 3;
+    file.append(reinterpret_cast<const char*>(&n), 4);
+    for (int i = 0; i < 3; ++i) {
+      const float p[3] = {i == 1 ? 0.1f : 0, i == 2 ? 0.1f : 0, 0};
+      file.append(reinterpret_cast<const char*>(p), 12).append("\x0A\x14\x1E\x28", 4);
+    }
+    CHECK(ParsePicture(file, &v) && v.size() == 3 && v[1].rgba[2] == 30 && v[1].rgba[3] == 40 && v[1].n[2] == 127);
+    CHECK(!ParsePicture(file.substr(0, file.size() - 1), &v) && !ParsePicture("", &v) && !ParsePicture(file + "x", &v));
+    NEAR(PictureRadius(0.2f, 0.165f), 0.132f, 1e-6);
+    CHECK(PictureRadius(1, 0.165f) == 0);
+    // ръката с 15 мм толеранс: на 0.60 м се мери като на 0.585, а мястото в картината е същото
+    const Mat4 vp = ProjectionD3D({-0.7f, 0.7f, 0.7f, -0.7f}, 0.05f, 100.0f);
+    const Vec4 near_z = Transform(vp, {0.1f, 0, -0.585f}), moved = Transform(NearerDepth(vp, 0.05f, 100.0f, 0.015f, 0.6f), {0.1f, 0, -0.6f});
+    NEAR(near_z.z / near_z.w, moved.z / moved.w, 1e-5);
+    CHECK(moved.w == 0.6f && moved.x == Transform(vp, {0.1f, 0, -0.6f}).x);
   }
 
   // 21.12: видео паметта (vram.h): размер на текстура и редът, който Studio чете (sysinfo.py, _VRAM)

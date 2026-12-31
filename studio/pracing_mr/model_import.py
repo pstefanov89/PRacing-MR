@@ -21,7 +21,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import wheel_mesh
+from . import wheel_color, wheel_mesh
 
 EXTENSIONS = (".obj", ".glb", ".gltf", ".stl", ".ply", ".off")
 VOX = 1.0               # мм на кубче
@@ -80,12 +80,14 @@ class ImportResult:
     depth_mm: float             # цялата дълбочина на модела във файла (след мащаба)
     source: wheel_mesh.Mesh | None = None   # 11.12: файлът в същите оси (метри): сив под модела в изгледа
     size_mm: float | None = None    # 23.12: диаметърът, познат от файла (run_new); None = не личи
+    colors: bool = False            # 31.12: файлът има цветове: рисуваният волан в играта е с тях
 
     def text(self) -> str:
         v = self.mesh.vertices
         size = (v.max(axis=0) - v.min(axis=0)) * 1000 if len(v) else np.zeros(3)
         return (f"{len(self.mesh.faces)} triangles, {size[0]:.0f} x {size[1]:.0f} x {size[2]:.0f} mm "
-                f"(file: {self.scale:g} mm per unit, {self.depth_mm:.0f} mm deep)")
+                f"(file: {self.scale:g} mm per unit, {self.depth_mm:.0f} mm deep)"
+                + (", in colour" if self.colors else ""))
 
 
 def load(path: str | Path) -> tuple[np.ndarray, np.ndarray]:
@@ -331,8 +333,13 @@ class Importer:
         return self._data
 
     def run(self, path: str | Path, opt: ImportOptions, out: str | Path) -> ImportResult:
-        res = build(*self.load(path), opt)
+        V, F = self.load(path)
+        res = build(V, F, opt)
         wheel_mesh.write_obj(res.mesh, out)
+        try:
+            res.colors = wheel_color.save(path, V, res.source.vertices, out, opt.depth_mm)
+        except Exception:  # noqa: BLE001 - без цветове моделът пак става; рисуваният волан е сив
+            res.colors = False
         return res
 
     def run_new(self, path: str | Path, opt: ImportOptions, out: str | Path) -> ImportResult:

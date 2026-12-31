@@ -26,6 +26,7 @@ GL_LEQUAL = 0x0203
 
 MIN_ZOOM, MAX_ZOOM = 0.3, 40.0
 KEY = QVector3D(1.0, 0.0, 1.0)
+PLAIN = (42, 42, 44)          # модел без цветове: както го рисува слоят (wheel_picture.h)
 GHOST = QVector3D(0.62, 0.65, 0.70)
 # 11.12: сивото се рисува толкова назад (метри): където файлът и моделът почти съвпадат (без ореол: ~0.5 мм от
 # кубчетата), сивото „пробиваше“ розовото по ръбовете и изглеждаше, че моделът е по-малък (а е 0.45 мм по-голям)
@@ -38,7 +39,9 @@ uniform mat4 mvp;
 uniform mat4 rot;
 uniform float zbias;
 varying vec3 n;
+varying vec2 at;
 void main() {
+    at = pos.xy;
     n = (rot * vec4(nrm, 0.0)).xyz;
     gl_Position = mvp * vec4(pos, 1.0);
     gl_Position.z += zbias * gl_Position.w;
@@ -46,14 +49,79 @@ void main() {
 """
 FRAG = """
 varying vec3 n;
+varying vec2 at;
 uniform vec3 color;
 uniform float alpha;
+uniform float inside;
 void main() {
+    if (length(at) >= inside) discard;
     vec3 l = normalize(vec3(-0.35, 0.5, 0.8));
     float s = 0.45 + 0.55 * abs(dot(normalize(n), l));
     gl_FragColor = vec4(color * s, alpha);
 }
 """
+
+
+# 31.12: рисуваният волан: цветът е във всеки връх; навътре от radius е цветът на пастру (там са камерите)
+PICTURE_VERT = """
+attribute vec3 pos;
+attribute vec3 nrm;
+attribute vec3 rgb;
+uniform mat4 mvp;
+uniform mat4 rot;
+varying vec3 n;
+varying vec2 at;
+varying vec3 c;
+void main() {
+    at = pos.xy;
+    c = rgb;
+    n = (rot * vec4(nrm, 0.0)).xyz;
+    gl_Position = mvp * vec4(pos, 1.0);
+}
+"""
+PICTURE_FRAG = """
+varying vec3 n;
+varying vec2 at;
+varying vec3 c;
+uniform vec3 color;
+uniform float radius;
+void main() {
+    vec3 m = normalize(n);
+    if (m.z < 0.0) m = -m;
+    if (length(at) < radius) {
+        gl_FragColor = vec4(color * (0.45 + 0.55 * abs(dot(m, normalize(vec3(-0.35, 0.5, 0.8))))), 1.0);
+        return;
+    }
+    vec3 l = normalize(vec3(-0.25, 0.8, 0.7));
+    float s = 0.55 + 0.75 * max(dot(m, l), 0.0);
+    float shine = 0.10 * pow(max(dot(m, normalize(l + vec3(0.0, 0.0, 1.0))), 0.0), 24.0);
+    gl_FragColor = vec4(min(c * s + shine, 1.0), 1.0);
+}
+"""
+
+
+def picture_data(tris: np.ndarray, cols: np.ndarray) -> np.ndarray:
+    """За всеки връх: място, нормала, цвят (0..1). Гладко до 40 градуса, остро по ръбовете (като PictureNormals)."""
+    t = np.asarray(tris, float)
+    n = np.cross(t[:, 1] - t[:, 0], t[:, 2] - t[:, 0])
+    unit = n / np.maximum(np.linalg.norm(n, axis=1), 1e-20)[:, None]
+    _, inv = np.unique(np.round(t.reshape(-1, 3) * 20000).astype(np.int64), axis=0, return_inverse=True)
+    inv = inv.reshape(-1)
+    order = np.argsort(inv, kind="stable")
+    start = np.flatnonzero(np.r_[True, np.diff(inv[order]) > 0])
+    size = np.diff(np.r_[start, len(order)])
+    first, count = np.repeat(start, size), np.repeat(size, size)      # за всеки ъгъл (по order): групата му
+    out = np.zeros((len(order), 3))
+    me = unit[order // 3]
+    for k in range(int(size.max()) if len(size) else 0):
+        ok = k < count
+        other = order[first[ok] + k] // 3
+        near = (me[ok] * unit[other]).sum(axis=1) > 0.766
+        out[np.flatnonzero(ok)[near]] += n[other[near]]
+    length = np.linalg.norm(out, axis=1)
+    nrm = np.empty_like(out)
+    nrm[order] = np.where(length[:, None] > 0, out / np.maximum(length, 1e-20)[:, None], me)
+    return np.hstack([t.reshape(-1, 3), nrm, cols.reshape(-1, 4)[:, :3] / 255.0]).astype(np.float32)
 
 
 def interleave(mesh: wheel_mesh.Mesh) -> np.ndarray:
@@ -93,11 +161,14 @@ class MeshViewGL(QOpenGLWidget):
         self.mesh_data: np.ndarray | None = None
         self.ghost_data: np.ndarray | None = None
         self.show_ghost = False      # 11.12: само при „Compare with the original file“
-        self._dirty = {"mesh": False, "ghost": False}
+        self.picture_data: np.ndarray | None = None     # 31.12: рисуваният волан (цветният модел)
+        self.picture_r = 0.0                            # най-външният му радиус
+        self.amount = 0.0                               # каква част от него е рисувана (0 = само камерите)
+        self._dirty = {"mesh": False, "ghost": False, "picture": False}
         self._buf = {}
-        self._count = {"mesh": 0, "ghost": 0}
+        self._count = {"mesh": 0, "ghost": 0, "picture": 0}
         self._drag = None
-        self._prog = None
+        self._prog = self._picture_prog = None
         self.f = np.zeros((0, 3), np.int64)        # като MeshView3D (тестовете гледат len(view.f))
 
     # --- данни ---
@@ -115,6 +186,20 @@ class MeshViewGL(QOpenGLWidget):
         """Оригиналният файл в осите на волана (сиво, под модела); None = без него."""
         self.ghost_data = interleave(mesh) if mesh is not None and len(mesh.faces) else None
         self._dirty["ghost"] = True
+        self.update()
+
+    def set_picture(self, tris: np.ndarray | None, cols: np.ndarray | None) -> None:
+        """Цветният модел (wheel_color.for_model); None = рисуваният волан е самият модел в сиво."""
+        if tris is None and self.mesh_data is not None:
+            tris = self.mesh_data[:, :3].reshape(-1, 3, 3)
+            cols = np.full((len(tris), 3, 4), (*PLAIN, 255), np.uint8)
+        self.picture_data = picture_data(tris, cols) if tris is not None and len(tris) else None
+        self.picture_r = 0.0 if self.picture_data is None else float(np.hypot(*self.picture_data[:, :2].T).max())
+        self._dirty["picture"] = True
+        self.update()
+
+    def set_amount(self, amount: float) -> None:
+        self.amount = amount
         self.update()
 
     def set_view(self, name: str) -> None:
@@ -135,14 +220,21 @@ class MeshViewGL(QOpenGLWidget):
         self._prog.bindAttributeLocation("nrm", 1)
         if not self._prog.link():
             self._prog = None
-        for k in ("mesh", "ghost"):
+        self._picture_prog = QOpenGLShaderProgram(self)
+        self._picture_prog.addShaderFromSourceCode(QOpenGLShader.Vertex, PICTURE_VERT)
+        self._picture_prog.addShaderFromSourceCode(QOpenGLShader.Fragment, PICTURE_FRAG)
+        for i, name in enumerate(("pos", "nrm", "rgb")):
+            self._picture_prog.bindAttributeLocation(name, i)
+        if not self._picture_prog.link():
+            self._picture_prog = None
+        for k in ("mesh", "ghost", "picture"):
             b = QOpenGLBuffer(QOpenGLBuffer.VertexBuffer)
             b.create()
             self._buf[k] = b
             self._dirty[k] = True
 
     def _upload(self, key: str) -> None:
-        data = self.mesh_data if key == "mesh" else self.ghost_data
+        data = {"mesh": self.mesh_data, "ghost": self.ghost_data, "picture": self.picture_data}[key]
         b = self._buf[key]
         b.bind()
         if data is None:
@@ -154,7 +246,7 @@ class MeshViewGL(QOpenGLWidget):
         self._dirty[key] = False
 
     def _draw(self, key: str, mvp: QMatrix4x4, rot: QMatrix4x4, color: QVector3D, alpha: float,
-              zbias: float = 0.0) -> None:
+              zbias: float = 0.0, inside: float = 1e9) -> None:
         if not self._count[key]:
             return
         p, b = self._prog, self._buf[key]
@@ -168,10 +260,28 @@ class MeshViewGL(QOpenGLWidget):
         p.setUniformValue("color", color)
         p.setUniformValue1f("alpha", float(alpha))
         p.setUniformValue1f("zbias", float(zbias))
+        p.setUniformValue1f("inside", float(inside))
         self.context().functions().glDrawArrays(GL_TRIANGLES, 0, self._count[key])
         p.disableAttributeArray(0)
         p.disableAttributeArray(1)
         b.release()
+
+    def _draw_picture(self, mvp: QMatrix4x4, rot: QMatrix4x4, radius: float) -> None:
+        p, b = self._picture_prog, self._buf["picture"]
+        p.bind()
+        b.bind()
+        for i in range(3):
+            p.enableAttributeArray(i)
+            p.setAttributeBuffer(i, GL_FLOAT, 12 * i, 3, 36)
+        p.setUniformValue("mvp", mvp)
+        p.setUniformValue("rot", rot)
+        p.setUniformValue("color", KEY)
+        p.setUniformValue1f("radius", float(radius))
+        self.context().functions().glDrawArrays(GL_TRIANGLES, 0, self._count["picture"])
+        for i in range(3):
+            p.disableAttributeArray(i)
+        b.release()
+        p.release()
 
     def paintGL(self):
         gl = self.context().functions()
@@ -179,7 +289,7 @@ class MeshViewGL(QOpenGLWidget):
         gl.glClearColor(bg.redF(), bg.greenF(), bg.blueF(), 1.0)
         gl.glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT)
         if self._prog is not None:
-            for k in ("mesh", "ghost"):
+            for k in ("mesh", "ghost", "picture"):
                 if self._dirty[k]:
                     self._upload(k)
             ratio = self.devicePixelRatioF()
@@ -201,6 +311,12 @@ class MeshViewGL(QOpenGLWidget):
                 gl.glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA)
                 self._draw("mesh", mvp, rot, KEY, 0.55)
                 gl.glDisable(GL_BLEND)
+            elif self.amount > 0 and self._count["picture"] and self._picture_prog is not None:
+                # 31.12 (потребителят): в цвят, а където са камерите - в цвета на пастру
+                radius = self.picture_r * (1.0 - self.amount)
+                if radius > 0:
+                    self._draw("mesh", mvp, rot, KEY, 1.0, inside=radius)
+                self._draw_picture(mvp, rot, radius)
             else:
                 self._draw("mesh", mvp, rot, KEY, 1.0)
             self._prog.release()

@@ -39,6 +39,11 @@ Download and news: **[pracinglab.com/en/pracing-mr](https://pracinglab.com/en/pr
   field of view with a live preview and the resolution the game will render; it is saved for the next game start.
   If the real wheel slides out of the cut-out when you move your head, try **Follow the cameras** (experimental, tab
   Wheel, off by default): the headset's cameras show the wheel a little bigger than it is.
+- **Drawn wheel instead of the cameras** (experimental, Studio → Wheel or overlay → Wheel): from 0 % (only the cameras) to all of it. The
+  drawn part grows from the rim inwards, so at about 20 % the rim is drawn and the buttons are still your real ones.
+  Import a model file that has colours (GLB, or OBJ/PLY with colours) to see them; other models are drawn plain. A hand
+  behind the drawn wheel is hidden (**Hide hands behind it**). The preview in Studio shows the same: colours where the
+  wheel is drawn, pink where the cameras show the real one.
 - **Recenter:** if the wheel is off, sit, press Recenter, and it comes back to where you saved it. You can put
   it on the same wheel button you use to recenter the game. When Virtual Desktop resets the view (holding the Meta
   button, or headset off and on), the wheel stays on the real one in your room. Or let the headset's reset recenter

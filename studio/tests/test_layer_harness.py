@@ -1492,7 +1492,7 @@ def test_saved_position_survives_resets_with_one_recenter(setup):
         h.sleep(1100)
         h.frame([])
         _press(h, block, bit["overlay"])
-        for _ in range(8):                       # -> Save this position
+        for _ in range(9):                       # -> Save this position
             _press(h, block, bit["menu_down"])
         _press(h, block, bit["menu_select"])
         files = [(data / n).read_bytes() for n in ("wheel_pose_saved.ini", "seat_saved.ini")]
@@ -1697,12 +1697,12 @@ def test_broken_old_save_is_not_loaded(tmp_path):
         h.sleep(1100)
         h.frame([])
         _press(h, block, bit["overlay"])
-        for _ in range(10):                       # Recenter от overlay-а запомня седалката
+        for _ in range(11):                       # Recenter от overlay-а запомня седалката
             _press(h, block, bit["menu_down"])
         (data / "seat_saved.ini").unlink(missing_ok=True)
         _press(h, block, bit["menu_select"])
         (data / "seat_saved.ini").unlink(missing_ok=True)
-        for _ in range(12):                      # -> Last saved position
+        for _ in range(13):                      # -> Last saved position
             _press(h, block, bit["menu_down"])
         _press(h, block, bit["menu_select"])
     finally:
@@ -1855,15 +1855,16 @@ def test_overlay_moves_the_wheel_and_is_drawn_on_top(setup):
         _press(h, block, bit["menu_right"])
         assert "wheel_stretch = 1.010" in (data / "overlay.ini").read_text(encoding="ascii")
         _press(h, block, bit["menu_left"])
+        _press(h, block, bit["menu_down"])   # Drawn wheel (31.12)
         _press(h, block, bit["menu_down"])   # Save this position
         _press(h, block, bit["menu_select"])
         saved = placement.load(data / "wheel_pose_saved.ini")
         assert saved.x == pytest.approx(0.005, abs=1e-5) and saved.scale == pytest.approx(0.99)
-        for _ in range(7):                   # Save -> Model size -> ... -> Left / right
+        for _ in range(8):                   # Save -> Model size -> ... -> Left / right
             _press(h, block, bit["menu_up"])
         _press(h, block, bit["menu_right"])
         assert placement.load(data / "wheel_pose.ini").x == pytest.approx(0.010, abs=1e-5)
-        for _ in range(8):                   # Left / right -> ... -> Last saved position
+        for _ in range(9):                   # Left / right -> ... -> Last saved position
             _press(h, block, bit["menu_down"])
         _press(h, block, bit["menu_select"])
         assert placement.load(data / "wheel_pose.ini").x == pytest.approx(0.005, abs=1e-5)
@@ -1915,6 +1916,94 @@ def test_wheel_follows_the_cameras(tmp_path, stretch):
     assert h.quit() == 0
     p = placement.load(data / "wheel_pose.ini")
     assert (p.x, p.y, p.z) == pytest.approx((0.1, 1.2, Z))   # самото място не се мени
+
+
+def _drawn(tmp_path, picture, behind=0.015, colors=True):
+    """Волан 0.30 x 0.04 м с цветове (червен); само с overlay.ini, като след рестарт."""
+    from pracing_mr import wheel_color
+    data = tmp_path / "PRacing-MR"
+    v = np.array([[-0.15, -0.02, 0], [0.15, -0.02, 0], [0.15, 0.02, 0], [-0.15, 0.02, 0]], float)
+    mesh = wheel_mesh.Mesh(v, np.array([[0, 1, 2], [0, 2, 3]]))
+    wheel_mesh.write_obj(mesh, data / "wheel.obj")
+    if colors:
+        wheel_color.write(v[mesh.faces], np.full((2, 3, 4), (200, 20, 20, 0), np.uint8),
+                          data / "wheel_color" / wheel_color.path_for(data / "wheel.obj").name)
+    placement.save(placement.WheelPlacement(0.0, 1.2, Z, 0.0, 0.0), data / "wheel_pose.ini")
+    (data / "overlay.ini").write_text(f"[overlay]\nwheel_picture = {picture}\nhands_behind = {behind}\n", encoding="ascii")
+    h = Harness(tmp_path)
+    write_angle(h.studio, 0.0, mask=3)
+    h.sleep(1100)
+    return h, data
+
+
+def is_red(c):
+    return c[3] == 255 and c[0] > 100 and max(c[1:3]) < 60
+
+
+@pytest.mark.parametrize("picture", [0.0, 0.4, 1.0])
+def test_drawn_wheel_from_the_rim_inwards(tmp_path, picture):
+    # 31.12: рисуваният волан вместо камерите: 40 % = навън от 0.09 м, навътре остава ключът (истинският волан)
+    h, data = _drawn(tmp_path, picture)
+    try:
+        h.frame([])
+        rim, inner, outside = h.frame([(0.12, 1.2, Z), (-0.06, 1.2, Z), (0.0, 1.3, Z)])["colors"]
+        assert outside == CLEAR
+        assert is_red(rim) if picture else rim == KEY
+        assert is_red(inner) if picture == 1 else inner == KEY
+    finally:
+        h.studio.close()
+        assert h.quit() == 0
+    log = (data / "layer.log").read_text(encoding="utf-8")
+    assert "drawn wheel: wheel_color" in log and ", 2 triangles" in log and "failed" not in log
+
+
+def test_studio_slider_changes_the_drawn_wheel_while_the_game_runs(tmp_path):
+    from pracing_mr import wheel_color
+    h, data = _drawn(tmp_path, 0.0)
+    try:
+        h.frame([])
+        assert h.frame([(0.12, 1.2, Z)])["colors"] == [KEY]
+        wheel_color.save_amount(1.0, data / "overlay.ini")
+        h.sleep(600)
+        h.frame([])
+        assert is_red(h.frame([(0.12, 1.2, Z)])["colors"][0])
+        wheel_color.save_amount(0.0, data / "overlay.ini")
+        h.sleep(600)
+        h.frame([])
+        assert h.frame([(0.12, 1.2, Z)])["colors"] == [KEY]
+    finally:
+        h.studio.close()
+        assert h.quit() == 0
+    assert "hands_behind = 0.015" in (data / "overlay.ini").read_text(encoding="ascii")
+
+
+def test_drawn_wheel_without_colours_is_plain(tmp_path):
+    h, data = _drawn(tmp_path, 1.0, colors=False)
+    try:
+        h.frame([])
+        c = h.frame([(0.12, 1.2, Z)])["colors"][0]
+        assert c[3] == 255 and max(c[:3]) < 90 and max(c[:3]) - min(c[:3]) < 12
+    finally:
+        h.studio.close()
+        assert h.quit() == 0
+    assert "no colours for this model, plain" in (data / "layer.log").read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("dz, behind, seen", [(0.06, 0.015, True), (-0.10, 0.015, False), (-0.10, -0.005, True),
+                                              (-0.03, 0.06, True)])
+def test_hand_behind_the_drawn_wheel_is_hidden(tmp_path, dz, behind, seen):
+    # 31.12 (потребителят): „ако ръката е зад волана, тя да не се показва“; колко зад него: от overlay-а, Off = винаги се вижда
+    h, _data = _drawn(tmp_path, 1.0, behind)
+    k = (0.5 - dz) / 0.5                     # дланта на лъча през центъра (главата е на 1.2 м, на 0.5 м от волана)
+    try:
+        h.hand("right", (0.05 * k, 1.2, Z + dz))
+        h.frame([])
+        h.sleep(100)
+        c = h.frame([(0.05, 1.2, Z)])["colors"][0]
+        assert c == KEY if seen else is_red(c)
+    finally:
+        h.studio.close()
+        assert h.quit() == 0
 
 
 def test_shifter_linked_to_the_wheel_leans_with_the_gear(setup):

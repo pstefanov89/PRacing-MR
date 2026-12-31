@@ -62,6 +62,7 @@
 #include "vram_watch.h"
 #include "pracing/space_watch.h"
 #include "pracing/wheel_angle.h"
+#include "pracing/wheel_picture.h"
 #include "pracing/wheel_pose.h"
 #include "pracing/xr_math.h"
 #include "renderer_d3d11.h"
@@ -340,6 +341,8 @@ struct Session {
   WheelAngle angle;
   // Следене на файловете
   ULONGLONG watch_next = 0;
+  uint64_t panel_stamp = 0;
+  float picture_radius = 0;       // венецът на рисувания волан (31.12)
   uint64_t obj_stamp = 0, pose_stamp = 0, hands_stamp = 0;
   // Ръце
   XrHandTrackerEXT hand_trackers[2] = {XR_NULL_HANDLE, XR_NULL_HANDLE};  // лява, дясна
@@ -481,6 +484,17 @@ bool LoadGeometry(Session& s) {
     s.wheel_radius = (std::max)(s.wheel_radius, std::sqrt(v.x * v.x + v.y * v.y + v.z * v.z));
     s.rim_radius = (std::max)(s.rim_radius, std::sqrt(v.x * v.x + v.y * v.y));
   }
+  // 31.12: рисуваният волан: цветният модел към точно този wheel.obj, иначе самият той в сиво
+  std::vector<PictureVertex> picture;
+  std::string color;
+  const std::string name = PictureFile(Crc32(text));
+  const bool colors = ReadFile(DataPath(name.c_str()), &color) && ParsePicture(color, &picture);
+  if (!colors) picture = PlainPicture(tris);
+  s.picture_radius = 0;
+  for (const PictureVertex& v : picture) s.picture_radius = (std::max)(s.picture_radius, std::sqrt(v.p.x * v.p.x + v.p.y * v.p.y));
+  Log("drawn wheel: %s, %zu triangles", colors ? name.c_str() : color.empty() ? "no colours for this model, plain" : "colour file damaged, plain",
+      picture.size() / 3);
+  s.renderer.SetPictureGeometry(picture);
   return s.renderer.SetGeometry(tris);
 }
 
@@ -728,6 +742,7 @@ void LoadHandStyle(Session& s) {
 // 15.12: мястото на панела на overlay-а (пише се само от overlay-а)
 void LoadPanelPlace(Session& s) {
   std::string text;
+  s.panel_stamp = FileStamp(DataPath("overlay.ini"));
   if (ReadFile(DataPath("overlay.ini"), &text) && !ParsePanelPlace(text, &s.panel)) Log("overlay.ini unreadable: defaults");
 }
 
@@ -740,6 +755,8 @@ bool ReadSavedPose(WheelPlacement* out) {
 void SavePanelPlace(Session& s) {
   std::ofstream f(DataPath("overlay.ini"), std::ios::binary | std::ios::trunc);
   f << FormatPanelPlace(s.panel);
+  f.close();
+  s.panel_stamp = FileStamp(DataPath("overlay.ini"));
 }
 
 // 24.12: perf.ini: пишат го Studio и overlay-ът
@@ -856,6 +873,10 @@ void WatchFiles(Session& s) {
   if (FileStamp(DataPath("bindings.ini")) != s.bindings_stamp) LoadBindings(s);
   if (FileStamp(DataPath("fov.ini")) != s.fov_stamp) LoadBorderColor(s);
   if (FileStamp(DataPath("perf.ini")) != s.perf_stamp) LoadPerf(s);
+  if (FileStamp(DataPath("overlay.ini")) != s.panel_stamp) {  // 31.12: плъзгачът за рисувания волан в Studio
+    LoadPanelPlace(s);
+    Log("overlay.ini changed: drawn wheel %.2f", s.panel.wheel_picture);
+  }
   if (s.studio_alive && !s.out_of_car && FileStamp(DataPath("helmet.rgba")) != s.helmet_stamp) LoadHelmet(s);
   WatchGaze();
 }
@@ -1474,6 +1495,7 @@ void HandleHotkeys(Session& s, double now) {
   // табовете Shifter и Button box: само когато предметът е включен в Studio и има модел
   s.overlay.SetBoxResizable(s.button_box.resizable);
   s.overlay.SetArms(s.hand_style.arms);
+  s.overlay.SetPicture(s.panel.wheel_picture > 0);
   s.overlay.SetObjects(s.angle.ObjectVisible(now, kObjShifter) && s.renderer.HasObject(0),
                        s.angle.ObjectVisible(now, kObjButtonBox) && s.renderer.HasObject(2), legs_here);
   if (pressed(kActPerfToggle)) {
@@ -1599,8 +1621,9 @@ void HandleHotkeys(Session& s, double now) {
       }
       if (ch & kOvPanel) {
         SavePanelPlace(s);
-        Log("overlay panel: (%.2f, %.2f) at %.1f m, half width %.2f, opacity %.2f, timeout %.0f s, wheel follows the cameras %.3f", s.panel.x, s.panel.y,
-            s.panel.distance_m, s.panel.size, s.panel.opacity, s.panel.timeout_s, s.panel.wheel_stretch);
+        Log("overlay panel: (%.2f, %.2f) at %.1f m, half width %.2f, opacity %.2f, timeout %.0f s, wheel follows the cameras %.3f, drawn %.2f, hands behind %.3f m", s.panel.x, s.panel.y,
+            s.panel.distance_m, s.panel.size, s.panel.opacity, s.panel.timeout_s, s.panel.wheel_stretch,
+            s.panel.wheel_picture, s.panel.hands_behind_m);
       }
     }
   } else {
@@ -1968,6 +1991,17 @@ bool RenderLayer(Session& s, XrTime time, bool wheel_on, bool hands_on, const Xr
     }
     s.renderer.SetObjectBehind(2, depths != nullptr, object_model[2]);
     if (!s.renderer.SetGameDepth(depths && object_on[2] ? &depths[i] : nullptr)) s.game_depth = 0;
+    if (wheel_on && s.panel.wheel_picture > 0) {
+      D3D11Renderer::Picture pic;
+      pic.radius = PictureRadius(s.panel.wheel_picture, s.picture_radius);
+      pic.model = model;
+      pic.hide_hands = s.panel.hands_behind_m >= 0;
+      const Vec3 d = Sub(s.wheel.p, ToPose(views[i].pose).p);
+      pic.hands_depth = NearerDepth(vp, kNear, kFar, s.panel.hands_behind_m, std::sqrt(d.x * d.x + d.y * d.y + d.z * d.z));
+      s.renderer.SetPicture(&pic);
+    } else {
+      s.renderer.SetPicture(nullptr);
+    }
     if (!DrawTarget(s, i, e, wheel_on ? &mvp : nullptr, vp, hands_on, ToPose(views[i].pose).p, border[i],
                     games ? &games[i] : nullptr, eye_tan))
       return false;
